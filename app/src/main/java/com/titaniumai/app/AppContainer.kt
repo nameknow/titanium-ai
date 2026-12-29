@@ -1,0 +1,27 @@
+package com.titaniumai.app
+
+import android.content.Context
+import com.titaniumai.app.ai.AiClient
+import com.titaniumai.app.ai.WebSearcher
+import com.titaniumai.app.data.ChatController
+import com.titaniumai.app.data.ChatDatabase
+import com.titaniumai.app.data.KeystoreVault
+import com.titaniumai.app.data.SettingsStore
+
+class AppContainer(context: Context) {
+    private val appContext = context.applicationContext
+
+    val vault: KeystoreVault by lazy { KeystoreVault(appContext) }
+    val settingsStore: SettingsStore by lazy { SettingsStore(appContext) }
+    val database: ChatDatabase by lazy { ChatDatabase(appContext) }
+    val aiClient: AiClient by lazy { AiClient(vault) }
+    val webSearcher: WebSearcher by lazy { WebSearcher() }
+    val chatController: ChatController by lazy {
+        ChatController(
+            db = database,
+            settingsStore = settingsStore,
+            aiClient = aiClient,
+            webSearcher = webSearcher
+        )
+    }
+}
