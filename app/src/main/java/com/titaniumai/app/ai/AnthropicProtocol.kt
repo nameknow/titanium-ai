@@ -41,6 +41,7 @@ class AnthropicProtocol : ChatProtocol {
         val thinkBuf = StringBuilder()
         val pendingBlocks = linkedMapOf<Int, PendingToolBlock>()
         var usage = TokenUsage()
+        var stopReason = ""
 
         ProtocolHttp.readSse(conn) { _, data ->
             val root = JsonSafe.parse(data).asObj() ?: return@readSse
@@ -55,6 +56,7 @@ class AnthropicProtocol : ChatProtocol {
                     }
                 }
                 "message_delta" -> {
+                    root.obj("delta").str("stop_reason")?.takeIf { it.isNotBlank() }?.let { stopReason = it }
                     val u = root.obj("usage")
                     val out = u.int("output_tokens") ?: 0
                     if (out > 0) {
@@ -111,7 +113,9 @@ class AnthropicProtocol : ChatProtocol {
             text = textBuf.toString(),
             thinking = thinkBuf.toString(),
             toolCalls = toolCalls,
-            usage = usage
+            usage = usage,
+            isTruncated = stopReason.equals("max_tokens", ignoreCase = true),
+            stopReason = stopReason
         )
     }
 

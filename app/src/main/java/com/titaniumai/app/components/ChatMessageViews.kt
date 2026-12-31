@@ -191,10 +191,12 @@ fun AssistantFlowItem(
             }
         }
 
-        if (msg.isInterrupted && !streamingNow) {
+        if ((msg.isInterrupted || msg.isTruncated) && !streamingNow) {
             Spacer(modifier = Modifier.height(8.dp))
             InterruptedActionRow(
-                reason = msg.errorMessage.ifBlank { "Bağlantı kesildi" },
+                reason = if (msg.isTruncated && !msg.isInterrupted) "Yanıt uzunluk sınırına ulaştı"
+                else "Yanıt kesildi (${msg.errorMessage.ifBlank { "Bağlantı kesildi" }})",
+                isErrorStyle = msg.isInterrupted,
                 onContinue = onContinue,
                 onRetry = onRegenerate
             )
@@ -211,27 +213,23 @@ fun AssistantFlowItem(
         }
 
         if (!streamingNow && msg.content.isNotBlank()) {
-            Spacer(modifier = Modifier.height(2.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(0.dp)) {
-                IconButton(
-                    onClick = { clipboard.setText(AnnotatedString(msg.content)) },
-                    modifier = Modifier.size(48.dp)
-                ) {
-                    Icon(Icons.Outlined.ContentCopy, contentDescription = "Kopyala", tint = palette.onSurfaceVariant, modifier = Modifier.size(18.dp))
+            Row {
+                IconButton(onClick = { clipboard.setText(AnnotatedString(msg.content)) }, modifier = Modifier.size(48.dp)) {
+                    Icon(Icons.Outlined.ContentCopy, "Kopyala", tint = palette.onSurfaceVariant, modifier = Modifier.size(18.dp))
                 }
                 if (isLast) {
                     IconButton(onClick = onRegenerate, modifier = Modifier.size(48.dp)) {
-                        Icon(Icons.Outlined.Refresh, contentDescription = "Yeniden üret", tint = palette.onSurfaceVariant, modifier = Modifier.size(19.dp))
+                        Icon(Icons.Outlined.Refresh, "Yeniden üret", tint = palette.onSurfaceVariant, modifier = Modifier.size(19.dp))
                     }
                 }
                 IconButton(
                     onClick = { ChatExporter.shareText(context, "Titanium AI Yanıtı", msg.content, "text/plain") },
                     modifier = Modifier.size(48.dp)
                 ) {
-                    Icon(Icons.Outlined.Share, contentDescription = "Paylaş", tint = palette.onSurfaceVariant, modifier = Modifier.size(18.dp))
+                    Icon(Icons.Outlined.Share, "Paylaş", tint = palette.onSurfaceVariant, modifier = Modifier.size(18.dp))
                 }
                 IconButton(onClick = onDelete, modifier = Modifier.size(48.dp)) {
-                    Icon(Icons.Outlined.DeleteOutline, contentDescription = "Sil", tint = palette.onSurfaceVariant, modifier = Modifier.size(18.dp))
+                    Icon(Icons.Outlined.DeleteOutline, "Sil", tint = palette.onSurfaceVariant, modifier = Modifier.size(18.dp))
                 }
             }
         }
@@ -241,20 +239,18 @@ fun AssistantFlowItem(
 @Composable
 private fun InterruptedActionRow(
     reason: String,
+    isErrorStyle: Boolean,
     onContinue: () -> Unit,
     onRetry: () -> Unit
 ) {
     val palette = LocalTitaniumPalette.current
-    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
         Text(
-            text = "Yanıt kesildi ($reason)",
+            text = reason,
             style = MaterialTheme.typography.bodyMedium,
-            color = palette.errorText
+            color = if (isErrorStyle) palette.errorText else palette.onSurfaceVariant
         )
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Text(
                 text = "Devam et",
                 style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
@@ -262,18 +258,20 @@ private fun InterruptedActionRow(
                 modifier = Modifier
                     .clip(RoundedCornerShape(8.dp))
                     .clickable(onClick = onContinue)
-                    .padding(vertical = 12.dp, horizontal = 6.dp)
+                    .padding(vertical = 10.dp, horizontal = 6.dp)
             )
-            Text(text = "|", style = MaterialTheme.typography.bodyMedium, color = palette.onSurfaceVariant)
-            Text(
-                text = "Yeniden dene",
-                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
-                color = palette.onSurfaceVariant,
-                modifier = Modifier
-                    .clip(RoundedCornerShape(8.dp))
-                    .clickable(onClick = onRetry)
-                    .padding(vertical = 12.dp, horizontal = 6.dp)
-            )
+            if (isErrorStyle) {
+                Text(text = "|", style = MaterialTheme.typography.bodyMedium, color = palette.onSurfaceVariant)
+                Text(
+                    text = "Yeniden dene",
+                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                    color = palette.onSurfaceVariant,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable(onClick = onRetry)
+                        .padding(vertical = 10.dp, horizontal = 6.dp)
+                )
+            }
         }
     }
 }

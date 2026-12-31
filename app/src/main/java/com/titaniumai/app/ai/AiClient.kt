@@ -3,20 +3,14 @@ package com.titaniumai.app.ai
 import com.titaniumai.app.data.ApiFormat
 import com.titaniumai.app.data.AttachmentItem
 import com.titaniumai.app.data.ChatMessage
-import com.titaniumai.app.data.KeystoreVault
 import com.titaniumai.app.data.ModelSpec
 import com.titaniumai.app.data.ProviderId
 import com.titaniumai.app.data.ReasoningEffort
+import com.titaniumai.app.data.SecretStore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-class AiClient(
-    private val vault: KeystoreVault,
-    private val openAiProtocol: ChatProtocol = OpenAiProtocol(),
-    private val geminiProtocol: ChatProtocol = GeminiProtocol(),
-    private val anthropicProtocol: ChatProtocol = AnthropicProtocol()
-) {
-
+interface AiGateway {
     suspend fun streamReply(
         model: ModelSpec,
         history: List<ChatMessage>,
@@ -25,6 +19,27 @@ class AiClient(
         attachmentsByMessageId: Map<String, List<AttachmentItem>>,
         tools: List<ToolDefinition> = emptyList(),
         toolTurns: List<ToolTurnRecord> = emptyList(),
+        onChunk: (StreamChunk) -> Unit
+    ): ProtocolStreamResult
+
+    suspend fun fetchAvailableModels(provider: ProviderId): List<ModelSpec>
+}
+
+class AiClient(
+    private val vault: SecretStore,
+    private val openAiProtocol: ChatProtocol = OpenAiProtocol(),
+    private val geminiProtocol: ChatProtocol = GeminiProtocol(),
+    private val anthropicProtocol: ChatProtocol = AnthropicProtocol()
+) : AiGateway {
+
+    override suspend fun streamReply(
+        model: ModelSpec,
+        history: List<ChatMessage>,
+        systemPrompt: String,
+        effort: ReasoningEffort,
+        attachmentsByMessageId: Map<String, List<AttachmentItem>>,
+        tools: List<ToolDefinition>,
+        toolTurns: List<ToolTurnRecord>,
         onChunk: (StreamChunk) -> Unit
     ): ProtocolStreamResult = withContext(Dispatchers.IO) {
         val apiKey = vault.getApiKey(model.provider)
@@ -72,6 +87,6 @@ class AiClient(
         }
     }
 
-    suspend fun fetchAvailableModels(provider: ProviderId): List<ModelSpec> =
+    override suspend fun fetchAvailableModels(provider: ProviderId): List<ModelSpec> =
         ModelDiscoveryClient.fetchAvailableModels(vault, provider)
 }

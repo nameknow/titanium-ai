@@ -219,7 +219,7 @@ fun OnboardingSheet(
                         }
                         val defaultModel = DefaultCatalog.defaultModelForProvider(selected)
                         settingsStore.update {
-                            it.copy(activeModelId = defaultModel.id, onboardingDismissed = true)
+                            it.copy(activeModelId = defaultModel.uniqueKey, onboardingDismissed = true)
                         }
                         onDismiss()
                     },

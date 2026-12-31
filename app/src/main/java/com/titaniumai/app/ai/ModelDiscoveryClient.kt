@@ -7,9 +7,9 @@ import com.titaniumai.app.ai.JsonSafe.int
 import com.titaniumai.app.ai.JsonSafe.obj
 import com.titaniumai.app.ai.JsonSafe.str
 import com.titaniumai.app.data.ApiFormat
-import com.titaniumai.app.data.KeystoreVault
 import com.titaniumai.app.data.ModelSpec
 import com.titaniumai.app.data.ProviderId
+import com.titaniumai.app.data.SecretStore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonObject
@@ -26,7 +26,7 @@ data class ConnectionTestResult(
 object ModelDiscoveryClient {
 
     suspend fun testConnection(
-        vault: KeystoreVault,
+        vault: SecretStore,
         provider: ProviderId,
         apiKeyOverride: String? = null,
         baseUrlOverride: String? = null
@@ -57,7 +57,7 @@ object ModelDiscoveryClient {
     }
 
     suspend fun fetchAvailableModels(
-        vault: KeystoreVault,
+        vault: SecretStore,
         provider: ProviderId,
         apiKeyOverride: String? = null,
         baseUrlOverride: String? = null

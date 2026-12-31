@@ -36,6 +36,7 @@ class GeminiProtocol : ChatProtocol {
         val thinkBuf = StringBuilder()
         val toolCalls = mutableListOf<ToolCallRequest>()
         var usage = TokenUsage()
+        var finishReason = ""
 
         ProtocolHttp.readSse(conn) { _, data ->
             val root = JsonSafe.parse(data).asObj() ?: return@readSse
@@ -50,7 +51,9 @@ class GeminiProtocol : ChatProtocol {
                 }
             }
 
-            val parts = root.arr("candidates")?.firstOrNull().asObj().obj("content").arr("parts") ?: return@readSse
+            val candidate = root.arr("candidates")?.firstOrNull().asObj()
+            candidate.str("finishReason")?.takeIf { it.isNotBlank() }?.let { finishReason = it }
+            val parts = candidate.obj("content").arr("parts") ?: return@readSse
             parts.forEach { partEl ->
                 val part = partEl.asObj() ?: return@forEach
                 part.obj("functionCall")?.let { fc ->
@@ -84,7 +87,10 @@ class GeminiProtocol : ChatProtocol {
             text = textBuf.toString(),
             thinking = thinkBuf.toString(),
             toolCalls = toolCalls,
-            usage = usage
+            usage = usage,
+            isTruncated = finishReason.equals("MAX_TOKENS", ignoreCase = true) ||
+                finishReason.equals("length", ignoreCase = true),
+            stopReason = finishReason
         )
     }
 

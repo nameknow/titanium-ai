@@ -1,6 +1,10 @@
 package com.titaniumai.app.ai
 
 import com.titaniumai.app.ai.JsonSafe.asObj
+import kotlinx.coroutines.CancellationException
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 
 data class AgentTraceUpdate(
@@ -15,7 +19,8 @@ data class AgentLoopResult(
     val traceMarkdown: String,
     val sourceCount: Int,
     val totalUsage: TokenUsage,
-    val stepsExecuted: Int
+    val stepsExecuted: Int,
+    val isTruncated: Boolean = false
 )
 
 typealias AgentStepRunner = suspend (
@@ -38,6 +43,7 @@ class AgentLoop(private val maxSteps: Int = DEFAULT_MAX_STEPS) {
         val definitions = tools.map { it.definition }
         val toolTurns = mutableListOf<ToolTurnRecord>()
         val traceLines = initialTraceLines.toMutableList()
+        val executedCallSignatures = mutableSetOf<Pair<String, String>>()
         var sourceCount = initialSourceCount
         val fullThinking = StringBuilder()
         var lastText = ""
@@ -70,7 +76,8 @@ class AgentLoop(private val maxSteps: Int = DEFAULT_MAX_STEPS) {
                     traceMarkdown = traceLines.joinToString("\n\n"),
                     sourceCount = sourceCount,
                     totalUsage = totalUsage,
-                    stepsExecuted = steps
+                    stepsExecuted = steps,
+                    isTruncated = stepResult.isTruncated
                 )
             }
 
@@ -85,6 +92,16 @@ class AgentLoop(private val maxSteps: Int = DEFAULT_MAX_STEPS) {
                     continue
                 }
 
+                val argsObj = JsonSafe.parse(call.argumentsJson).asObj() ?: buildJsonObject {}
+                val signature = call.name to normalizeJson(argsObj)
+                if (!executedCallSignatures.add(signature)) {
+                    val repeatMsg = "Bu araç aynı parametrelerle zaten çağrıldı, mevcut sonuçla devam et."
+                    traceLines.add("**${call.name}**: Aynı parametrelerle tekrarlanan çağrı engellendi")
+                    onTraceUpdate(AgentTraceUpdate(traceLines.joinToString("\n\n"), sourceCount, isRunningTool = true))
+                    outputs.add(ToolCallOutput(call.id, call.name, repeatMsg, isError = true))
+                    continue
+                }
+
                 val runningEntry = "**${call.name}** çalıştırılıyor..."
                 onTraceUpdate(
                     AgentTraceUpdate(
@@ -94,8 +111,11 @@ class AgentLoop(private val maxSteps: Int = DEFAULT_MAX_STEPS) {
                     )
                 )
 
-                val argsObj = JsonSafe.parse(call.argumentsJson).asObj() ?: buildJsonObject {}
-                val execResult = runCatching { tool.execute(argsObj) }.getOrElse { err ->
+                val execResult = try {
+                    tool.execute(argsObj)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (err: Throwable) {
                     ToolExecutionResult(
                         content = "Araç çalıştırma hatası (${call.name}): ${err.message ?: "Bilinmeyen hata"}",
                         summary = "${call.name} hatası: ${err.message ?: "Bilinmeyen hata"}",
@@ -157,11 +177,24 @@ class AgentLoop(private val maxSteps: Int = DEFAULT_MAX_STEPS) {
             traceMarkdown = traceLines.joinToString("\n\n"),
             sourceCount = sourceCount,
             totalUsage = totalUsage,
-            stepsExecuted = steps
+            stepsExecuted = steps,
+            isTruncated = synthesis.isTruncated
         )
     }
 
     companion object {
         const val DEFAULT_MAX_STEPS = 6
+
+        internal fun normalizeJson(element: JsonElement): String = when (element) {
+            is JsonObject -> element.entries
+                .sortedBy { it.key }
+                .joinToString(prefix = "{", postfix = "}", separator = ",") { (k, v) ->
+                    "\"$k\":${normalizeJson(v)}"
+                }
+            is JsonArray -> element.joinToString(prefix = "[", postfix = "]", separator = ",") {
+                normalizeJson(it)
+            }
+            else -> element.toString()
+        }
     }
 }

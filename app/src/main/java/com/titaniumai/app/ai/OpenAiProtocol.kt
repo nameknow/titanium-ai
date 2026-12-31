@@ -44,6 +44,7 @@ class OpenAiProtocol : ChatProtocol {
         val thinkBuf = StringBuilder()
         val pendingTools = linkedMapOf<Int, PendingToolCall>()
         var usage = TokenUsage()
+        var finishReason = ""
 
         ProtocolHttp.readSse(conn) { _, data ->
             if (data == "[DONE]") return@readSse
@@ -59,7 +60,9 @@ class OpenAiProtocol : ChatProtocol {
                 }
             }
 
-            val delta = root.arr("choices")?.firstOrNull().asObj().obj("delta") ?: return@readSse
+            val choice = root.arr("choices")?.firstOrNull().asObj()
+            choice.str("finish_reason")?.takeIf { it.isNotBlank() }?.let { finishReason = it }
+            val delta = choice.obj("delta") ?: return@readSse
             val reasoning = delta.str("reasoning_content") ?: delta.str("reasoning").orEmpty()
             val text = delta.str("content").orEmpty()
 
@@ -92,7 +95,9 @@ class OpenAiProtocol : ChatProtocol {
             text = textBuf.toString(),
             thinking = thinkBuf.toString(),
             toolCalls = toolCalls,
-            usage = usage
+            usage = usage,
+            isTruncated = finishReason.equals("length", ignoreCase = true),
+            stopReason = finishReason
         )
     }
 

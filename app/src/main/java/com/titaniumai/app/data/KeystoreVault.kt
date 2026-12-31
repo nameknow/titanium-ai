@@ -10,14 +10,14 @@ import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
-class KeystoreVault(context: Context) {
+class KeystoreVault(context: Context) : SecretStore {
     private val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
     fun saveApiKey(provider: ProviderId, apiKey: String) {
         saveSecret(keyPref(provider), apiKey)
     }
 
-    fun getApiKey(provider: ProviderId): String = getSecret(keyPref(provider))
+    override fun getApiKey(provider: ProviderId): String = getSecret(keyPref(provider))
 
     fun hasApiKey(provider: ProviderId): Boolean = getApiKey(provider).isNotBlank()
 
@@ -29,19 +29,19 @@ class KeystoreVault(context: Context) {
         saveSecret(KEY_GITHUB_PAT, token)
     }
 
-    fun getGitHubToken(): String = getSecret(KEY_GITHUB_PAT)
+    override fun getGitHubToken(): String = getSecret(KEY_GITHUB_PAT)
 
     fun hasGitHubToken(): Boolean = getGitHubToken().isNotBlank()
 
-    fun saveMcpToken(serverId: String, token: String) {
+    override fun saveMcpToken(serverId: String, token: String) {
         saveSecret(mcpTokenPref(serverId), token)
     }
 
-    fun getMcpToken(serverId: String): String = getSecret(mcpTokenPref(serverId))
+    override fun getMcpToken(serverId: String): String = getSecret(mcpTokenPref(serverId))
 
-    fun hasMcpToken(serverId: String): Boolean = getMcpToken(serverId).isNotBlank()
+    override fun hasMcpToken(serverId: String): Boolean = getMcpToken(serverId).isNotBlank()
 
-    fun deleteMcpToken(serverId: String) {
+    override fun deleteMcpToken(serverId: String) {
         prefs.edit().remove(mcpTokenPref(serverId)).apply()
     }
 
@@ -54,7 +54,7 @@ class KeystoreVault(context: Context) {
         }
     }
 
-    fun getBaseUrl(provider: ProviderId): String {
+    override fun getBaseUrl(provider: ProviderId): String {
         val stored = prefs.getString(urlPref(provider), null)
         return if (stored.isNullOrBlank()) provider.defaultBaseUrl else stored
     }

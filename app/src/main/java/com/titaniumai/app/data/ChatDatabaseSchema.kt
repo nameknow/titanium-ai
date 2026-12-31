@@ -32,6 +32,7 @@ internal object ChatDatabaseSchema {
                 created_at INTEGER NOT NULL,
                 is_error INTEGER NOT NULL DEFAULT 0,
                 is_interrupted INTEGER NOT NULL DEFAULT 0,
+                is_truncated INTEGER NOT NULL DEFAULT 0,
                 error_message TEXT NOT NULL DEFAULT '',
                 input_tokens INTEGER NOT NULL DEFAULT 0,
                 output_tokens INTEGER NOT NULL DEFAULT 0,
@@ -63,12 +64,13 @@ internal object ChatDatabaseSchema {
         db.execSQL(
             """
             CREATE TABLE custom_models (
-                id TEXT PRIMARY KEY,
-                display_name TEXT NOT NULL,
                 provider TEXT NOT NULL,
+                model_id TEXT NOT NULL,
+                display_name TEXT NOT NULL,
                 supports_reasoning INTEGER NOT NULL DEFAULT 1,
                 supports_vision INTEGER NOT NULL DEFAULT 1,
-                context_window INTEGER NOT NULL DEFAULT 128000
+                context_window INTEGER NOT NULL DEFAULT 128000,
+                PRIMARY KEY (provider, model_id)
             )
             """.trimIndent()
         )
@@ -92,6 +94,38 @@ internal object ChatDatabaseSchema {
             createV3IndexesAndFts(db)
             rebuildFtsIndex(db)
         }
+        if (oldVersion < 4) {
+            addColumnIfMissing(db, "messages", "is_truncated", "INTEGER NOT NULL DEFAULT 0")
+            migrateCustomModelsToCompositeKey(db)
+        }
+    }
+
+    private fun migrateCustomModelsToCompositeKey(db: SQLiteDatabase) {
+        if (hasColumn(db, "custom_models", "model_id")) return
+        db.execSQL(
+            """
+            CREATE TABLE custom_models_v4 (
+                provider TEXT NOT NULL,
+                model_id TEXT NOT NULL,
+                display_name TEXT NOT NULL,
+                supports_reasoning INTEGER NOT NULL DEFAULT 1,
+                supports_vision INTEGER NOT NULL DEFAULT 1,
+                context_window INTEGER NOT NULL DEFAULT 128000,
+                PRIMARY KEY (provider, model_id)
+            )
+            """.trimIndent()
+        )
+        db.execSQL(
+            """
+            INSERT OR REPLACE INTO custom_models_v4 (
+                provider, model_id, display_name, supports_reasoning, supports_vision, context_window
+            )
+            SELECT provider, id, display_name, supports_reasoning, supports_vision, context_window
+            FROM custom_models
+            """.trimIndent()
+        )
+        db.execSQL("DROP TABLE custom_models")
+        db.execSQL("ALTER TABLE custom_models_v4 RENAME TO custom_models")
     }
 
     private fun createV3IndexesAndFts(db: SQLiteDatabase) {
@@ -106,7 +140,7 @@ internal object ChatDatabaseSchema {
                 )
                 """.trimIndent()
             )
-        }
+        }.getOrNull()
     }
 
     private fun rebuildFtsIndex(db: SQLiteDatabase) {
@@ -115,11 +149,11 @@ internal object ChatDatabaseSchema {
             db.execSQL(
                 "INSERT INTO messages_fts(message_id, session_id, content) SELECT id, session_id, content FROM messages"
             )
-        }
+        }.getOrNull()
     }
 
-    private fun addColumnIfMissing(db: SQLiteDatabase, table: String, column: String, definition: String) {
-        val exists = db.rawQuery("PRAGMA table_info($table)", null).use { c ->
+    private fun hasColumn(db: SQLiteDatabase, table: String, column: String): Boolean =
+        db.rawQuery("PRAGMA table_info($table)", null).use { c ->
             var found = false
             while (c.moveToNext()) {
                 if (c.getString(1).equals(column, ignoreCase = true)) {
@@ -129,7 +163,9 @@ internal object ChatDatabaseSchema {
             }
             found
         }
-        if (!exists) {
+
+    private fun addColumnIfMissing(db: SQLiteDatabase, table: String, column: String, definition: String) {
+        if (!hasColumn(db, table, column)) {
             db.execSQL("ALTER TABLE $table ADD COLUMN $column $definition")
         }
     }

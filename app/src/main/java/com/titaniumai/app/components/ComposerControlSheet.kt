@@ -66,7 +66,7 @@ fun ComposerControlSheet(
     var pickingModel by remember(initialPickingModel) { mutableStateOf(initialPickingModel) }
 
     val activeModel = remember(models, settings.activeModelId) {
-        models.firstOrNull { it.id == settings.activeModelId } ?: models.first()
+        com.titaniumai.app.data.DefaultCatalog.resolveModel(models, settings.activeModelId)
     }
 
     ModalBottomSheet(
@@ -79,7 +79,7 @@ fun ComposerControlSheet(
         if (pickingModel) {
             ModelPickerInsideSheet(
                 models = models,
-                activeModelId = activeModel.id,
+                activeModelKey = activeModel.uniqueKey,
                 onBack = {
                     if (initialPickingModel) onDismiss() else pickingModel = false
                 },

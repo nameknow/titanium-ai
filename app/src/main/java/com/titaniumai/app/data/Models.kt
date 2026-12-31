@@ -119,7 +119,12 @@ data class ModelSpec(
     val isCustom: Boolean = false,
     val badge: String = "",
     val contextWindow: Int = 128_000
-)
+) {
+    val uniqueKey: String get() = "${provider.name}:$id"
+
+    fun matchesKey(keyOrLegacyId: String): Boolean =
+        uniqueKey == keyOrLegacyId || id == keyOrLegacyId
+}
 
 enum class MessageRole {
     USER,
@@ -169,6 +174,7 @@ data class ChatMessage(
     val createdAt: Long = System.currentTimeMillis(),
     val isError: Boolean = false,
     val isInterrupted: Boolean = false,
+    val isTruncated: Boolean = false,
     val errorMessage: String = "",
     val inputTokens: Int = 0,
     val outputTokens: Int = 0,
@@ -200,7 +206,7 @@ data class SkillItem(
 data class AppSettings(
     val themeMode: ThemeMode = ThemeMode.DARK,
     val serifHeadingsInLight: Boolean = true,
-    val activeModelId: String = "anthropic/claude-sonnet-5.6",
+    val activeModelId: String = "OPENROUTER:anthropic/claude-sonnet-5.6",
     val reasoningEffort: ReasoningEffort = ReasoningEffort.MEDIUM,
     val webSearchEnabled: Boolean = false,
     val mcpSkillsEnabled: Boolean = true,
@@ -273,4 +279,11 @@ object DefaultCatalog {
 
     fun defaultModelForProvider(provider: ProviderId): ModelSpec =
         models.firstOrNull { it.provider == provider } ?: models.first()
+
+    fun resolveModel(available: List<ModelSpec>, storedKey: String): ModelSpec {
+        val exact = available.firstOrNull { it.uniqueKey == storedKey }
+        if (exact != null) return exact
+        val legacy = available.firstOrNull { it.id == storedKey }
+        return legacy ?: available.firstOrNull() ?: models.first()
+    }
 }

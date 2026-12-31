@@ -82,7 +82,7 @@ fun ChatScreen(
     val customModels by controller.customModels.collectAsState()
     val allModels = remember(customModels) { controller.allModels() }
     val activeModel = remember(allModels, settings.activeModelId) {
-        allModels.firstOrNull { it.id == settings.activeModelId } ?: allModels.first()
+        com.titaniumai.app.data.DefaultCatalog.resolveModel(allModels, settings.activeModelId)
     }
 
     var inputText by remember { mutableStateOf("") }
@@ -337,7 +337,7 @@ fun ChatScreen(
             onTakePhoto = { cameraLauncher.launch(null) },
             onPickFile = { filePicker.launch("*/*") },
             onVisionUnsupported = { controller.showNotice(it) },
-            onSelectModel = { model -> settingsStore.update { it.copy(activeModelId = model.id) } },
+            onSelectModel = { model -> settingsStore.update { it.copy(activeModelId = model.uniqueKey) } },
             onSelectEffort = { effort -> settingsStore.update { it.copy(reasoningEffort = effort) } },
             onToggleWebSearch = { enabled -> settingsStore.update { it.copy(webSearchEnabled = enabled) } },
             onToggleMcpSkills = { enabled -> settingsStore.update { it.copy(mcpSkillsEnabled = enabled) } }

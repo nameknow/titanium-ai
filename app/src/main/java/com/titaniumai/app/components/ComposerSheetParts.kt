@@ -114,7 +114,7 @@ internal fun ToggleControlRow(
 @Composable
 internal fun ModelPickerInsideSheet(
     models: List<ModelSpec>,
-    activeModelId: String,
+    activeModelKey: String,
     onBack: () -> Unit,
     onSelect: (ModelSpec) -> Unit
 ) {
@@ -146,8 +146,8 @@ internal fun ModelPickerInsideSheet(
                 .heightIn(max = 380.dp),
             verticalArrangement = Arrangement.spacedBy(2.dp)
         ) {
-            items(models, key = { "${it.provider.name}_${it.id}" }) { model ->
-                val selected = model.id == activeModelId
+            items(models, key = { it.uniqueKey }) { model ->
+                val selected = model.uniqueKey == activeModelKey
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier

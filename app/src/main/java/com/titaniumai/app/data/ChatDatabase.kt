@@ -4,10 +4,11 @@ import android.content.ContentValues
 import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
-import com.titaniumai.app.ai.JsonSafe
-import kotlinx.serialization.encodeToString
 
-class ChatDatabase(context: Context) : SQLiteOpenHelper(context, DB_NAME, null, DB_VERSION) {
+class ChatDatabase(
+    context: Context,
+    dbName: String = DB_NAME
+) : SQLiteOpenHelper(context, dbName, null, DB_VERSION), ChatStore {
 
     override fun onCreate(db: SQLiteDatabase) {
         ChatDatabaseSchema.createAllTables(db)
@@ -17,7 +18,7 @@ class ChatDatabase(context: Context) : SQLiteOpenHelper(context, DB_NAME, null, 
         ChatDatabaseSchema.migrate(db, oldVersion)
     }
 
-    fun listSessions(): List<ChatSession> {
+    override fun listSessions(): List<ChatSession> {
         val result = mutableListOf<ChatSession>()
         readableDatabase.rawQuery(
             "SELECT id, title, updated_at, is_pinned FROM sessions ORDER BY is_pinned DESC, updated_at DESC",
@@ -37,7 +38,7 @@ class ChatDatabase(context: Context) : SQLiteOpenHelper(context, DB_NAME, null, 
         return result
     }
 
-    fun searchSessionIdsByContent(rawQuery: String): Set<String> {
+    override fun searchSessionIdsByContent(rawQuery: String): Set<String> {
         val clean = rawQuery.trim()
         if (clean.isEmpty()) return emptySet()
         val ftsTokens = clean.split(Regex("\\s+"))
@@ -53,7 +54,7 @@ class ChatDatabase(context: Context) : SQLiteOpenHelper(context, DB_NAME, null, 
                 ).use { c ->
                     while (c.moveToNext()) result.add(c.getString(0))
                 }
-            }
+            }.getOrNull()
         }
         if (result.isEmpty()) {
             readableDatabase.rawQuery(
@@ -66,132 +67,75 @@ class ChatDatabase(context: Context) : SQLiteOpenHelper(context, DB_NAME, null, 
         return result
     }
 
-    fun upsertSession(session: ChatSession) {
-        val values = ContentValues().apply {
-            put("id", session.id)
-            put("title", session.title)
-            put("updated_at", session.updatedAt)
-            put("is_pinned", if (session.isPinned) 1 else 0)
-        }
-        writableDatabase.insertWithOnConflict("sessions", null, values, SQLiteDatabase.CONFLICT_REPLACE)
+    override fun upsertSession(session: ChatSession) {
+        upsertSessionInternal(writableDatabase, session)
     }
 
-    fun deleteSession(sessionId: String) {
+    override fun deleteSession(sessionId: String) {
         val paths = listMessages(sessionId).flatMap { it.attachments }.map { it.filePath }
         AttachmentProcessor.deleteFiles(paths)
-        writableDatabase.delete("messages", "session_id = ?", arrayOf(sessionId))
-        runCatching { writableDatabase.delete("messages_fts", "session_id = ?", arrayOf(sessionId)) }
-        writableDatabase.delete("sessions", "id = ?", arrayOf(sessionId))
+        inTransaction { db ->
+            db.delete("messages", "session_id = ?", arrayOf(sessionId))
+            runCatching { db.delete("messages_fts", "session_id = ?", arrayOf(sessionId)) }.getOrNull()
+            db.delete("sessions", "id = ?", arrayOf(sessionId))
+        }
     }
 
-    fun clearAllChats() {
-        val allSessions = listSessions()
-        val paths = allSessions.flatMap { listMessages(it.id) }.flatMap { it.attachments }.map { it.filePath }
+    override fun clearAllChats() {
+        val paths = listSessions().flatMap { listMessages(it.id) }.flatMap { it.attachments }.map { it.filePath }
         AttachmentProcessor.deleteFiles(paths)
-        writableDatabase.delete("messages", null, null)
-        runCatching { writableDatabase.delete("messages_fts", null, null) }
-        writableDatabase.delete("sessions", null, null)
+        inTransaction { db ->
+            db.delete("messages", null, null)
+            runCatching { db.delete("messages_fts", null, null) }.getOrNull()
+            db.delete("sessions", null, null)
+        }
     }
 
-    fun listMessages(sessionId: String): List<ChatMessage> {
+    override fun listMessages(sessionId: String): List<ChatMessage> {
         val result = mutableListOf<ChatMessage>()
         readableDatabase.rawQuery(
             """
             SELECT id, session_id, role, content, thinking, search_trace,
                    thinking_seconds, search_sources, attachments, attachment_paths,
-                   model_name, created_at, is_error, is_interrupted, error_message,
-                   input_tokens, output_tokens, context_optimized
+                   model_name, created_at, is_error, is_interrupted, is_truncated,
+                   error_message, input_tokens, output_tokens, context_optimized
             FROM messages WHERE session_id = ? ORDER BY created_at ASC
             """.trimIndent(),
             arrayOf(sessionId)
         ).use { c ->
-            while (c.moveToNext()) {
-                val rawNames = c.getString(8)
-                val storedList = decodeStoredAttachments(c.getString(9))
-                result.add(
-                    ChatMessage(
-                        id = c.getString(0),
-                        sessionId = c.getString(1),
-                        role = runCatching { MessageRole.valueOf(c.getString(2)) }.getOrDefault(MessageRole.ASSISTANT),
-                        content = c.getString(3),
-                        thinking = c.getString(4),
-                        searchTrace = c.getString(5),
-                        thinkingSeconds = c.getInt(6),
-                        searchSourceCount = c.getInt(7),
-                        attachmentNames = if (rawNames.isBlank()) storedList.map { it.name } else rawNames.split("||"),
-                        attachments = storedList,
-                        modelName = c.getString(10),
-                        createdAt = c.getLong(11),
-                        isError = c.getInt(12) == 1,
-                        isInterrupted = c.getInt(13) == 1,
-                        errorMessage = c.getString(14),
-                        inputTokens = c.getInt(15),
-                        outputTokens = c.getInt(16),
-                        contextOptimized = c.getInt(17) == 1
-                    )
-                )
-            }
+            while (c.moveToNext()) result.add(ChatDatabaseMappers.messageFromCursor(c))
         }
         return result
     }
 
-    fun upsertMessage(msg: ChatMessage) {
-        val values = ContentValues().apply {
-            put("id", msg.id)
-            put("session_id", msg.sessionId)
-            put("role", msg.role.name)
-            put("content", msg.content)
-            put("thinking", msg.thinking)
-            put("search_trace", msg.searchTrace)
-            put("thinking_seconds", msg.thinkingSeconds)
-            put("search_sources", msg.searchSourceCount)
-            put("attachments", msg.attachmentNames.joinToString("||"))
-            put("attachment_paths", encodeStoredAttachments(msg.attachments))
-            put("model_name", msg.modelName)
-            put("created_at", msg.createdAt)
-            put("is_error", if (msg.isError) 1 else 0)
-            put("is_interrupted", if (msg.isInterrupted) 1 else 0)
-            put("error_message", msg.errorMessage)
-            put("input_tokens", msg.inputTokens)
-            put("output_tokens", msg.outputTokens)
-            put("context_optimized", if (msg.contextOptimized) 1 else 0)
-        }
-        writableDatabase.insertWithOnConflict("messages", null, values, SQLiteDatabase.CONFLICT_REPLACE)
-        syncFtsRow(msg.id, msg.sessionId, msg.content)
-    }
+    override fun upsertMessage(msg: ChatMessage) = upsertMessageInternal(writableDatabase, msg)
 
-    fun deleteMessage(messageId: String) {
+    override fun deleteMessage(messageId: String) {
         writableDatabase.delete("messages", "id = ?", arrayOf(messageId))
-        runCatching { writableDatabase.delete("messages_fts", "message_id = ?", arrayOf(messageId)) }
+        runCatching { writableDatabase.delete("messages_fts", "message_id = ?", arrayOf(messageId)) }.getOrNull()
     }
 
-    fun deleteMessagesFrom(sessionId: String, fromCreatedAt: Long) {
-        writableDatabase.delete(
-            "messages",
-            "session_id = ? AND created_at >= ?",
-            arrayOf(sessionId, fromCreatedAt.toString())
-        )
-        runCatching {
-            writableDatabase.execSQL(
-                "DELETE FROM messages_fts WHERE session_id = ? AND message_id NOT IN (SELECT id FROM messages WHERE session_id = ?)",
-                arrayOf(sessionId, sessionId)
-            )
-        }
+    override fun deleteMessagesFrom(sessionId: String, fromCreatedAt: Long) {
+        deleteMessagesFromInternal(writableDatabase, sessionId, fromCreatedAt)
     }
 
-    private fun syncFtsRow(messageId: String, sessionId: String, content: String) {
-        runCatching {
-            writableDatabase.delete("messages_fts", "message_id = ?", arrayOf(messageId))
-            val fts = ContentValues().apply {
-                put("message_id", messageId)
-                put("session_id", sessionId)
-                put("content", content)
-            }
-            writableDatabase.insert("messages_fts", null, fts)
-        }
+    override fun saveTurnStart(session: ChatSession?, userMessage: ChatMessage) = inTransaction { db ->
+        if (session != null) upsertSessionInternal(db, session)
+        upsertMessageInternal(db, userMessage)
     }
 
-    fun listMcpServers(): List<McpServerConfig> {
+    override fun replaceMessagesFrom(
+        sessionId: String,
+        fromCreatedAt: Long,
+        newUserMessage: ChatMessage,
+        updatedSession: ChatSession?
+    ) = inTransaction { db ->
+        deleteMessagesFromInternal(db, sessionId, fromCreatedAt)
+        upsertMessageInternal(db, newUserMessage)
+        if (updatedSession != null) upsertSessionInternal(db, updatedSession)
+    }
+
+    override fun listMcpServers(): List<McpServerConfig> {
         val list = mutableListOf<McpServerConfig>()
         readableDatabase.rawQuery("SELECT id, name, endpoint_url, enabled, tool_count FROM mcp_servers", null).use { c ->
             while (c.moveToNext()) {
@@ -201,7 +145,7 @@ class ChatDatabase(context: Context) : SQLiteOpenHelper(context, DB_NAME, null, 
         return list
     }
 
-    fun upsertMcpServer(server: McpServerConfig) {
+    override fun upsertMcpServer(server: McpServerConfig) {
         val values = ContentValues().apply {
             put("id", server.id)
             put("name", server.name)
@@ -212,11 +156,11 @@ class ChatDatabase(context: Context) : SQLiteOpenHelper(context, DB_NAME, null, 
         writableDatabase.insertWithOnConflict("mcp_servers", null, values, SQLiteDatabase.CONFLICT_REPLACE)
     }
 
-    fun deleteMcpServer(id: String) {
+    override fun deleteMcpServer(id: String) {
         writableDatabase.delete("mcp_servers", "id = ?", arrayOf(id))
     }
 
-    fun listSkills(): List<SkillItem> {
+    override fun listSkills(): List<SkillItem> {
         val list = mutableListOf<SkillItem>()
         readableDatabase.rawQuery("SELECT id, name, instruction, enabled FROM skills", null).use { c ->
             while (c.moveToNext()) {
@@ -226,7 +170,7 @@ class ChatDatabase(context: Context) : SQLiteOpenHelper(context, DB_NAME, null, 
         return list
     }
 
-    fun upsertSkill(skill: SkillItem) {
+    override fun upsertSkill(skill: SkillItem) {
         val values = ContentValues().apply {
             put("id", skill.id)
             put("name", skill.name)
@@ -236,59 +180,82 @@ class ChatDatabase(context: Context) : SQLiteOpenHelper(context, DB_NAME, null, 
         writableDatabase.insertWithOnConflict("skills", null, values, SQLiteDatabase.CONFLICT_REPLACE)
     }
 
-    fun deleteSkill(id: String) {
+    override fun deleteSkill(id: String) {
         writableDatabase.delete("skills", "id = ?", arrayOf(id))
     }
 
-    fun listCustomModels(): List<ModelSpec> {
+    override fun listCustomModels(): List<ModelSpec> {
         val list = mutableListOf<ModelSpec>()
         readableDatabase.rawQuery(
-            "SELECT id, display_name, provider, supports_reasoning, supports_vision, context_window FROM custom_models",
+            "SELECT provider, model_id, display_name, supports_reasoning, supports_vision, context_window FROM custom_models",
             null
         ).use { c ->
-            while (c.moveToNext()) {
-                val prov = runCatching { ProviderId.valueOf(c.getString(2)) }.getOrDefault(ProviderId.CUSTOM)
-                list.add(
-                    ModelSpec(
-                        id = c.getString(0),
-                        displayName = c.getString(1),
-                        provider = prov,
-                        supportsReasoning = c.getInt(3) == 1,
-                        supportsVision = c.getInt(4) == 1,
-                        isCustom = true,
-                        contextWindow = c.getInt(5).takeIf { it > 0 } ?: 128_000
-                    )
-                )
-            }
+            while (c.moveToNext()) list.add(ChatDatabaseMappers.customModelFromCursor(c))
         }
         return list
     }
 
-    fun upsertCustomModel(model: ModelSpec) {
-        val values = ContentValues().apply {
-            put("id", model.id)
-            put("display_name", model.displayName)
-            put("provider", model.provider.name)
-            put("supports_reasoning", if (model.supportsReasoning) 1 else 0)
-            put("supports_vision", if (model.supportsVision) 1 else 0)
-            put("context_window", model.contextWindow)
+    override fun upsertCustomModel(model: ModelSpec) {
+        writableDatabase.insertWithOnConflict(
+            "custom_models",
+            null,
+            ChatDatabaseMappers.customModelToValues(model),
+            SQLiteDatabase.CONFLICT_REPLACE
+        )
+    }
+
+    override fun deleteCustomModel(provider: ProviderId, modelId: String) {
+        writableDatabase.delete(
+            "custom_models",
+            "provider = ? AND model_id = ?",
+            arrayOf(provider.name, modelId)
+        )
+    }
+
+    private fun inTransaction(block: (SQLiteDatabase) -> Unit) {
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            block(db)
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
         }
-        writableDatabase.insertWithOnConflict("custom_models", null, values, SQLiteDatabase.CONFLICT_REPLACE)
     }
 
-    fun deleteCustomModel(id: String) {
-        writableDatabase.delete("custom_models", "id = ?", arrayOf(id))
+    private fun upsertSessionInternal(db: SQLiteDatabase, session: ChatSession) {
+        db.insertWithOnConflict("sessions", null, ChatDatabaseMappers.sessionToValues(session), SQLiteDatabase.CONFLICT_REPLACE)
     }
 
-    private fun encodeStoredAttachments(list: List<StoredAttachment>): String =
-        if (list.isEmpty()) "" else runCatching { JsonSafe.json.encodeToString(list) }.getOrDefault("")
+    private fun upsertMessageInternal(db: SQLiteDatabase, msg: ChatMessage) {
+        db.insertWithOnConflict("messages", null, ChatDatabaseMappers.messageToValues(msg), SQLiteDatabase.CONFLICT_REPLACE)
+        syncFtsRow(db, msg.id, msg.sessionId, msg.content)
+    }
 
-    private fun decodeStoredAttachments(raw: String): List<StoredAttachment> =
-        if (raw.isBlank()) emptyList()
-        else runCatching { JsonSafe.json.decodeFromString<List<StoredAttachment>>(raw) }.getOrDefault(emptyList())
+    private fun deleteMessagesFromInternal(db: SQLiteDatabase, sessionId: String, fromCreatedAt: Long) {
+        db.delete("messages", "session_id = ? AND created_at >= ?", arrayOf(sessionId, fromCreatedAt.toString()))
+        runCatching {
+            db.execSQL(
+                "DELETE FROM messages_fts WHERE session_id = ? AND message_id NOT IN (SELECT id FROM messages WHERE session_id = ?)",
+                arrayOf(sessionId, sessionId)
+            )
+        }.getOrNull()
+    }
+
+    private fun syncFtsRow(db: SQLiteDatabase, messageId: String, sessionId: String, content: String) {
+        runCatching {
+            db.delete("messages_fts", "message_id = ?", arrayOf(messageId))
+            val fts = ContentValues().apply {
+                put("message_id", messageId)
+                put("session_id", sessionId)
+                put("content", content)
+            }
+            db.insert("messages_fts", null, fts)
+        }.getOrNull()
+    }
 
     companion object {
         private const val DB_NAME = "titanium_ai.db"
-        private const val DB_VERSION = 3
+        const val DB_VERSION = 4
     }
 }

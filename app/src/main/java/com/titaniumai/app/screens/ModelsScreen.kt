@@ -65,9 +65,11 @@ fun ModelsScreen(
     val palette = LocalTitaniumPalette.current
     val settings by settingsStore.settings.collectAsState()
     val customModels by controller.customModels.collectAsState()
-    val grouped = remember(customModels) {
-        controller.allModels().groupBy { it.provider }
+    val allModels = remember(customModels) { controller.allModels() }
+    val activeModel = remember(allModels, settings.activeModelId) {
+        com.titaniumai.app.data.DefaultCatalog.resolveModel(allModels, settings.activeModelId)
     }
+    val grouped = remember(allModels) { allModels.groupBy { it.provider } }
     var showAddDialog by remember { mutableStateOf(false) }
     var showSyncDialog by remember { mutableStateOf(false) }
     var syncNotice by remember { mutableStateOf<String?>(null) }
@@ -135,8 +137,8 @@ fun ModelsScreen(
                         )
                     }
                 }
-                items(models, key = { "${it.provider.name}_${it.id}" }) { model ->
-                    val active = settings.activeModelId == model.id
+                items(models, key = { it.uniqueKey }) { model ->
+                    val active = activeModel.uniqueKey == model.uniqueKey
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier
@@ -144,7 +146,7 @@ fun ModelsScreen(
                             .clip(RoundedCornerShape(14.dp))
                             .background(if (active) palette.surfaceContainerHigh else palette.surfaceContainer)
                             .clickable {
-                                settingsStore.update { it.copy(activeModelId = model.id) }
+                                settingsStore.update { it.copy(activeModelId = model.uniqueKey) }
                             }
                             .padding(horizontal = 14.dp, vertical = 11.dp)
                     ) {
@@ -180,7 +182,7 @@ fun ModelsScreen(
                         }
                         if (model.isCustom) {
                             IconButton(
-                                onClick = { controller.deleteCustomModel(model.id) },
+                                onClick = { controller.deleteCustomModel(model.provider, model.id) },
                                 modifier = Modifier.size(48.dp)
                             ) {
                                 Icon(
@@ -213,7 +215,7 @@ fun ModelsScreen(
             onDismiss = { showAddDialog = false },
             onAdd = { model ->
                 controller.addCustomModel(model)
-                settingsStore.update { it.copy(activeModelId = model.id) }
+                settingsStore.update { it.copy(activeModelId = model.uniqueKey) }
                 showAddDialog = false
             }
         )

@@ -1,10 +1,11 @@
 package com.titaniumai.app.data
 
-import com.titaniumai.app.ai.AiClient
+import com.titaniumai.app.ai.AiGateway
 import com.titaniumai.app.ai.GitHubRepoInspector
 import com.titaniumai.app.ai.McpDiscoveryResult
 import com.titaniumai.app.ai.McpJsonRpcClient
 import com.titaniumai.app.ai.WebSearcher
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -14,18 +15,26 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.util.UUID
+import java.util.concurrent.atomic.AtomicLong
 
 class ChatController(
-    private val db: ChatDatabase,
-    private val vault: KeystoreVault,
-    private val settingsStore: SettingsStore,
-    private val aiClient: AiClient,
+    private val db: ChatStore,
+    private val vault: SecretStore,
+    private val settingsStore: SettingsRepository,
+    private val aiClient: AiGateway,
     private val webSearcher: WebSearcher,
     private val repoInspector: GitHubRepoInspector,
-    private val mcpClient: McpJsonRpcClient
+    private val mcpClient: McpJsonRpcClient,
+    mainDispatcher: CoroutineDispatcher = Dispatchers.Main.immediate,
+    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    private val clockMs: () -> Long = { System.currentTimeMillis() }
 ) {
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
-    private val turnExecutor = ChatTurnExecutor(db, vault, aiClient, webSearcher, repoInspector, mcpClient)
+    private val scope = CoroutineScope(SupervisorJob() + mainDispatcher)
+    private val catalog = CatalogManager(db, vault, aiClient, mcpClient, scope, ioDispatcher)
+    private val turnExecutor = ChatTurnExecutor(
+        db, vault, aiClient, webSearcher, repoInspector, mcpClient, ioDispatcher, clockMs
+    )
 
     private val _sessions = MutableStateFlow<List<ChatSession>>(emptyList())
     val sessions: StateFlow<List<ChatSession>> = _sessions.asStateFlow()
@@ -36,14 +45,9 @@ class ChatController(
     private val _messages = MutableStateFlow<List<ChatMessage>>(emptyList())
     val messages: StateFlow<List<ChatMessage>> = _messages.asStateFlow()
 
-    private val _customModels = MutableStateFlow<List<ModelSpec>>(emptyList())
-    val customModels: StateFlow<List<ModelSpec>> = _customModels.asStateFlow()
-
-    private val _mcpServers = MutableStateFlow<List<McpServerConfig>>(emptyList())
-    val mcpServers: StateFlow<List<McpServerConfig>> = _mcpServers.asStateFlow()
-
-    private val _skills = MutableStateFlow<List<SkillItem>>(emptyList())
-    val skills: StateFlow<List<SkillItem>> = _skills.asStateFlow()
+    val customModels: StateFlow<List<ModelSpec>> = catalog.customModels
+    val mcpServers: StateFlow<List<McpServerConfig>> = catalog.mcpServers
+    val skills: StateFlow<List<SkillItem>> = catalog.skills
 
     private val _isGenerating = MutableStateFlow(false)
     val isGenerating: StateFlow<Boolean> = _isGenerating.asStateFlow()
@@ -51,35 +55,28 @@ class ChatController(
     private val _notice = MutableStateFlow<String?>(null)
     val notice: StateFlow<String?> = _notice.asStateFlow()
 
+    private val generationSeq = AtomicLong(0L)
+    private val activeGenerationId = AtomicLong(0L)
     private var activeJob: Job? = null
 
     init {
         refreshAll()
     }
 
-    fun clearNotice() {
-        _notice.value = null
-    }
-
-    fun showNotice(message: String) {
-        _notice.value = message
-    }
+    fun clearNotice() { _notice.value = null }
+    fun showNotice(message: String) { _notice.value = message }
 
     fun refreshAll() {
         scope.launch {
-            _sessions.value = withContext(Dispatchers.IO) { db.listSessions() }
-            _customModels.value = withContext(Dispatchers.IO) { db.listCustomModels() }
-            _mcpServers.value = withContext(Dispatchers.IO) { db.listMcpServers() }
-            _skills.value = withContext(Dispatchers.IO) { db.listSkills() }
+            _sessions.value = withContext(ioDispatcher) { db.listSessions() }
+            catalog.refresh()
         }
     }
 
-    fun allModels(): List<ModelSpec> = DefaultCatalog.models + _customModels.value
+    fun allModels(): List<ModelSpec> = catalog.allModels()
 
-    fun activeModel(): ModelSpec {
-        val id = settingsStore.settings.value.activeModelId
-        return allModels().firstOrNull { it.id == id } ?: DefaultCatalog.models.first()
-    }
+    fun activeModel(): ModelSpec =
+        DefaultCatalog.resolveModel(allModels(), settingsStore.settings.value.activeModelId)
 
     fun startNewChat() {
         stopGeneration()
@@ -91,69 +88,93 @@ class ChatController(
         stopGeneration()
         _activeSessionId.value = sessionId
         scope.launch {
-            _messages.value = withContext(Dispatchers.IO) { db.listMessages(sessionId) }
+            _messages.value = withContext(ioDispatcher) { db.listMessages(sessionId) }
         }
     }
 
     fun deleteSession(sessionId: String) {
         if (_activeSessionId.value == sessionId) startNewChat()
         scope.launch {
-            withContext(Dispatchers.IO) { db.deleteSession(sessionId) }
-            _sessions.value = withContext(Dispatchers.IO) { db.listSessions() }
+            withContext(ioDispatcher) { db.deleteSession(sessionId) }
+            _sessions.value = withContext(ioDispatcher) { db.listSessions() }
         }
     }
 
     fun clearAllChats() {
         startNewChat()
         scope.launch {
-            withContext(Dispatchers.IO) { db.clearAllChats() }
+            withContext(ioDispatcher) { db.clearAllChats() }
             _sessions.value = emptyList()
         }
     }
 
-    suspend fun searchMatchingSessionIds(query: String): Set<String> = withContext(Dispatchers.IO) {
-        db.searchSessionIdsByContent(query)
-    }
+    suspend fun searchMatchingSessionIds(query: String): Set<String> =
+        withContext(ioDispatcher) { db.searchSessionIdsByContent(query) }
 
-    suspend fun loadChatsForExport(): List<Pair<ChatSession, List<ChatMessage>>> = withContext(Dispatchers.IO) {
-        db.listSessions().map { session -> session to db.listMessages(session.id) }
-    }
+    suspend fun loadChatsForExport(): List<Pair<ChatSession, List<ChatMessage>>> =
+        withContext(ioDispatcher) { db.listSessions().map { it to db.listMessages(it.id) } }
 
     fun stopGeneration() {
-        activeJob?.cancel()
+        val jobToCancel = activeJob
+        activeGenerationId.set(0L)
         activeJob = null
         _isGenerating.value = false
+        jobToCancel?.cancel()
     }
 
     fun sendMessage(prompt: String, attachments: List<AttachmentItem>) {
-        val cleanText = prompt.trim()
-        if (cleanText.isEmpty() && attachments.isEmpty()) return
-        if (_isGenerating.value) return
+        launchSendMessage(prompt, attachments, emptyList(), replaceFromCreatedAt = null)
+    }
 
-        val settings = settingsStore.settings.value
-        val model = activeModel()
-        AttachmentProcessor.validateVisionSupport(attachments, model.supportsVision, model.displayName)?.let { err ->
-            _notice.value = err
+    private fun launchSendMessage(
+        prompt: String,
+        attachments: List<AttachmentItem>,
+        storedToHydrate: List<StoredAttachment>,
+        replaceFromCreatedAt: Long?
+    ) {
+        val cleanText = prompt.trim()
+        if (cleanText.isEmpty() && attachments.isEmpty() && storedToHydrate.isEmpty()) return
+        if (_isGenerating.value) {
+            _notice.value = "Yanıt üretimi sürüyor. Yeni mesaj göndermeden önce mevcut yanıtı durdurun."
             return
         }
 
-        val sessionId = _activeSessionId.value ?: ChatSession(
-            title = cleanText.ifBlank { attachments.firstOrNull()?.name ?: "Yeni Sohbet" }.take(44)
-        ).also { created ->
-            _activeSessionId.value = created.id
-            scope.launch(Dispatchers.IO) { db.upsertSession(created) }
-            _sessions.value = listOf(created) + _sessions.value
-        }.id
+        val settings = settingsStore.settings.value
+        val model = activeModel()
+        val hasImage = attachments.any { it.isImage } ||
+            storedToHydrate.any { it.mimeType.startsWith("image/", ignoreCase = true) }
+        if (hasImage && !model.supportsVision) {
+            _notice.value = "${model.displayName} görsel desteklemiyor. Görsel göndermek için Vision destekli bir model seçin."
+            return
+        }
 
+        val nowMs = clockMs()
+        val existingSession = _activeSessionId.value?.let { sid -> _sessions.value.firstOrNull { it.id == sid } }
+        val sessionToSave = existingSession?.copy(updatedAt = nowMs) ?: ChatSession(
+            id = _activeSessionId.value ?: UUID.randomUUID().toString(),
+            title = cleanText.ifBlank {
+                attachments.firstOrNull()?.name ?: storedToHydrate.firstOrNull()?.name ?: "Yeni Sohbet"
+            }.take(44),
+            updatedAt = nowMs
+        )
+        val sessionId = sessionToSave.id
+        if (_activeSessionId.value == null) {
+            _activeSessionId.value = sessionId
+            _sessions.value = listOf(sessionToSave) + _sessions.value
+        }
+
+        val storedList = storedToHydrate.ifEmpty { attachments.mapNotNull { it.toStored() } }
+        val namesList = if (attachments.isNotEmpty()) attachments.map { it.name } else storedToHydrate.map { it.name }
         val userMsg = ChatMessage(
             sessionId = sessionId,
             role = MessageRole.USER,
             content = cleanText.ifBlank { "Ekli içerikleri incele." },
-            attachmentNames = attachments.map { it.name },
-            attachments = attachments.mapNotNull { it.toStored() }
+            attachmentNames = namesList,
+            attachments = storedList,
+            createdAt = nowMs
         )
         val detectedRepo = repoInspector.detectRepoRef(cleanText)
-        val activeMcps = if (settings.mcpSkillsEnabled) _mcpServers.value.filter { it.enabled } else emptyList()
+        val activeMcps = if (settings.mcpSkillsEnabled) mcpServers.value.filter { it.enabled } else emptyList()
         val needsResearch = settings.webSearchEnabled || detectedRepo != null || activeMcps.isNotEmpty()
         val assistantMsg = ChatMessage(
             sessionId = sessionId,
@@ -161,44 +182,46 @@ class ChatController(
             content = "",
             activePhase = if (needsResearch) ProcessPhase.SEARCHING else ProcessPhase.THINKING,
             modelName = model.displayName,
-            createdAt = System.currentTimeMillis() + 1
+            createdAt = nowMs + 1
         )
 
         val historyForModel = _messages.value + userMsg
         _messages.value = historyForModel + assistantMsg
-        _isGenerating.value = true
 
-        activeJob = scope.launch {
-            try {
-                withContext(Dispatchers.IO) {
-                    db.upsertMessage(userMsg)
-                    val updatedSession = _sessions.value.firstOrNull { it.id == sessionId }
-                        ?.copy(updatedAt = System.currentTimeMillis())
-                    if (updatedSession != null) db.upsertSession(updatedSession)
-                    _sessions.value = db.listSessions()
+        startTrackedGeneration {
+            val (refreshedSessions, preloadedForUser) = withContext(ioDispatcher) {
+                if (replaceFromCreatedAt != null) {
+                    db.replaceMessagesFrom(sessionId, replaceFromCreatedAt, userMsg, sessionToSave)
+                } else {
+                    db.saveTurnStart(sessionToSave, userMsg)
                 }
-                turnExecutor.executeTurn(
-                    model = model,
-                    settings = settings,
-                    activeSkills = _skills.value.filter { it.enabled },
-                    activeMcpServers = activeMcps,
-                    historyForModel = historyForModel,
-                    targetAssistant = assistantMsg,
-                    preloadedAttachments = mapOf(userMsg.id to attachments),
-                    detectedRepo = detectedRepo,
-                    isContinuation = false,
-                    onUpdate = { snap -> scope.launch { updateMessageInList(snap) } }
-                )
-                _mcpServers.value = withContext(Dispatchers.IO) { db.listMcpServers() }
-            } finally {
-                _isGenerating.value = false
-                activeJob = null
+                val hydrated = attachments.ifEmpty { storedToHydrate.mapNotNull { AttachmentProcessor.hydrate(it) } }
+                db.listSessions() to hydrated
             }
+            _sessions.value = refreshedSessions
+
+            turnExecutor.executeTurn(
+                model = model,
+                settings = settings,
+                activeSkills = skills.value.filter { it.enabled },
+                activeMcpServers = activeMcps,
+                historyForModel = historyForModel,
+                targetAssistant = assistantMsg,
+                preloadedAttachments = if (preloadedForUser.isEmpty()) emptyMap() else mapOf(userMsg.id to preloadedForUser),
+                detectedRepo = detectedRepo,
+                isContinuation = false,
+                onUpdate = { snap -> scope.launch { updateMessageInList(snap) } },
+                onDiscard = { msgId -> scope.launch { removeMessageFromList(msgId) } }
+            )
+            catalog.refreshMcpServers()
         }
     }
 
     fun continueInterrupted(messageId: String) {
-        if (_isGenerating.value) return
+        if (_isGenerating.value) {
+            _notice.value = "Yanıt üretimi sürüyor. Devam etmeden önce mevcut yanıtı durdurun."
+            return
+        }
         val list = _messages.value
         val idx = list.indexOfFirst { it.id == messageId && it.role == MessageRole.ASSISTANT }
         if (idx < 0) return
@@ -209,134 +232,115 @@ class ChatController(
         val resuming = partialMsg.copy(
             activePhase = ProcessPhase.THINKING,
             isInterrupted = false,
+            isTruncated = false,
             isError = false,
             errorMessage = ""
         )
         updateMessageInList(resuming)
-        _isGenerating.value = true
 
+        val promptText = if (partialMsg.isTruncated) {
+            "Önceki yanıt maksimum uzunluk sınırına ulaştığı için kesildi. Tekrar etmeden kaldığın yerden doğrudan devam et."
+        } else {
+            "Önceki yanıt yarıda kesildi. Tekrar etmeden kaldığın yerden doğrudan devam et."
+        }
         val continuationPrompt = ChatMessage(
             sessionId = partialMsg.sessionId,
             role = MessageRole.USER,
-            content = "Önceki yanıt yarıda kesildi. Tekrar etmeden kaldığın yerden doğrudan devam et."
+            content = promptText,
+            createdAt = clockMs()
         )
         val historyForModel = list.take(idx + 1) + continuationPrompt
 
-        activeJob = scope.launch {
-            try {
-                turnExecutor.executeTurn(
-                    model = model,
-                    settings = settings,
-                    activeSkills = _skills.value.filter { it.enabled },
-                    activeMcpServers = emptyList(),
-                    historyForModel = historyForModel,
-                    targetAssistant = resuming,
-                    preloadedAttachments = emptyMap(),
-                    detectedRepo = null,
-                    isContinuation = true,
-                    onUpdate = { snap -> scope.launch { updateMessageInList(snap) } }
-                )
-            } finally {
-                _isGenerating.value = false
-                activeJob = null
-            }
+        startTrackedGeneration {
+            turnExecutor.executeTurn(
+                model = model,
+                settings = settings,
+                activeSkills = skills.value.filter { it.enabled },
+                activeMcpServers = emptyList(),
+                historyForModel = historyForModel,
+                targetAssistant = resuming,
+                preloadedAttachments = emptyMap(),
+                detectedRepo = null,
+                isContinuation = true,
+                onUpdate = { snap -> scope.launch { updateMessageInList(snap) } }
+            )
         }
     }
 
     fun editAndResend(messageId: String, updatedText: String) {
         val clean = updatedText.trim()
-        if (clean.isEmpty() || _isGenerating.value) return
+        if (clean.isEmpty()) return
+        if (_isGenerating.value) {
+            _notice.value = "Yanıt üretimi sürerken mesaj düzenlenemez."
+            return
+        }
         val list = _messages.value
         val idx = list.indexOfFirst { it.id == messageId && it.role == MessageRole.USER }
         if (idx < 0) return
         val target = list[idx]
-        val hydrated = target.attachments.mapNotNull { AttachmentProcessor.hydrate(it) }
         _messages.value = list.take(idx)
-        scope.launch(Dispatchers.IO) { db.deleteMessagesFrom(target.sessionId, target.createdAt) }
-        sendMessage(clean, hydrated)
+        launchSendMessage(clean, emptyList(), target.attachments, replaceFromCreatedAt = target.createdAt)
+    }
+
+    fun regenerateLast() {
+        if (_isGenerating.value) {
+            _notice.value = "Yanıt üretimi sürerken yeniden üretim başlatılamaz."
+            return
+        }
+        val list = _messages.value
+        val lastUser = list.lastOrNull { it.role == MessageRole.USER } ?: return
+        val trimmed = list.dropLastWhile { it.role == MessageRole.ASSISTANT }
+        _messages.value = trimmed.dropLast(1)
+        launchSendMessage(lastUser.content, emptyList(), lastUser.attachments, replaceFromCreatedAt = lastUser.createdAt)
     }
 
     fun deleteMessage(messageId: String) {
         if (_isGenerating.value) return
         val target = _messages.value.firstOrNull { it.id == messageId } ?: return
         _messages.value = _messages.value.filterNot { it.id == messageId }
-        scope.launch(Dispatchers.IO) {
-            AttachmentProcessor.deleteFiles(target.attachments.map { it.filePath })
-            db.deleteMessage(messageId)
-        }
-    }
-
-    suspend fun syncProviderModels(provider: ProviderId): Result<Int> = runCatching {
-        val fetched = aiClient.fetchAvailableModels(provider)
-        val existingIds = allModels().map { "${it.provider.name}:${it.id}" }.toSet()
-        val added = fetched.filter { "${it.provider.name}:${it.id}" !in existingIds }
-        withContext(Dispatchers.IO) { added.forEach { db.upsertCustomModel(it) } }
-        _customModels.value = withContext(Dispatchers.IO) { db.listCustomModels() }
-        added.size
-    }
-
-    fun regenerateLast() {
-        val list = _messages.value
-        val lastUser = list.lastOrNull { it.role == MessageRole.USER } ?: return
-        val hydrated = lastUser.attachments.mapNotNull { AttachmentProcessor.hydrate(it) }
-        val trimmed = list.dropLastWhile { it.role == MessageRole.ASSISTANT }
-        _messages.value = trimmed.dropLast(1)
-        scope.launch(Dispatchers.IO) { db.deleteMessagesFrom(lastUser.sessionId, lastUser.createdAt) }
-        sendMessage(lastUser.content, hydrated)
-    }
-
-    fun addCustomModel(model: ModelSpec) = launchRefreshModels { db.upsertCustomModel(model) }
-    fun deleteCustomModel(id: String) = launchRefreshModels { db.deleteCustomModel(id) }
-
-    fun upsertMcpServer(server: McpServerConfig, bearerToken: String? = null) {
         scope.launch {
-            if (bearerToken != null) vault.saveMcpToken(server.id, bearerToken)
-            withContext(Dispatchers.IO) { db.upsertMcpServer(server) }
-            _mcpServers.value = withContext(Dispatchers.IO) { db.listMcpServers() }
+            withContext(ioDispatcher) {
+                AttachmentProcessor.deleteFiles(target.attachments.map { it.filePath })
+                db.deleteMessage(messageId)
+            }
         }
     }
 
-    fun deleteMcpServer(id: String) {
-        scope.launch {
-            vault.deleteMcpToken(id)
-            withContext(Dispatchers.IO) { db.deleteMcpServer(id) }
-            _mcpServers.value = withContext(Dispatchers.IO) { db.listMcpServers() }
-        }
-    }
-
+    suspend fun syncProviderModels(provider: ProviderId): Result<Int> = catalog.syncProviderModels(provider)
+    fun addCustomModel(model: ModelSpec) = catalog.addCustomModel(model)
+    fun deleteCustomModel(provider: ProviderId, modelId: String) = catalog.deleteCustomModel(provider, modelId)
+    fun upsertMcpServer(server: McpServerConfig, bearerToken: String? = null) = catalog.upsertMcpServer(server, bearerToken)
+    fun deleteMcpServer(id: String) = catalog.deleteMcpServer(id)
     fun getMcpToken(serverId: String): String = vault.getMcpToken(serverId)
     fun hasMcpToken(serverId: String): Boolean = vault.hasMcpToken(serverId)
     fun saveMcpToken(serverId: String, token: String) = vault.saveMcpToken(serverId, token)
+    suspend fun discoverMcpServer(server: McpServerConfig, tokenOverride: String? = null): McpDiscoveryResult =
+        catalog.discoverMcpServer(server, tokenOverride)
+    fun upsertSkill(skill: SkillItem) = catalog.upsertSkill(skill)
+    fun deleteSkill(id: String) = catalog.deleteSkill(id)
 
-    suspend fun discoverMcpServer(server: McpServerConfig, tokenOverride: String? = null): McpDiscoveryResult {
-        val token = tokenOverride ?: vault.getMcpToken(server.id)
-        if (tokenOverride != null) vault.saveMcpToken(server.id, tokenOverride)
-        val result = mcpClient.discoverTools(server.endpointUrl, token)
-        if (result.success) {
-            withContext(Dispatchers.IO) { db.upsertMcpServer(server.copy(discoveredToolCount = result.tools.size)) }
-            _mcpServers.value = withContext(Dispatchers.IO) { db.listMcpServers() }
+    private fun startTrackedGeneration(block: suspend () -> Unit) {
+        val myId = generationSeq.incrementAndGet()
+        activeGenerationId.set(myId)
+        _isGenerating.value = true
+        val job = scope.launch {
+            try {
+                block()
+            } finally {
+                if (activeGenerationId.compareAndSet(myId, 0L)) {
+                    activeJob = null
+                    _isGenerating.value = false
+                }
+            }
         }
-        return result
-    }
-
-    fun upsertSkill(skill: SkillItem) = launchRefreshSkills { db.upsertSkill(skill) }
-    fun deleteSkill(id: String) = launchRefreshSkills { db.deleteSkill(id) }
-
-    private fun launchRefreshModels(action: () -> Unit) {
-        scope.launch {
-            withContext(Dispatchers.IO) { action() }
-            _customModels.value = withContext(Dispatchers.IO) { db.listCustomModels() }
-        }
-    }
-
-    private fun launchRefreshSkills(action: () -> Unit) {
-        scope.launch {
-            withContext(Dispatchers.IO) { action() }
-            _skills.value = withContext(Dispatchers.IO) { db.listSkills() }
-        }
+        if (activeGenerationId.get() == myId) activeJob = job
     }
 
     private fun updateMessageInList(updated: ChatMessage) {
         _messages.value = _messages.value.map { if (it.id == updated.id) updated else it }
+    }
+
+    private fun removeMessageFromList(messageId: String) {
+        _messages.value = _messages.value.filterNot { it.id == messageId }
     }
 }

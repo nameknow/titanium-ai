@@ -1,9 +1,8 @@
 package com.titaniumai.app.data
 
-import android.os.SystemClock
 import com.titaniumai.app.ai.AgentLoop
-import com.titaniumai.app.ai.AiClient
 import com.titaniumai.app.ai.AiError
+import com.titaniumai.app.ai.AiGateway
 import com.titaniumai.app.ai.AppTool
 import com.titaniumai.app.ai.ContextWindowManager
 import com.titaniumai.app.ai.GitHubRepoInspector
@@ -11,16 +10,20 @@ import com.titaniumai.app.ai.McpJsonRpcClient
 import com.titaniumai.app.ai.TokenUsage
 import com.titaniumai.app.ai.WebSearcher
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
 
 internal class ChatTurnExecutor(
-    private val db: ChatDatabase,
-    private val vault: KeystoreVault,
-    private val aiClient: AiClient,
+    private val db: ChatStore,
+    private val vault: SecretStore,
+    private val aiClient: AiGateway,
     private val webSearcher: WebSearcher,
     private val repoInspector: GitHubRepoInspector,
-    private val mcpClient: McpJsonRpcClient
+    private val mcpClient: McpJsonRpcClient,
+    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    private val clockMs: () -> Long = { System.nanoTime() / 1_000_000L }
 ) {
     private val agentLoop = AgentLoop(maxSteps = AgentLoop.DEFAULT_MAX_STEPS)
 
@@ -34,10 +37,11 @@ internal class ChatTurnExecutor(
         preloadedAttachments: Map<String, List<AttachmentItem>>,
         detectedRepo: Pair<String, String>?,
         isContinuation: Boolean,
-        onUpdate: (ChatMessage) -> Unit
+        onUpdate: (ChatMessage) -> Unit,
+        onDiscard: (String) -> Unit = {}
     ) {
         var current = targetAssistant
-        val startMs = SystemClock.uptimeMillis()
+        val startMs = clockMs()
         val textBuf = StringBuilder(if (isContinuation) targetAssistant.content else "")
         val thinkBuf = StringBuilder(if (isContinuation) targetAssistant.thinking else "")
         var thinkingStartedMs = 0L
@@ -65,7 +69,7 @@ internal class ChatTurnExecutor(
                         } else {
                             tools.addAll(mcpTools)
                             if (mcpTools.size != server.discoveredToolCount) {
-                                withContext(Dispatchers.IO) {
+                                withContext(ioDispatcher) {
                                     db.upsertMcpServer(server.copy(discoveredToolCount = mcpTools.size))
                                 }
                             }
@@ -74,7 +78,7 @@ internal class ChatTurnExecutor(
                 }
             }
 
-            val hydratedMap = withContext(Dispatchers.IO) {
+            val hydratedMap = withContext(ioDispatcher) {
                 hydrateHistoryAttachments(historyForModel, preloadedAttachments)
             }
             val rawSystem = buildSystemPrompt(
@@ -101,12 +105,12 @@ internal class ChatTurnExecutor(
                 initialSourceCount = current.searchSourceCount,
                 onChunk = { chunk ->
                     if (chunk.thinkingDelta.isNotEmpty()) {
-                        if (thinkingStartedMs == 0L) thinkingStartedMs = SystemClock.uptimeMillis()
+                        if (thinkingStartedMs == 0L) thinkingStartedMs = clockMs()
                         thinkBuf.append(chunk.thinkingDelta)
                     }
                     if (chunk.textDelta.isNotEmpty()) {
                         if (thinkingStartedMs > 0L && thinkingDoneSec == 0) {
-                            thinkingDoneSec = ((SystemClock.uptimeMillis() - thinkingStartedMs) / 1000L)
+                            thinkingDoneSec = ((clockMs() - thinkingStartedMs) / 1000L)
                                 .toInt().coerceAtLeast(1)
                         }
                         textBuf.append(chunk.textDelta)
@@ -114,7 +118,7 @@ internal class ChatTurnExecutor(
                     if (chunk.usage != null) {
                         totalUsage = totalUsage.merge(chunk.usage)
                     }
-                    val now = SystemClock.uptimeMillis()
+                    val now = clockMs()
                     if (lastFlushMs == 0L || now - lastFlushMs >= 40L) {
                         lastFlushMs = now
                         val phase = if (textBuf.isNotEmpty()) ProcessPhase.IDLE else ProcessPhase.THINKING
@@ -156,7 +160,7 @@ internal class ChatTurnExecutor(
 
             totalUsage = totalUsage.merge(loopResult.totalUsage)
             val elapsedSec = if (thinkingDoneSec > 0) thinkingDoneSec
-            else if (thinkBuf.isNotEmpty()) ((SystemClock.uptimeMillis() - startMs) / 1000L).toInt().coerceAtLeast(1)
+            else if (thinkBuf.isNotEmpty()) ((clockMs() - startMs) / 1000L).toInt().coerceAtLeast(1)
             else 0
 
             val finalContent = textBuf.toString().ifBlank { loopResult.finalText }.ifBlank { "Yanıt alınamadı." }
@@ -168,25 +172,32 @@ internal class ChatTurnExecutor(
                 thinkingSeconds = elapsedSec,
                 activePhase = ProcessPhase.IDLE,
                 isInterrupted = false,
+                isTruncated = loopResult.isTruncated,
                 errorMessage = "",
                 inputTokens = totalUsage.inputTokens,
                 outputTokens = totalUsage.outputTokens
             )
             onUpdate(finalMsg)
-            withContext(Dispatchers.IO) { db.upsertMessage(finalMsg) }
+            withContext(ioDispatcher) { db.upsertMessage(finalMsg) }
         } catch (_: CancellationException) {
-            val hasPartial = textBuf.isNotEmpty()
+            val hasText = textBuf.isNotBlank()
+            val hasAnyContent = hasText || thinkBuf.isNotBlank()
+            if (!hasAnyContent && !isContinuation) {
+                onDiscard(current.id)
+                return
+            }
             val stopped = current.copy(
                 content = textBuf.toString(),
                 thinking = thinkBuf.toString(),
                 activePhase = ProcessPhase.IDLE,
-                isInterrupted = hasPartial,
-                errorMessage = if (hasPartial) "Kullanıcı tarafından durduruldu" else "",
+                isInterrupted = hasText,
+                isTruncated = false,
+                errorMessage = if (hasText) "Kullanıcı tarafından durduruldu" else "",
                 inputTokens = totalUsage.inputTokens,
                 outputTokens = totalUsage.outputTokens
             )
             onUpdate(stopped)
-            withContext(Dispatchers.IO) { db.upsertMessage(stopped) }
+            withContext(NonCancellable + ioDispatcher) { db.upsertMessage(stopped) }
         } catch (e: Exception) {
             val aiError = AiError.classifyThrowable(e)
             val reason = aiError.userMessage
@@ -198,6 +209,7 @@ internal class ChatTurnExecutor(
                     activePhase = ProcessPhase.IDLE,
                     isError = false,
                     isInterrupted = true,
+                    isTruncated = false,
                     errorMessage = reason,
                     inputTokens = totalUsage.inputTokens,
                     outputTokens = totalUsage.outputTokens
@@ -209,13 +221,14 @@ internal class ChatTurnExecutor(
                     activePhase = ProcessPhase.IDLE,
                     isError = true,
                     isInterrupted = false,
+                    isTruncated = false,
                     errorMessage = reason,
                     inputTokens = totalUsage.inputTokens,
                     outputTokens = totalUsage.outputTokens
                 )
             }
             onUpdate(failed)
-            withContext(Dispatchers.IO) { db.upsertMessage(failed) }
+            withContext(ioDispatcher) { db.upsertMessage(failed) }
         }
     }
 

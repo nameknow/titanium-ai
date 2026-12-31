@@ -1,0 +1,100 @@
+package com.titaniumai.app.data
+
+import com.titaniumai.app.ai.AiGateway
+import com.titaniumai.app.ai.McpDiscoveryResult
+import com.titaniumai.app.ai.McpJsonRpcClient
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+internal class CatalogManager(
+    private val db: ChatStore,
+    private val vault: SecretStore,
+    private val aiClient: AiGateway,
+    private val mcpClient: McpJsonRpcClient,
+    private val scope: CoroutineScope,
+    private val ioDispatcher: CoroutineDispatcher
+) {
+    private val _customModels = MutableStateFlow<List<ModelSpec>>(emptyList())
+    val customModels: StateFlow<List<ModelSpec>> = _customModels.asStateFlow()
+
+    private val _mcpServers = MutableStateFlow<List<McpServerConfig>>(emptyList())
+    val mcpServers: StateFlow<List<McpServerConfig>> = _mcpServers.asStateFlow()
+
+    private val _skills = MutableStateFlow<List<SkillItem>>(emptyList())
+    val skills: StateFlow<List<SkillItem>> = _skills.asStateFlow()
+
+    suspend fun refresh() {
+        _customModels.value = withContext(ioDispatcher) { db.listCustomModels() }
+        _mcpServers.value = withContext(ioDispatcher) { db.listMcpServers() }
+        _skills.value = withContext(ioDispatcher) { db.listSkills() }
+    }
+
+    suspend fun refreshMcpServers() {
+        _mcpServers.value = withContext(ioDispatcher) { db.listMcpServers() }
+    }
+
+    fun allModels(): List<ModelSpec> = DefaultCatalog.models + _customModels.value
+
+    suspend fun syncProviderModels(provider: ProviderId): Result<Int> = runCatching {
+        val fetched = aiClient.fetchAvailableModels(provider)
+        val existingKeys = allModels().map { it.uniqueKey }.toSet()
+        val added = fetched.filter { it.uniqueKey !in existingKeys }
+        withContext(ioDispatcher) { added.forEach { db.upsertCustomModel(it) } }
+        _customModels.value = withContext(ioDispatcher) { db.listCustomModels() }
+        added.size
+    }
+
+    fun addCustomModel(model: ModelSpec) = launchModels { db.upsertCustomModel(model) }
+
+    fun deleteCustomModel(provider: ProviderId, modelId: String) =
+        launchModels { db.deleteCustomModel(provider, modelId) }
+
+    fun upsertMcpServer(server: McpServerConfig, bearerToken: String? = null) {
+        scope.launch {
+            if (bearerToken != null) vault.saveMcpToken(server.id, bearerToken)
+            withContext(ioDispatcher) { db.upsertMcpServer(server) }
+            _mcpServers.value = withContext(ioDispatcher) { db.listMcpServers() }
+        }
+    }
+
+    fun deleteMcpServer(id: String) {
+        scope.launch {
+            vault.deleteMcpToken(id)
+            withContext(ioDispatcher) { db.deleteMcpServer(id) }
+            _mcpServers.value = withContext(ioDispatcher) { db.listMcpServers() }
+        }
+    }
+
+    suspend fun discoverMcpServer(server: McpServerConfig, tokenOverride: String? = null): McpDiscoveryResult {
+        val token = tokenOverride ?: vault.getMcpToken(server.id)
+        if (tokenOverride != null) vault.saveMcpToken(server.id, tokenOverride)
+        val result = mcpClient.discoverTools(server.endpointUrl, token)
+        if (result.success) {
+            withContext(ioDispatcher) { db.upsertMcpServer(server.copy(discoveredToolCount = result.tools.size)) }
+            _mcpServers.value = withContext(ioDispatcher) { db.listMcpServers() }
+        }
+        return result
+    }
+
+    fun upsertSkill(skill: SkillItem) = launchSkills { db.upsertSkill(skill) }
+    fun deleteSkill(id: String) = launchSkills { db.deleteSkill(id) }
+
+    private fun launchModels(action: () -> Unit) {
+        scope.launch {
+            withContext(ioDispatcher) { action() }
+            _customModels.value = withContext(ioDispatcher) { db.listCustomModels() }
+        }
+    }
+
+    private fun launchSkills(action: () -> Unit) {
+        scope.launch {
+            withContext(ioDispatcher) { action() }
+            _skills.value = withContext(ioDispatcher) { db.listSkills() }
+        }
+    }
+}
