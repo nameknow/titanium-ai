@@ -61,6 +61,7 @@ fun SplitNavigationDrawer(
     currentScreen: AppScreen,
     activeSessionId: String?,
     sessions: List<ChatSession>,
+    onSearchContent: suspend (String) -> Set<String>,
     onSelectScreen: (AppScreen) -> Unit,
     onSelectSession: (String) -> Unit,
     onNewChat: () -> Unit,
@@ -73,6 +74,7 @@ fun SplitNavigationDrawer(
 
     var query by remember { mutableStateOf("") }
     var isSearching by remember { mutableStateOf(false) }
+    var contentMatchIds by remember { mutableStateOf<Set<String>>(emptySet()) }
 
     // Ensure keyboard never auto-opens when drawer opens or closes
     LaunchedEffect(isDrawerOpen) {
@@ -90,9 +92,15 @@ fun SplitNavigationDrawer(
         }
     }
 
-    val filteredSessions = remember(sessions, query) {
-        if (query.isBlank()) sessions
-        else sessions.filter { it.title.contains(query.trim(), ignoreCase = true) }
+    LaunchedEffect(query) {
+        val trimmed = query.trim()
+        contentMatchIds = if (trimmed.isEmpty()) emptySet() else onSearchContent(trimmed)
+    }
+
+    val filteredSessions = remember(sessions, query, contentMatchIds) {
+        val trimmed = query.trim()
+        if (trimmed.isEmpty()) sessions
+        else sessions.filter { it.title.contains(trimmed, ignoreCase = true) || it.id in contentMatchIds }
     }
 
     ModalDrawerSheet(

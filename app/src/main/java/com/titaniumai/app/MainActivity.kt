@@ -66,6 +66,7 @@ private fun TitaniumApp(container: AppContainer) {
                     currentScreen = currentScreen,
                     activeSessionId = activeSessionId,
                     sessions = sessions,
+                    onSearchContent = { q -> container.chatController.searchMatchingSessionIds(q) },
                     onSelectScreen = { target ->
                         currentScreen = target
                         closeDrawer()

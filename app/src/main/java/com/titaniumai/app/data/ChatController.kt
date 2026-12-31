@@ -107,6 +107,14 @@ class ChatController(
         }
     }
 
+    suspend fun searchMatchingSessionIds(query: String): Set<String> = withContext(Dispatchers.IO) {
+        db.searchSessionIdsByContent(query)
+    }
+
+    suspend fun loadChatsForExport(): List<Pair<ChatSession, List<ChatMessage>>> = withContext(Dispatchers.IO) {
+        db.listSessions().map { session -> session to db.listMessages(session.id) }
+    }
+
     fun stopGeneration() {
         activeJob?.cancel()
         activeJob = null

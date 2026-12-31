@@ -94,20 +94,15 @@ object ModelDiscoveryClient {
             }
         }
         val raw = try {
-            if (conn.responseCode !in 200..299) {
+            val code = conn.responseCode
+            if (code !in 200..299) {
                 val err = runCatching { conn.errorStream?.bufferedReader()?.readText() }.getOrNull().orEmpty()
-                val msg = JsonSafe.parse(err).asObj()?.let {
-                    it.obj("error").str("message") ?: it.str("message") ?: it.str("detail")
-                }
-                val friendly = when (conn.responseCode) {
-                    401, 403 -> "Yetkilendirme hatası (HTTP ${conn.responseCode}). API anahtarınızı kontrol edin."
-                    404 -> "Endpoint bulunamadı (HTTP 404). Base URL adresini kontrol edin."
-                    429 -> "İstek limiti aşıldı (HTTP 429). Biraz sonra tekrar deneyin."
-                    else -> msg?.ifBlank { null } ?: "HTTP ${conn.responseCode} hatası."
-                }
-                throw IllegalStateException(friendly)
+                val retryAfter = conn.getHeaderField("Retry-After")
+                throw AiError.classifyHttpError(code, err, retryAfter, provider.displayName)
             }
             conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+        } catch (t: Throwable) {
+            throw AiError.classifyThrowable(t)
         } finally {
             conn.disconnect()
         }

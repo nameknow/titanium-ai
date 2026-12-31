@@ -2,7 +2,10 @@ package com.titaniumai.app.data
 
 import android.os.SystemClock
 import com.titaniumai.app.ai.AiClient
+import com.titaniumai.app.ai.AiError
+import com.titaniumai.app.ai.ContextWindowManager
 import com.titaniumai.app.ai.GitHubRepoInspector
+import com.titaniumai.app.ai.TokenUsage
 import com.titaniumai.app.ai.WebSearcher
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -35,6 +38,7 @@ internal class ChatTurnExecutor(
         val thinkBuf = StringBuilder(if (isContinuation) targetAssistant.thinking else "")
         var thinkingStartedMs = 0L
         var thinkingDoneSec = targetAssistant.thinkingSeconds
+        var totalUsage = TokenUsage(targetAssistant.inputTokens, targetAssistant.outputTokens)
 
         try {
             if (!isContinuation) {
@@ -66,13 +70,23 @@ internal class ChatTurnExecutor(
             val hydratedMap = withContext(Dispatchers.IO) {
                 hydrateHistoryAttachments(historyForModel, preloadedAttachments)
             }
-            val composedSystem = buildSystemPrompt(settings, activeSkills, researchContext.toString())
-            var lastFlushMs = 0L
-
-            aiClient.streamReply(
-                model = model,
+            val rawSystem = buildSystemPrompt(settings, activeSkills, researchContext.toString())
+            val contextPlan = ContextWindowManager.fitToWindow(
                 history = historyForModel,
-                systemPrompt = composedSystem,
+                systemPrompt = rawSystem,
+                contextWindow = model.contextWindow,
+                attachmentsByMessageId = hydratedMap
+            )
+            if (contextPlan.wasTrimmed) {
+                current = current.copy(contextOptimized = true)
+                onUpdate(current)
+            }
+
+            var lastFlushMs = 0L
+            val result = aiClient.streamReply(
+                model = model,
+                history = contextPlan.messages,
+                systemPrompt = contextPlan.systemPrompt,
                 effort = settings.reasoningEffort,
                 attachmentsByMessageId = hydratedMap
             ) { chunk ->
@@ -87,6 +101,9 @@ internal class ChatTurnExecutor(
                     }
                     textBuf.append(chunk.textDelta)
                 }
+                if (chunk.usage != null) {
+                    totalUsage = totalUsage.merge(chunk.usage)
+                }
                 val now = SystemClock.uptimeMillis()
                 if (lastFlushMs == 0L || now - lastFlushMs >= 40L) {
                     lastFlushMs = now
@@ -95,13 +112,16 @@ internal class ChatTurnExecutor(
                         content = textBuf.toString(),
                         thinking = thinkBuf.toString(),
                         thinkingSeconds = thinkingDoneSec,
-                        activePhase = phase
+                        activePhase = phase,
+                        inputTokens = totalUsage.inputTokens,
+                        outputTokens = totalUsage.outputTokens
                     )
                     current = snap
                     onUpdate(snap)
                 }
             }
 
+            totalUsage = totalUsage.merge(result.usage)
             val elapsedSec = if (thinkingDoneSec > 0) thinkingDoneSec
             else if (thinkBuf.isNotEmpty()) ((SystemClock.uptimeMillis() - startMs) / 1000L).toInt().coerceAtLeast(1)
             else 0
@@ -112,7 +132,9 @@ internal class ChatTurnExecutor(
                 thinkingSeconds = elapsedSec,
                 activePhase = ProcessPhase.IDLE,
                 isInterrupted = false,
-                errorMessage = ""
+                errorMessage = "",
+                inputTokens = totalUsage.inputTokens,
+                outputTokens = totalUsage.outputTokens
             )
             onUpdate(finalMsg)
             withContext(Dispatchers.IO) { db.upsertMessage(finalMsg) }
@@ -123,12 +145,15 @@ internal class ChatTurnExecutor(
                 thinking = thinkBuf.toString(),
                 activePhase = ProcessPhase.IDLE,
                 isInterrupted = hasPartial,
-                errorMessage = if (hasPartial) "Kullanıcı tarafından durduruldu" else ""
+                errorMessage = if (hasPartial) "Kullanıcı tarafından durduruldu" else "",
+                inputTokens = totalUsage.inputTokens,
+                outputTokens = totalUsage.outputTokens
             )
             onUpdate(stopped)
             withContext(Dispatchers.IO) { db.upsertMessage(stopped) }
         } catch (e: Exception) {
-            val reason = e.message?.ifBlank { null } ?: "Beklenmeyen bir bağlantı hatası oluştu."
+            val aiError = AiError.classifyThrowable(e)
+            val reason = aiError.userMessage
             val hasPartial = textBuf.isNotEmpty()
             val failed = if (hasPartial) {
                 current.copy(
@@ -137,7 +162,9 @@ internal class ChatTurnExecutor(
                     activePhase = ProcessPhase.IDLE,
                     isError = false,
                     isInterrupted = true,
-                    errorMessage = reason
+                    errorMessage = reason,
+                    inputTokens = totalUsage.inputTokens,
+                    outputTokens = totalUsage.outputTokens
                 )
             } else {
                 current.copy(
@@ -146,7 +173,9 @@ internal class ChatTurnExecutor(
                     activePhase = ProcessPhase.IDLE,
                     isError = true,
                     isInterrupted = false,
-                    errorMessage = reason
+                    errorMessage = reason,
+                    inputTokens = totalUsage.inputTokens,
+                    outputTokens = totalUsage.outputTokens
                 )
             }
             onUpdate(failed)
