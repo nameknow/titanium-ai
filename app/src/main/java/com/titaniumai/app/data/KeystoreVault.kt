@@ -14,21 +14,20 @@ class KeystoreVault(context: Context) {
     private val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
     fun saveApiKey(provider: ProviderId, apiKey: String) {
-        val clean = apiKey.trim()
-        if (clean.isEmpty()) {
-            prefs.edit().remove(keyPref(provider)).apply()
-            return
-        }
-        val encrypted = encrypt(clean)
-        prefs.edit().putString(keyPref(provider), encrypted).apply()
+        saveSecret(keyPref(provider), apiKey)
     }
 
-    fun getApiKey(provider: ProviderId): String {
-        val stored = prefs.getString(keyPref(provider), null) ?: return ""
-        return runCatching { decrypt(stored) }.getOrDefault("")
-    }
+    fun getApiKey(provider: ProviderId): String = getSecret(keyPref(provider))
 
     fun hasApiKey(provider: ProviderId): Boolean = getApiKey(provider).isNotBlank()
+
+    fun saveGitHubToken(token: String) {
+        saveSecret(KEY_GITHUB_PAT, token)
+    }
+
+    fun getGitHubToken(): String = getSecret(KEY_GITHUB_PAT)
+
+    fun hasGitHubToken(): Boolean = getGitHubToken().isNotBlank()
 
     fun saveBaseUrl(provider: ProviderId, baseUrl: String) {
         val clean = baseUrl.trim().trimEnd('/')
@@ -42,6 +41,21 @@ class KeystoreVault(context: Context) {
     fun getBaseUrl(provider: ProviderId): String {
         val stored = prefs.getString(urlPref(provider), null)
         return if (stored.isNullOrBlank()) provider.defaultBaseUrl else stored
+    }
+
+    private fun saveSecret(prefKey: String, value: String) {
+        val clean = value.trim()
+        if (clean.isEmpty()) {
+            prefs.edit().remove(prefKey).apply()
+            return
+        }
+        val encrypted = encrypt(clean)
+        prefs.edit().putString(prefKey, encrypted).apply()
+    }
+
+    private fun getSecret(prefKey: String): String {
+        val stored = prefs.getString(prefKey, null) ?: return ""
+        return runCatching { decrypt(stored) }.getOrDefault("")
     }
 
     private fun getOrCreateKey(): SecretKey {
@@ -90,6 +104,7 @@ class KeystoreVault(context: Context) {
         private const val PREFS_NAME = "titanium_keystore_vault"
         private const val ANDROID_KEYSTORE = "AndroidKeyStore"
         private const val KEY_ALIAS = "titanium_ai_master_aes_gcm"
+        private const val KEY_GITHUB_PAT = "github_pat_encrypted"
         private const val TRANSFORMATION = "AES/GCM/NoPadding"
     }
 }

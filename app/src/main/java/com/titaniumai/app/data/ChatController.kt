@@ -2,6 +2,7 @@ package com.titaniumai.app.data
 
 import android.os.SystemClock
 import com.titaniumai.app.ai.AiClient
+import com.titaniumai.app.ai.GitHubRepoInspector
 import com.titaniumai.app.ai.WebSearcher
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -18,7 +19,8 @@ class ChatController(
     private val db: ChatDatabase,
     private val settingsStore: SettingsStore,
     private val aiClient: AiClient,
-    private val webSearcher: WebSearcher
+    private val webSearcher: WebSearcher,
+    private val repoInspector: GitHubRepoInspector
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
@@ -107,6 +109,8 @@ class ChatController(
 
         val settings = settingsStore.settings.value
         val model = allModels().firstOrNull { it.id == settings.activeModelId } ?: DefaultCatalog.models.first()
+        val detectedRepo = repoInspector.detectRepoRef(cleanText)
+        val needsResearch = settings.webSearchEnabled || detectedRepo != null
 
         val existingId = _activeSessionId.value
         val sessionId = existingId ?: ChatSession(
@@ -127,7 +131,7 @@ class ChatController(
             sessionId = sessionId,
             role = MessageRole.ASSISTANT,
             content = "",
-            activePhase = if (settings.webSearchEnabled) ProcessPhase.SEARCHING else ProcessPhase.THINKING,
+            activePhase = if (needsResearch) ProcessPhase.SEARCHING else ProcessPhase.THINKING,
             modelName = model.displayName,
             createdAt = System.currentTimeMillis() + 1
         )
@@ -147,21 +151,38 @@ class ChatController(
 
             var currentAssistant = assistantMsg
             val startMs = SystemClock.uptimeMillis()
-            var searchContext = ""
+            val researchContext = StringBuilder()
+            val traceParts = mutableListOf<String>()
+            var totalSources = 0
 
             try {
+                if (detectedRepo != null) {
+                    val repoResult = repoInspector.inspect(detectedRepo.first, detectedRepo.second)
+                    researchContext.append(repoResult.contextBlock).append("\n")
+                    traceParts.add(repoResult.traceSummary)
+                    totalSources += repoResult.filesReadCount.coerceAtLeast(1)
+                }
+
                 if (settings.webSearchEnabled && cleanText.isNotBlank()) {
                     val result = webSearcher.search(cleanText)
-                    searchContext = result.snippets.joinToString("\n")
+                    if (result.snippets.isNotEmpty()) {
+                        researchContext.append("Güncel Web Araması Sonuçları:\n")
+                        researchContext.append(result.snippets.joinToString("\n"))
+                    }
+                    traceParts.add(result.traceSummary)
+                    totalSources += result.snippets.size
+                }
+
+                if (traceParts.isNotEmpty()) {
                     currentAssistant = currentAssistant.copy(
-                        searchTrace = result.traceSummary,
-                        searchSourceCount = result.snippets.size,
+                        searchTrace = traceParts.joinToString("\n\n"),
+                        searchSourceCount = totalSources,
                         activePhase = ProcessPhase.THINKING
                     )
                     updateMessageInList(currentAssistant)
                 }
 
-                val composedSystem = buildSystemPrompt(settings, searchContext)
+                val composedSystem = buildSystemPrompt(settings, researchContext.toString())
                 val textBuf = StringBuilder()
                 val thinkBuf = StringBuilder()
                 var lastFlushMs = 0L
@@ -233,6 +254,17 @@ class ChatController(
         }
     }
 
+    suspend fun syncProviderModels(provider: ProviderId): Result<Int> = runCatching {
+        val fetched = aiClient.fetchAvailableModels(provider)
+        val existingIds = allModels().map { "${it.provider.name}:${it.id}" }.toSet()
+        val added = fetched.filter { "${it.provider.name}:${it.id}" !in existingIds }
+        withContext(Dispatchers.IO) {
+            added.forEach { db.upsertCustomModel(it) }
+        }
+        _customModels.value = withContext(Dispatchers.IO) { db.listCustomModels() }
+        added.size
+    }
+
     fun regenerateLast() {
         val list = _messages.value
         val lastUser = list.lastOrNull { it.role == MessageRole.USER } ?: return
@@ -287,7 +319,7 @@ class ChatController(
         _messages.value = _messages.value.map { if (it.id == updated.id) updated else it }
     }
 
-    private fun buildSystemPrompt(settings: AppSettings, webSnippets: String): String = buildString {
+    private fun buildSystemPrompt(settings: AppSettings, researchContext: String): String = buildString {
         append(settings.systemPrompt.trim())
         if (settings.mcpSkillsEnabled) {
             val activeSkills = _skills.value.filter { it.enabled }
@@ -301,9 +333,9 @@ class ChatController(
                 activeMcps.forEach { append("\n- ${it.name} (${it.endpointUrl})") }
             }
         }
-        if (webSnippets.isNotBlank()) {
-            append("\n\nGüncel Web Araması Sonuçları:\n")
-            append(webSnippets)
+        if (researchContext.isNotBlank()) {
+            append("\n\n")
+            append(researchContext.trim())
         }
     }
 }

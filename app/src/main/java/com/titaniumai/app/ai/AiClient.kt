@@ -10,6 +10,7 @@ import com.titaniumai.app.data.ChatMessage
 import com.titaniumai.app.data.KeystoreVault
 import com.titaniumai.app.data.MessageRole
 import com.titaniumai.app.data.ModelSpec
+import com.titaniumai.app.data.ProviderId
 import com.titaniumai.app.data.ReasoningEffort
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
@@ -41,7 +42,7 @@ class AiClient(private val vault: KeystoreVault) {
         onChunk: (StreamChunk) -> Unit
     ) = withContext(Dispatchers.IO) {
         val apiKey = vault.getApiKey(model.provider)
-        if (apiKey.isBlank()) {
+        if (model.provider.requiresApiKey && apiKey.isBlank()) {
             throw IllegalStateException(
                 "${model.provider.displayName} için API anahtarı bulunamadı. Sol menüden API sayfasına gidip anahtarınızı ekleyin."
             )
@@ -54,6 +55,9 @@ class AiClient(private val vault: KeystoreVault) {
             ApiFormat.ANTHROPIC -> streamAnthropic(baseUrl, apiKey, model, history, systemPrompt, effort, attachments, onChunk)
         }
     }
+
+    suspend fun fetchAvailableModels(provider: ProviderId): List<ModelSpec> =
+        ModelDiscoveryClient.fetchAvailableModels(vault, provider)
 
     private suspend fun streamOpenAiCompat(
         baseUrl: String,
@@ -69,14 +73,14 @@ class AiClient(private val vault: KeystoreVault) {
         val body = buildJsonObject {
             put("model", model.id)
             put("stream", true)
-            if (model.supportsReasoning && effort.apiValue != null) {
+            if (model.supportsReasoning && effort.apiValue != null && model.provider != ProviderId.GROQ) {
                 put("reasoning_effort", effort.apiValue)
             }
             put("messages", buildOpenAiMessages(history, systemPrompt, attachments))
         }.toString()
 
         val conn = openPost(endpoint, body) {
-            setRequestProperty("Authorization", "Bearer $apiKey")
+            if (apiKey.isNotBlank()) setRequestProperty("Authorization", "Bearer $apiKey")
             setRequestProperty("HTTP-Referer", "https://github.com/nameknow/titanium-ai")
             setRequestProperty("X-Title", "Titanium AI")
         }
@@ -221,7 +225,7 @@ class AiClient(private val vault: KeystoreVault) {
         val endpoint = "$baseUrl/messages"
         val body = buildJsonObject {
             put("model", model.id)
-            put("max_tokens", 4096)
+            put("max_tokens", 8192)
             put("stream", true)
             if (systemPrompt.isNotBlank()) put("system", systemPrompt)
             if (model.supportsReasoning && effort != ReasoningEffort.OFF) {
@@ -321,6 +325,6 @@ class AiClient(private val vault: KeystoreVault) {
 
     private fun parseErrorMessage(raw: String): String {
         val obj = JsonSafe.parse(raw).asObj() ?: return raw.take(240)
-        return obj.obj("error").str("message") ?: obj.str("message") ?: raw.take(240)
+        return obj.obj("error").str("message") ?: obj.str("message") ?: obj.str("detail") ?: raw.take(240)
     }
 }

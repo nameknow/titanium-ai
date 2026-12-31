@@ -70,14 +70,14 @@ class ChatDatabase(context: Context) : SQLiteOpenHelper(context, DB_NAME, null, 
         seedDefaultSkills(db)
     }
 
-    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit
+    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
+        if (oldVersion < 2) {
+            seedDefaultSkills(db)
+        }
+    }
 
     private fun seedDefaultSkills(db: SQLiteDatabase) {
-        val defaults = listOf(
-            SkillItem("skill_concise", "Net ve Doğrudan", "Gereksiz giriş cümlesi kullanmadan doğrudan sonuca odaklan.", true),
-            SkillItem("skill_code", "Temiz Kod", "Kod örneklerini eksiksiz, modern ve açıklayıcı yaz.", true)
-        )
-        defaults.forEach { skill ->
+        DefaultSkillsCatalog.presets.forEach { skill ->
             val values = ContentValues().apply {
                 put("id", skill.id)
                 put("name", skill.name)
@@ -267,6 +267,6 @@ class ChatDatabase(context: Context) : SQLiteOpenHelper(context, DB_NAME, null, 
 
     companion object {
         private const val DB_NAME = "titanium_ai.db"
-        private const val DB_VERSION = 1
+        private const val DB_VERSION = 2
     }
 }

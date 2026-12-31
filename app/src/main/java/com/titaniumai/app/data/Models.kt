@@ -25,7 +25,8 @@ enum class ProviderId(
     val displayName: String,
     val defaultBaseUrl: String,
     val format: ApiFormat,
-    val keyHint: String
+    val keyHint: String,
+    val requiresApiKey: Boolean = true
 ) {
     OPENROUTER(
         displayName = "OpenRouter",
@@ -39,29 +40,66 @@ enum class ProviderId(
         format = ApiFormat.GEMINI,
         keyHint = "AIza..."
     ),
-    OPENAI(
-        displayName = "OpenAI",
-        defaultBaseUrl = "https://api.openai.com/v1",
-        format = ApiFormat.OPENAI_COMPAT,
-        keyHint = "sk-..."
-    ),
     ANTHROPIC(
         displayName = "Anthropic",
         defaultBaseUrl = "https://api.anthropic.com/v1",
         format = ApiFormat.ANTHROPIC,
         keyHint = "sk-ant-..."
     ),
-    DEEPSEEK(
-        displayName = "DeepSeek",
-        defaultBaseUrl = "https://api.deepseek.com/v1",
+    OPENAI(
+        displayName = "OpenAI",
+        defaultBaseUrl = "https://api.openai.com/v1",
         format = ApiFormat.OPENAI_COMPAT,
         keyHint = "sk-..."
+    ),
+    DEEPSEEK(
+        displayName = "DeepSeek",
+        defaultBaseUrl = "https://api.deepseek.com",
+        format = ApiFormat.OPENAI_COMPAT,
+        keyHint = "sk-..."
+    ),
+    XAI(
+        displayName = "xAI (Grok)",
+        defaultBaseUrl = "https://api.grok.com/v1",
+        format = ApiFormat.OPENAI_COMPAT,
+        keyHint = "xai-..."
     ),
     GROQ(
         displayName = "Groq",
         defaultBaseUrl = "https://api.groq.com/openai/v1",
         format = ApiFormat.OPENAI_COMPAT,
         keyHint = "gsk_..."
+    ),
+    MISTRAL(
+        displayName = "Mistral",
+        defaultBaseUrl = "https://api.mistral.ai/v1",
+        format = ApiFormat.OPENAI_COMPAT,
+        keyHint = "Mistral API anahtarı"
+    ),
+    PERPLEXITY(
+        displayName = "Perplexity",
+        defaultBaseUrl = "https://api.perplexity.ai/orchestrator/v1",
+        format = ApiFormat.OPENAI_COMPAT,
+        keyHint = "pplx-..."
+    ),
+    TOGETHER(
+        displayName = "Together AI",
+        defaultBaseUrl = "https://api.together.ai/v1",
+        format = ApiFormat.OPENAI_COMPAT,
+        keyHint = "Together API anahtarı"
+    ),
+    FIREWORKS(
+        displayName = "Fireworks AI",
+        defaultBaseUrl = "https://api.fireworks.ai/inference/v1",
+        format = ApiFormat.OPENAI_COMPAT,
+        keyHint = "fw_..."
+    ),
+    OLLAMA(
+        displayName = "Ollama (Yerel)",
+        defaultBaseUrl = "http://10.0.2.2:11434/v1",
+        format = ApiFormat.OPENAI_COMPAT,
+        keyHint = "İsteğe bağlı (yerel)",
+        requiresApiKey = false
     ),
     CUSTOM(
         displayName = "Özel Sağlayıcı",
@@ -77,7 +115,8 @@ data class ModelSpec(
     val provider: ProviderId,
     val supportsReasoning: Boolean = true,
     val supportsVision: Boolean = true,
-    val isCustom: Boolean = false
+    val isCustom: Boolean = false,
+    val badge: String = ""
 )
 
 enum class MessageRole {
@@ -138,11 +177,11 @@ data class SkillItem(
 data class AppSettings(
     val themeMode: ThemeMode = ThemeMode.DARK,
     val serifHeadingsInLight: Boolean = true,
-    val activeModelId: String = "google/gemini-2.5-pro",
+    val activeModelId: String = "anthropic/claude-sonnet-5.6",
     val reasoningEffort: ReasoningEffort = ReasoningEffort.MEDIUM,
     val webSearchEnabled: Boolean = false,
     val mcpSkillsEnabled: Boolean = true,
-    val systemPrompt: String = "Sen Titanium AI adında net, doğrudan ve yardımcı bir asistansın. Gereksiz dolgu cümlelerinden kaçın, temiz Markdown kullan."
+    val systemPrompt: String = "Sen Titanium AI adında keskin mantıklı, doğrudan ve yardımcı bir asistansın. Gereksiz dolgu cümlelerinden kaçın, temiz Markdown kullan."
 )
 
 enum class AppScreen(val title: String) {
@@ -150,21 +189,61 @@ enum class AppScreen(val title: String) {
     MODELS("Modeller"),
     API("API"),
     MCP_SKILLS("MCP & Skills"),
+    DOCS("Docs"),
     SETTINGS("Ayarlar")
 }
 
 object DefaultCatalog {
     val models: List<ModelSpec> = listOf(
-        ModelSpec("google/gemini-2.5-pro", "Gemini 2.5 Pro", ProviderId.OPENROUTER, true, true),
-        ModelSpec("anthropic/claude-sonnet-4", "Claude Sonnet 4", ProviderId.OPENROUTER, true, true),
-        ModelSpec("openai/gpt-4.1", "GPT-4.1", ProviderId.OPENROUTER, false, true),
-        ModelSpec("deepseek/deepseek-r1", "DeepSeek R1", ProviderId.OPENROUTER, true, false),
-        ModelSpec("gemini-2.5-pro", "Gemini 2.5 Pro (Direct)", ProviderId.GEMINI, true, true),
-        ModelSpec("gemini-2.5-flash", "Gemini 2.5 Flash", ProviderId.GEMINI, true, true),
-        ModelSpec("claude-sonnet-4-20250514", "Claude Sonnet 4 (Direct)", ProviderId.ANTHROPIC, true, true),
-        ModelSpec("gpt-4.1", "GPT-4.1 (Direct)", ProviderId.OPENAI, false, true),
-        ModelSpec("o4-mini", "o4-mini", ProviderId.OPENAI, true, true),
-        ModelSpec("deepseek-reasoner", "DeepSeek Reasoner", ProviderId.DEEPSEEK, true, false),
-        ModelSpec("llama-3.3-70b-versatile", "Llama 3.3 70B", ProviderId.GROQ, false, false)
+        // OpenRouter — Aralık 2026 Amiral Gemisi, Dengeli, F/P ve Ücretsiz
+        ModelSpec("anthropic/claude-opus-5.6", "Claude Opus 5.6", ProviderId.OPENROUTER, true, true, badge = "Amiral"),
+        ModelSpec("anthropic/claude-sonnet-5.6", "Claude Sonnet 5.6", ProviderId.OPENROUTER, true, true, badge = "Dengeli"),
+        ModelSpec("anthropic/claude-haiku-5.5", "Claude Haiku 5.5", ProviderId.OPENROUTER, true, true, badge = "Hızlı F/P"),
+        ModelSpec("google/gemini-4-neon", "Gemini 4 Neon", ProviderId.OPENROUTER, true, true, badge = "Amiral"),
+        ModelSpec("google/gemini-helium", "Gemini Helium", ProviderId.OPENROUTER, true, true, badge = "1M"),
+        ModelSpec("google/gemini-3.8-flash", "Gemini 3.8 Flash", ProviderId.OPENROUTER, true, true, badge = "F/P"),
+        ModelSpec("openai/gpt-6.3-astra", "GPT-6.3 Astra", ProviderId.OPENROUTER, true, true, badge = "Amiral"),
+        ModelSpec("openai/gpt-6.2-sol", "GPT-6.2 Sol", ProviderId.OPENROUTER, true, true, badge = "Kod"),
+        ModelSpec("openai/gpt-6.1-terra", "GPT-6.1 Terra", ProviderId.OPENROUTER, true, true, badge = "F/P"),
+        ModelSpec("deepseek/deepseek-v4.1-flash", "DeepSeek V4.1 Flash", ProviderId.OPENROUTER, true, true, badge = "En İyi F/P"),
+        ModelSpec("x-ai/grok-4.7", "Grok 4.7", ProviderId.OPENROUTER, true, true, badge = "Amiral"),
+        ModelSpec("mistralai/mistral-5-flash", "Mistral 5 Flash", ProviderId.OPENROUTER, true, true, badge = "F/P"),
+        ModelSpec("moonshotai/kimi-k3.2-flash", "Kimi K3.2 Flash", ProviderId.OPENROUTER, true, true, badge = "1M"),
+        ModelSpec("z-ai/glm-5.4", "GLM 5.4", ProviderId.OPENROUTER, true, true, badge = "F/P"),
+        ModelSpec("qwen/qwen4-max", "Qwen4 Max", ProviderId.OPENROUTER, true, true, badge = "Amiral"),
+        ModelSpec("minimax/minimax-m4", "MiniMax M4", ProviderId.OPENROUTER, true, true, badge = "1M"),
+        ModelSpec("openai/gpt-oss-120b", "GPT-OSS 120B", ProviderId.OPENROUTER, true, false, badge = "Çok Hızlı"),
+        ModelSpec("nvidia/nemotron-3.5-super-vl:free", "Nemotron 3.5 Super VL", ProviderId.OPENROUTER, true, true, badge = "Ücretsiz"),
+        ModelSpec("z-ai/glm-5.3:free", "GLM 5.3", ProviderId.OPENROUTER, true, false, badge = "Ücretsiz"),
+
+        // Google Gemini (Direct)
+        ModelSpec("gemini-4-neon", "Gemini 4 Neon", ProviderId.GEMINI, true, true, badge = "Amiral"),
+        ModelSpec("gemini-4-carbon", "Gemini 4 Carbon", ProviderId.GEMINI, true, true, badge = "Amiral"),
+        ModelSpec("gemini-helium", "Gemini Helium", ProviderId.GEMINI, true, true, badge = "1M"),
+        ModelSpec("gemini-3.8-flash", "Gemini 3.8 Flash", ProviderId.GEMINI, true, true, badge = "F/P"),
+        ModelSpec("gemini-3.5-flash-lite", "Gemini 3.5 Flash-Lite", ProviderId.GEMINI, false, true, badge = "Ultra F/P"),
+
+        // Anthropic (Direct)
+        ModelSpec("claude-fable-5-2", "Claude Fable 5.2", ProviderId.ANTHROPIC, true, true, badge = "Derin"),
+        ModelSpec("claude-opus-5-6", "Claude Opus 5.6", ProviderId.ANTHROPIC, true, true, badge = "Amiral"),
+        ModelSpec("claude-sonnet-5-6", "Claude Sonnet 5.6", ProviderId.ANTHROPIC, true, true, badge = "Dengeli"),
+        ModelSpec("claude-haiku-5-5", "Claude Haiku 5.5", ProviderId.ANTHROPIC, true, true, badge = "Hızlı F/P"),
+
+        // OpenAI (Direct)
+        ModelSpec("gpt-6.3-astra", "GPT-6.3 Astra", ProviderId.OPENAI, true, true, badge = "Amiral"),
+        ModelSpec("gpt-6.2-sol", "GPT-6.2 Sol", ProviderId.OPENAI, true, true, badge = "Kod"),
+        ModelSpec("gpt-6.1-terra", "GPT-6.1 Terra", ProviderId.OPENAI, true, true, badge = "F/P"),
+
+        // DeepSeek (Direct)
+        ModelSpec("deepseek-flash", "DeepSeek V4.1 Flash", ProviderId.DEEPSEEK, true, true, badge = "En İyi F/P"),
+        ModelSpec("deepseek-v4-pro", "DeepSeek V4 Pro", ProviderId.DEEPSEEK, true, true, badge = "Amiral"),
+
+        // xAI (Direct)
+        ModelSpec("grok-4.7", "Grok 4.7", ProviderId.XAI, true, true, badge = "Amiral"),
+
+        // Groq / Mistral / Ollama
+        ModelSpec("openai/gpt-oss-120b", "GPT-OSS 120B (Groq)", ProviderId.GROQ, true, false, badge = "Hızlı"),
+        ModelSpec("mistral-5-flash", "Mistral 5 Flash", ProviderId.MISTRAL, true, true, badge = "F/P"),
+        ModelSpec("qwen3.8:27b", "Qwen 3.8 27B (Yerel)", ProviderId.OLLAMA, true, false, badge = "Yerel")
     )
 }
