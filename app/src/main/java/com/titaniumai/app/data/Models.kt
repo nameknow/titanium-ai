@@ -137,12 +137,32 @@ enum class ProcessPhase {
     SEARCHING
 }
 
+enum class McpTrustMode(val label: String) {
+    ASK_ALWAYS("Her zaman sor"),
+    TRUSTED("Güvenilen")
+}
+
+enum class WebSearchProvider(val label: String) {
+    AUTO("Otomatik"),
+    BRAVE("Brave"),
+    TAVILY("Tavily"),
+    DUCKDUCKGO("DuckDuckGo")
+}
+
+enum class HistoryImageLimit(val label: String, val maxImages: Int?) {
+    LAST_1("Son 1", 1),
+    LAST_2("Son 2", 2),
+    LAST_3("Son 3", 3),
+    ALL("Tümü", null)
+}
+
 data class AttachmentItem(
     val name: String,
     val mimeType: String,
     val base64Data: String? = null,
     val textContent: String? = null,
-    val filePath: String? = null
+    val filePath: String? = null,
+    val wasTruncated: Boolean = false
 ) {
     val isImage: Boolean get() = mimeType.startsWith("image/", ignoreCase = true)
 
@@ -194,7 +214,8 @@ data class McpServerConfig(
     val name: String,
     val endpointUrl: String,
     val enabled: Boolean = true,
-    val discoveredToolCount: Int = 0
+    val discoveredToolCount: Int = 0,
+    val trustMode: McpTrustMode = McpTrustMode.ASK_ALWAYS
 )
 
 data class SkillItem(
@@ -210,6 +231,8 @@ data class AppSettings(
     val activeModelId: String = "OPENROUTER:anthropic/claude-sonnet-5.6",
     val reasoningEffort: ReasoningEffort = ReasoningEffort.MEDIUM,
     val webSearchEnabled: Boolean = false,
+    val webSearchProvider: WebSearchProvider = WebSearchProvider.AUTO,
+    val historyImageLimit: HistoryImageLimit = HistoryImageLimit.LAST_2,
     val mcpSkillsEnabled: Boolean = true,
     val onboardingDismissed: Boolean = false,
     val systemPrompt: String = "Sen Titanium AI adında keskin mantıklı, doğrudan ve yardımcı bir asistansın. Gereksiz dolgu cümlelerinden kaçın, temiz Markdown kullan."

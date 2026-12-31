@@ -1,8 +1,10 @@
 package com.titaniumai.app.screens
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -19,6 +21,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Key
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -47,6 +50,7 @@ import com.titaniumai.app.components.BrandIcon
 import com.titaniumai.app.components.resolveMcpBrand
 import com.titaniumai.app.data.ChatController
 import com.titaniumai.app.data.McpServerConfig
+import com.titaniumai.app.data.McpTrustMode
 import com.titaniumai.app.ui.LocalTitaniumPalette
 import kotlinx.coroutines.launch
 
@@ -55,6 +59,7 @@ internal fun InstalledMcpList(
     servers: List<McpServerConfig>,
     controller: ChatController,
     onToggle: (McpServerConfig, Boolean) -> Unit,
+    onTrustChange: (McpServerConfig, McpTrustMode) -> Unit,
     onDelete: (String) -> Unit
 ) {
     val palette = LocalTitaniumPalette.current
@@ -78,6 +83,7 @@ internal fun InstalledMcpList(
                     server = server,
                     controller = controller,
                     onToggle = { onToggle(server, it) },
+                    onTrustChange = { onTrustChange(server, it) },
                     onDelete = { onDelete(server.id) }
                 )
             }
@@ -90,6 +96,7 @@ private fun InstalledMcpServerCard(
     server: McpServerConfig,
     controller: ChatController,
     onToggle: (Boolean) -> Unit,
+    onTrustChange: (McpTrustMode) -> Unit,
     onDelete: () -> Unit
 ) {
     val palette = LocalTitaniumPalette.current
@@ -142,12 +149,37 @@ private fun InstalledMcpServerCard(
             }
             Switch(checked = server.enabled, onCheckedChange = onToggle)
             IconButton(onClick = onDelete, modifier = Modifier.size(48.dp)) {
-                Icon(
-                    imageVector = Icons.Outlined.DeleteOutline,
-                    contentDescription = "Sil",
-                    tint = palette.onSurfaceVariant,
-                    modifier = Modifier.size(20.dp)
-                )
+                Icon(Icons.Outlined.DeleteOutline, "Sil", tint = palette.onSurfaceVariant, modifier = Modifier.size(20.dp))
+            }
+        }
+
+        Spacer(modifier = Modifier.height(8.dp))
+
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(10.dp))
+                .border(1.dp, palette.outlineVariant, RoundedCornerShape(10.dp))
+                .padding(3.dp)
+        ) {
+            McpTrustMode.entries.forEach { mode ->
+                val selected = server.trustMode == mode
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(if (selected) palette.primaryAction else palette.surfaceContainer)
+                        .clickable { onTrustChange(mode) }
+                        .padding(vertical = 7.dp)
+                ) {
+                    Text(
+                        text = mode.label,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = if (selected) palette.onPrimaryAction else palette.onSurfaceVariant
+                    )
+                }
             }
         }
 
@@ -196,9 +228,12 @@ private fun InstalledMcpServerCard(
                 if (discovering) {
                     CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
                     Spacer(modifier = Modifier.width(6.dp))
+                } else {
+                    Icon(Icons.Rounded.Refresh, null, tint = palette.onBackground, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
                 }
                 Text(
-                    text = "Bağlan & Araçları Keşfet",
+                    text = if (server.discoveredToolCount > 0) "Araçları Yenile" else "Bağlan & Keşfet",
                     style = MaterialTheme.typography.labelMedium,
                     color = palette.onBackground,
                     maxLines = 1,

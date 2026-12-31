@@ -136,11 +136,27 @@ class ChatDatabase(
         if (updatedSession != null) upsertSessionInternal(db, updatedSession)
     }
 
+    override fun allReferencedAttachmentPaths(): Set<String> {
+        val paths = mutableSetOf<String>()
+        readableDatabase.rawQuery("SELECT attachment_paths FROM messages WHERE attachment_paths != ''", null).use { c ->
+            while (c.moveToNext()) {
+                ChatDatabaseMappers.decodeStoredAttachments(c.getString(0)).forEach { att ->
+                    if (att.filePath.isNotBlank()) paths.add(att.filePath)
+                }
+            }
+        }
+        return paths
+    }
+
     override fun listMcpServers(): List<McpServerConfig> {
         val list = mutableListOf<McpServerConfig>()
-        readableDatabase.rawQuery("SELECT id, name, endpoint_url, enabled, tool_count FROM mcp_servers", null).use { c ->
+        readableDatabase.rawQuery(
+            "SELECT id, name, endpoint_url, enabled, tool_count, trust_mode FROM mcp_servers",
+            null
+        ).use { c ->
             while (c.moveToNext()) {
-                list.add(McpServerConfig(c.getString(0), c.getString(1), c.getString(2), c.getInt(3) == 1, c.getInt(4)))
+                val trust = runCatching { McpTrustMode.valueOf(c.getString(5)) }.getOrDefault(McpTrustMode.ASK_ALWAYS)
+                list.add(McpServerConfig(c.getString(0), c.getString(1), c.getString(2), c.getInt(3) == 1, c.getInt(4), trust))
             }
         }
         return list
@@ -153,6 +169,7 @@ class ChatDatabase(
             put("endpoint_url", server.endpointUrl)
             put("enabled", if (server.enabled) 1 else 0)
             put("tool_count", server.discoveredToolCount)
+            put("trust_mode", server.trustMode.name)
         }
         writableDatabase.insertWithOnConflict("mcp_servers", null, values, SQLiteDatabase.CONFLICT_REPLACE)
     }

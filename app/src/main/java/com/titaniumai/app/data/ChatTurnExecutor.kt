@@ -7,8 +7,10 @@ import com.titaniumai.app.ai.AiGateway
 import com.titaniumai.app.ai.AppTool
 import com.titaniumai.app.ai.ContextWindowManager
 import com.titaniumai.app.ai.GitHubRepoInspector
-import com.titaniumai.app.ai.McpJsonRpcClient
+import com.titaniumai.app.ai.McpSessionManager
 import com.titaniumai.app.ai.TokenUsage
+import com.titaniumai.app.ai.ToolApprovalDecision
+import com.titaniumai.app.ai.ToolApprovalRequest
 import com.titaniumai.app.ai.WebSearcher
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
@@ -22,7 +24,7 @@ internal class ChatTurnExecutor(
     private val aiClient: AiGateway,
     private val webSearcher: WebSearcher,
     private val repoInspector: GitHubRepoInspector,
-    private val mcpClient: McpJsonRpcClient,
+    private val mcpSessionManager: McpSessionManager,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
     private val clockMs: () -> Long = { System.nanoTime() / 1_000_000L }
 ) {
@@ -40,7 +42,8 @@ internal class ChatTurnExecutor(
         isContinuation: Boolean,
         onUpdate: (ChatMessage) -> Unit,
         onDiscard: (String) -> Unit = {},
-        onNotice: (String) -> Unit = {}
+        onNotice: (String) -> Unit = {},
+        onApprovalRequired: (suspend (ToolApprovalRequest) -> ToolApprovalDecision)? = null
     ) {
         var current = targetAssistant
         val startMs = clockMs()
@@ -67,7 +70,11 @@ internal class ChatTurnExecutor(
                 }
             )
             val hydratedMap = withContext(ioDispatcher) {
-                hydrateHistoryAttachments(historyForModel, preloadedAttachments)
+                AttachmentProcessor.hydrateHistoryAttachments(
+                    history = historyForModel,
+                    preloaded = preloadedAttachments,
+                    imageLimit = settings.historyImageLimit
+                )
             }
             val rawSystem = buildSystemPrompt(
                 settings = settings,
@@ -81,6 +88,7 @@ internal class ChatTurnExecutor(
             val loopResult = agentLoop.run(
                 tools = tools,
                 turn = turn,
+                onApprovalRequired = onApprovalRequired,
                 onChunk = { chunk ->
                     if (chunk.thinkingDelta.isNotEmpty()) {
                         if (thinkingStartedMs == 0L) thinkingStartedMs = clockMs()
@@ -220,13 +228,22 @@ internal class ChatTurnExecutor(
     ): List<AppTool> {
         if (isContinuation) return emptyList()
         val tools = mutableListOf<AppTool>()
-        if (settings.webSearchEnabled) tools.add(webSearcher.asAppTool())
-        if (detectedRepo != null) tools.addAll(repoInspector.createTools())
+        val usedNames = mutableSetOf<String>()
+        if (settings.webSearchEnabled) {
+            val webTool = webSearcher.asAppTool(settings.webSearchProvider)
+            tools.add(webTool)
+            usedNames.add(webTool.definition.name)
+        }
+        if (detectedRepo != null) {
+            val repoTools = repoInspector.createTools()
+            tools.addAll(repoTools)
+            repoTools.forEach { usedNames.add(it.definition.name) }
+        }
         if (settings.mcpSkillsEnabled && activeMcpServers.isNotEmpty()) {
             onSearching()
             activeMcpServers.forEach { server ->
                 val token = vault.getMcpToken(server.id)
-                val (mcpTools, err) = mcpClient.buildAppTools(server, token)
+                val (mcpTools, err) = mcpSessionManager.buildAppTools(server, token, usedNames)
                 if (err != null) {
                     turn.addTraceLine(err)
                 } else {
@@ -240,21 +257,6 @@ internal class ChatTurnExecutor(
             }
         }
         return tools
-    }
-
-    private fun hydrateHistoryAttachments(
-        history: List<ChatMessage>,
-        preloaded: Map<String, List<AttachmentItem>>
-    ): Map<String, List<AttachmentItem>> = buildMap {
-        history.forEach { msg ->
-            val ready = preloaded[msg.id]
-            if (!ready.isNullOrEmpty()) {
-                put(msg.id, ready)
-            } else if (msg.attachments.isNotEmpty()) {
-                val hydrated = msg.attachments.mapNotNull { AttachmentProcessor.hydrate(it) }
-                if (hydrated.isNotEmpty()) put(msg.id, hydrated)
-            }
-        }
     }
 
     private fun buildSystemPrompt(

@@ -2,7 +2,7 @@ package com.titaniumai.app.data
 
 import com.titaniumai.app.ai.AiGateway
 import com.titaniumai.app.ai.McpDiscoveryResult
-import com.titaniumai.app.ai.McpJsonRpcClient
+import com.titaniumai.app.ai.McpSessionManager
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -15,7 +15,7 @@ internal class CatalogManager(
     private val db: ChatStore,
     private val vault: SecretStore,
     private val aiClient: AiGateway,
-    private val mcpClient: McpJsonRpcClient,
+    private val mcpSessionManager: McpSessionManager,
     private val scope: CoroutineScope,
     private val ioDispatcher: CoroutineDispatcher
 ) {
@@ -56,24 +56,43 @@ internal class CatalogManager(
 
     fun upsertMcpServer(server: McpServerConfig, bearerToken: String? = null) {
         scope.launch {
-            if (bearerToken != null) vault.saveMcpToken(server.id, bearerToken)
+            if (bearerToken != null) {
+                vault.saveMcpToken(server.id, bearerToken)
+                mcpSessionManager.invalidate(server.id)
+            }
             withContext(ioDispatcher) { db.upsertMcpServer(server) }
             _mcpServers.value = withContext(ioDispatcher) { db.listMcpServers() }
         }
     }
 
+    fun trustMcpServer(serverId: String) {
+        val current = _mcpServers.value.firstOrNull { it.id == serverId } ?: return
+        if (current.trustMode == McpTrustMode.TRUSTED) return
+        upsertMcpServer(current.copy(trustMode = McpTrustMode.TRUSTED))
+    }
+
     fun deleteMcpServer(id: String) {
         scope.launch {
             vault.deleteMcpToken(id)
+            mcpSessionManager.invalidate(id)
             withContext(ioDispatcher) { db.deleteMcpServer(id) }
             _mcpServers.value = withContext(ioDispatcher) { db.listMcpServers() }
         }
     }
 
-    suspend fun discoverMcpServer(server: McpServerConfig, tokenOverride: String? = null): McpDiscoveryResult {
+    fun saveMcpToken(serverId: String, token: String) {
+        vault.saveMcpToken(serverId, token)
+        scope.launch { mcpSessionManager.invalidate(serverId) }
+    }
+
+    suspend fun discoverMcpServer(
+        server: McpServerConfig,
+        tokenOverride: String? = null,
+        forceRefresh: Boolean = true
+    ): McpDiscoveryResult {
         val token = tokenOverride ?: vault.getMcpToken(server.id)
         if (tokenOverride != null) vault.saveMcpToken(server.id, tokenOverride)
-        val result = mcpClient.discoverTools(server.endpointUrl, token)
+        val result = mcpSessionManager.getOrDiscover(server, token, forceRefresh = forceRefresh)
         if (result.success) {
             withContext(ioDispatcher) { db.upsertMcpServer(server.copy(discoveredToolCount = result.tools.size)) }
             _mcpServers.value = withContext(ioDispatcher) { db.listMcpServers() }

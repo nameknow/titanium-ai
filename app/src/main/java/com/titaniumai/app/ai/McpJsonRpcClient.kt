@@ -6,62 +6,13 @@ import com.titaniumai.app.ai.JsonSafe.bool
 import com.titaniumai.app.ai.JsonSafe.obj
 import com.titaniumai.app.ai.JsonSafe.str
 import com.titaniumai.app.data.McpServerConfig
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
+import com.titaniumai.app.data.McpTrustMode
+import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
-import java.net.HttpURLConnection
-import java.net.URL
 import java.util.concurrent.atomic.AtomicInteger
-
-data class McpHttpResponse(
-    val statusCode: Int,
-    val contentType: String,
-    val body: String,
-    val sessionId: String?
-)
-
-interface McpHttpTransport {
-    suspend fun post(
-        url: String,
-        body: String,
-        headers: Map<String, String>
-    ): McpHttpResponse
-}
-
-class DefaultMcpHttpTransport : McpHttpTransport {
-    override suspend fun post(
-        url: String,
-        body: String,
-        headers: Map<String, String>
-    ): McpHttpResponse = withContext(Dispatchers.IO) {
-        val conn = (URL(url).openConnection() as HttpURLConnection).apply {
-            requestMethod = "POST"
-            doOutput = true
-            connectTimeout = 15_000
-            readTimeout = 30_000
-            headers.forEach { (k, v) -> setRequestProperty(k, v) }
-        }
-        try {
-            conn.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
-            val code = conn.responseCode
-            val stream = if (code in 200..299) conn.inputStream else conn.errorStream
-            val text = runCatching {
-                stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
-            }.getOrNull().orEmpty()
-            McpHttpResponse(
-                statusCode = code,
-                contentType = conn.contentType.orEmpty(),
-                body = text,
-                sessionId = conn.getHeaderField("Mcp-Session-Id")
-                    ?: conn.getHeaderField("mcp-session-id")
-            )
-        } finally {
-            conn.disconnect()
-        }
-    }
-}
+import java.util.zip.CRC32
 
 data class McpDiscoveredTool(
     val remoteName: String,
@@ -87,7 +38,7 @@ class McpJsonRpcClient(
         bearerToken: String = ""
     ): McpDiscoveryResult {
         val started = System.currentTimeMillis()
-        return runCatching {
+        return try {
             val sessionId = initialize(endpointUrl, bearerToken)
             sendInitializedNotification(endpointUrl, bearerToken, sessionId)
             val tools = listTools(endpointUrl, bearerToken, sessionId)
@@ -99,7 +50,9 @@ class McpJsonRpcClient(
                 latencyMs = elapsed,
                 message = "Bağlandı (${elapsed} ms · ${tools.size} araç keşfedildi)"
             )
-        }.getOrElse { err ->
+        } catch (c: CancellationException) {
+            throw c
+        } catch (err: Throwable) {
             val elapsed = (System.currentTimeMillis() - started).coerceAtLeast(1L)
             McpDiscoveryResult(
                 success = false,
@@ -111,23 +64,46 @@ class McpJsonRpcClient(
 
     suspend fun buildAppTools(
         server: McpServerConfig,
-        bearerToken: String = ""
+        bearerToken: String = "",
+        usedToolNames: MutableSet<String> = mutableSetOf()
     ): Pair<List<AppTool>, String?> {
         val discovery = discoverTools(server.endpointUrl, bearerToken)
         if (!discovery.success) {
             return emptyList<AppTool>() to "MCP (${server.name}): ${discovery.message}"
         }
-        val prefix = sanitizePrefix(server.name)
-        var activeSessionId = discovery.sessionId
-        val appTools = discovery.tools.map { discovered ->
-            val exposedName = "mcp_${prefix}_${sanitizePrefix(discovered.remoteName)}".take(64)
+        return buildAppToolsFromDiscovery(
+            server = server,
+            discovery = discovery,
+            bearerToken = bearerToken,
+            usedToolNames = usedToolNames
+        ) to null
+    }
+
+    fun buildAppToolsFromDiscovery(
+        server: McpServerConfig,
+        discovery: McpDiscoveryResult,
+        bearerToken: String = "",
+        usedToolNames: MutableSet<String> = mutableSetOf(),
+        initialSessionId: String? = discovery.sessionId,
+        onSessionUpdated: (String) -> Unit = {}
+    ): List<AppTool> {
+        var activeSessionId = initialSessionId
+        return discovery.tools.map { discovered ->
+            val exposedName = buildUniqueToolName(server, discovered.remoteName, usedToolNames)
             val def = ToolDefinition(
                 name = exposedName,
                 description = "[MCP: ${server.name}] ${discovered.description.ifBlank { discovered.remoteName }}",
                 inputSchemaJson = discovered.inputSchemaJson
             )
+            val approvalMeta = ToolApprovalMeta(
+                serverId = server.id,
+                serverName = server.name,
+                remoteToolName = discovered.remoteName,
+                requiresApproval = server.trustMode == McpTrustMode.ASK_ALWAYS
+            )
             object : AppTool {
                 override val definition: ToolDefinition = def
+                override val approvalMetadata: ToolApprovalMeta = approvalMeta
                 override suspend fun execute(args: JsonObject): ToolExecutionResult {
                     val (result, updatedSession) = callTool(
                         endpointUrl = server.endpointUrl,
@@ -137,12 +113,14 @@ class McpJsonRpcClient(
                         arguments = args,
                         serverName = server.name
                     )
-                    if (!updatedSession.isNullOrBlank()) activeSessionId = updatedSession
+                    if (!updatedSession.isNullOrBlank()) {
+                        activeSessionId = updatedSession
+                        onSessionUpdated(updatedSession)
+                    }
                     return result
                 }
             }
         }
-        return appTools to null
     }
 
     suspend fun initialize(endpointUrl: String, bearerToken: String = ""): String? {
@@ -151,7 +129,7 @@ class McpJsonRpcClient(
             put("capabilities", buildJsonObject {})
             put("clientInfo", buildJsonObject {
                 put("name", "TitaniumAI")
-                put("version", "3.0.0")
+                put("version", "3.1.0")
             })
         }
         val resp = sendRpc(endpointUrl, bearerToken, null, "initialize", params)
@@ -237,9 +215,12 @@ class McpJsonRpcClient(
             put("jsonrpc", "2.0")
             put("method", "notifications/initialized")
         }.toString()
-        runCatching {
+        try {
             transport.post(endpointUrl, payload, buildHeaders(bearerToken, sessionId))
-        }.getOrNull()
+        } catch (c: CancellationException) {
+            throw c
+        } catch (_: Throwable) {
+        }
     }
 
     private suspend fun sendRpc(
@@ -272,11 +253,38 @@ class McpJsonRpcClient(
         if (!sessionId.isNullOrBlank()) put("Mcp-Session-Id", sessionId)
     }
 
-    private fun sanitizePrefix(raw: String): String =
-        raw.lowercase().replace(Regex("[^a-z0-9]+"), "_").trim('_').ifBlank { "server" }
-
     companion object {
         const val PROTOCOL_VERSION = "2025-03-26"
+        const val MAX_TOOL_NAME_LENGTH = 64
+
+        internal fun sanitizeSlug(raw: String): String =
+            raw.lowercase().replace(Regex("[^a-z0-9]+"), "_").trim('_').ifBlank { "srv" }
+
+        internal fun shortServerTag(serverId: String): String {
+            val crc = CRC32().apply { update(serverId.toByteArray(Charsets.UTF_8)) }.value
+            return (crc and 0xFFFFL).toString(16).padStart(4, '0')
+        }
+
+        internal fun buildUniqueToolName(
+            server: McpServerConfig,
+            remoteName: String,
+            usedNames: MutableSet<String>
+        ): String {
+            val tag = shortServerTag(server.id)
+            val srvSlug = sanitizeSlug(server.name).take(14)
+            val toolSlug = sanitizeSlug(remoteName)
+            val prefix = "mcp_${srvSlug}_${tag}_"
+            val maxToolPart = (MAX_TOOL_NAME_LENGTH - prefix.length).coerceAtLeast(4)
+            val base = (prefix + toolSlug.take(maxToolPart)).take(MAX_TOOL_NAME_LENGTH)
+            if (usedNames.add(base)) return base
+            var counter = 2
+            while (true) {
+                val suffix = "_$counter"
+                val candidate = base.take(MAX_TOOL_NAME_LENGTH - suffix.length) + suffix
+                if (usedNames.add(candidate)) return candidate
+                counter++
+            }
+        }
 
         fun buildJsonRpcRequest(id: Int, method: String, params: JsonObject? = null): String = buildJsonObject {
             put("jsonrpc", "2.0")
@@ -291,9 +299,7 @@ class McpJsonRpcClient(
             val looksSse = contentType.contains("text/event-stream", ignoreCase = true) ||
                 trimmed.startsWith("event:") ||
                 trimmed.startsWith("data:")
-            if (!looksSse) {
-                return JsonSafe.parse(trimmed).asObj()
-            }
+            if (!looksSse) return JsonSafe.parse(trimmed).asObj()
             var fallback: JsonObject? = null
             trimmed.replace("\r\n", "\n").split("\n").forEach { line ->
                 if (line.startsWith("data:")) {
@@ -302,9 +308,7 @@ class McpJsonRpcClient(
                         val parsed = JsonSafe.parse(data).asObj()
                         if (parsed != null) {
                             fallback = parsed
-                            if (parsed.containsKey("result") || parsed.containsKey("error")) {
-                                return parsed
-                            }
+                            if (parsed.containsKey("result") || parsed.containsKey("error")) return parsed
                         }
                     }
                 }

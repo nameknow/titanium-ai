@@ -45,11 +45,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.titaniumai.app.data.ChatController
 import com.titaniumai.app.data.ChatExporter
+import com.titaniumai.app.data.HistoryImageLimit
 import com.titaniumai.app.data.SettingsStore
 import com.titaniumai.app.data.ThemeMode
+import com.titaniumai.app.data.WebSearchProvider
 import com.titaniumai.app.ui.LocalTitaniumPalette
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -112,12 +115,7 @@ fun SettingsScreen(
             IconButton(onClick = onOpenDrawer, modifier = Modifier.size(48.dp)) {
                 Icon(Icons.Rounded.Menu, contentDescription = "Menü", tint = palette.onBackground)
             }
-            Text(
-                text = "Ayarlar",
-                style = MaterialTheme.typography.titleMedium,
-                color = palette.onBackground,
-                modifier = Modifier.padding(horizontal = 12.dp)
-            )
+            Text("Ayarlar", style = MaterialTheme.typography.titleMedium, color = palette.onBackground, modifier = Modifier.padding(horizontal = 12.dp))
         }
 
         Column(
@@ -127,36 +125,13 @@ fun SettingsScreen(
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 18.dp, vertical = 12.dp)
         ) {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Görünüm", style = MaterialTheme.typography.titleMedium, color = palette.onBackground)
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(14.dp))
-                        .border(1.dp, palette.outlineVariant, RoundedCornerShape(14.dp))
-                        .padding(4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    ThemeMode.entries.forEach { mode ->
-                        val selected = settings.themeMode == mode
-                        Box(
-                            contentAlignment = Alignment.Center,
-                            modifier = Modifier
-                                .weight(1f)
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(if (selected) palette.primaryAction else palette.background)
-                                .clickable { settingsStore.update { it.copy(themeMode = mode) } }
-                                .padding(vertical = 10.dp)
-                        ) {
-                            Text(
-                                text = mode.label,
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = if (selected) palette.onPrimaryAction else palette.onSurfaceVariant
-                            )
-                        }
-                    }
-                }
-            }
+            SegmentedChoiceSection(
+                title = "Görünüm",
+                options = ThemeMode.entries,
+                selected = settings.themeMode,
+                labelOf = { it.label },
+                onSelect = { mode -> settingsStore.update { it.copy(themeMode = mode) } }
+            )
 
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.weight(1f)) {
@@ -168,6 +143,26 @@ fun SettingsScreen(
                     onCheckedChange = { enabled -> settingsStore.update { it.copy(serifHeadingsInLight = enabled) } }
                 )
             }
+
+            HorizontalDivider(color = palette.outlineVariant)
+
+            SegmentedChoiceSection(
+                title = "Web Arama Sağlayıcısı",
+                subtitle = "API ekranında Brave veya Tavily anahtarı ekliyse seçili sağlayıcı kullanılır; anahtar yoksa DuckDuckGo yedek olarak çalışır.",
+                options = WebSearchProvider.entries,
+                selected = settings.webSearchProvider,
+                labelOf = { it.label },
+                onSelect = { prov -> settingsStore.update { it.copy(webSearchProvider = prov) } }
+            )
+
+            SegmentedChoiceSection(
+                title = "Geçmişte Gönderilecek Görsel Sayısı",
+                subtitle = "Çok turlu sohbetlerde modele yeniden iletilecek görsel sayısını sınırlar (varsayılan: Son 2).",
+                options = HistoryImageLimit.entries,
+                selected = settings.historyImageLimit,
+                labelOf = { it.label },
+                onSelect = { limit -> settingsStore.update { it.copy(historyImageLimit = limit) } }
+            )
 
             HorizontalDivider(color = palette.outlineVariant)
 
@@ -187,9 +182,7 @@ fun SettingsScreen(
                     ),
                     shape = RoundedCornerShape(12.dp),
                     modifier = Modifier.align(Alignment.End)
-                ) {
-                    Text("Talimatı Kaydet")
-                }
+                ) { Text("Talimatı Kaydet") }
             }
 
             HorizontalDivider(color = palette.outlineVariant)
@@ -206,9 +199,8 @@ fun SettingsScreen(
                         onClick = {
                             scope.launch {
                                 val data = controller.loadChatsForExport()
-                                if (data.isEmpty()) {
-                                    exportStatus = "Dışa aktarılacak sohbet bulunamadı."
-                                } else {
+                                if (data.isEmpty()) exportStatus = "Dışa aktarılacak sohbet bulunamadı."
+                                else {
                                     ChatExporter.shareText(context, "Titanium AI Sohbetleri (Markdown)", ChatExporter.toMarkdown(data), "text/markdown")
                                     exportStatus = "${data.size} sohbet Markdown olarak paylaşıma açıldı."
                                 }
@@ -222,9 +214,8 @@ fun SettingsScreen(
                         onClick = {
                             scope.launch {
                                 val data = controller.loadChatsForExport()
-                                if (data.isEmpty()) {
-                                    exportStatus = "Dışa aktarılacak sohbet bulunamadı."
-                                } else {
+                                if (data.isEmpty()) exportStatus = "Dışa aktarılacak sohbet bulunamadı."
+                                else {
                                     pendingSaveContent = ChatExporter.toMarkdown(data)
                                     saveMarkdownLauncher.launch("titanium-ai-sohbetler.md")
                                 }
@@ -240,9 +231,8 @@ fun SettingsScreen(
                         onClick = {
                             scope.launch {
                                 val data = controller.loadChatsForExport()
-                                if (data.isEmpty()) {
-                                    exportStatus = "Dışa aktarılacak sohbet bulunamadı."
-                                } else {
+                                if (data.isEmpty()) exportStatus = "Dışa aktarılacak sohbet bulunamadı."
+                                else {
                                     ChatExporter.shareText(context, "Titanium AI Sohbetleri (JSON)", ChatExporter.toJson(data), "application/json")
                                     exportStatus = "${data.size} sohbet JSON olarak paylaşıma açıldı."
                                 }
@@ -256,9 +246,8 @@ fun SettingsScreen(
                         onClick = {
                             scope.launch {
                                 val data = controller.loadChatsForExport()
-                                if (data.isEmpty()) {
-                                    exportStatus = "Dışa aktarılacak sohbet bulunamadı."
-                                } else {
+                                if (data.isEmpty()) exportStatus = "Dışa aktarılacak sohbet bulunamadı."
+                                else {
                                     pendingSaveContent = ChatExporter.toJson(data)
                                     saveJsonLauncher.launch("titanium-ai-sohbetler.json")
                                 }
@@ -270,11 +259,7 @@ fun SettingsScreen(
                 }
 
                 if (!exportStatus.isNullOrBlank()) {
-                    Text(
-                        text = exportStatus.orEmpty(),
-                        style = MaterialTheme.typography.labelMedium,
-                        color = palette.onSurfaceVariant
-                    )
+                    Text(exportStatus.orEmpty(), style = MaterialTheme.typography.labelMedium, color = palette.onSurfaceVariant)
                 }
             }
 
@@ -304,5 +289,52 @@ fun SettingsScreen(
             },
             dismissButton = { TextButton(onClick = { confirmClear = false }) { Text("İptal") } }
         )
+    }
+}
+
+@Composable
+private fun <T> SegmentedChoiceSection(
+    title: String,
+    subtitle: String? = null,
+    options: List<T>,
+    selected: T,
+    labelOf: (T) -> String,
+    onSelect: (T) -> Unit
+) {
+    val palette = LocalTitaniumPalette.current
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(title, style = MaterialTheme.typography.titleMedium, color = palette.onBackground)
+        if (!subtitle.isNullOrBlank()) {
+            Text(subtitle, style = MaterialTheme.typography.labelMedium, color = palette.onSurfaceVariant)
+        }
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(14.dp))
+                .border(1.dp, palette.outlineVariant, RoundedCornerShape(14.dp))
+                .padding(4.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            options.forEach { item ->
+                val isSel = item == selected
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(if (isSel) palette.primaryAction else palette.background)
+                        .clickable { onSelect(item) }
+                        .padding(vertical = 10.dp, horizontal = 2.dp)
+                ) {
+                    Text(
+                        text = labelOf(item),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = if (isSel) palette.onPrimaryAction else palette.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        }
     }
 }

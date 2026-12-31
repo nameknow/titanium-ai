@@ -7,8 +7,6 @@ import android.net.Uri
 import android.provider.OpenableColumns
 import android.util.Base64
 import java.io.ByteArrayOutputStream
-import java.io.File
-import java.util.UUID
 import kotlin.math.max
 import kotlin.math.roundToInt
 
@@ -57,7 +55,6 @@ object AttachmentProcessor {
 
     fun looksBinary(bytes: ByteArray): Boolean {
         if (bytes.isEmpty()) return false
-        // Check common binary signatures: PDF, ZIP/DOCX/APK, PNG, ELF, GZIP
         if (bytes.size >= 4) {
             if (bytes[0] == 0x25.toByte() && bytes[1] == 0x50.toByte() && bytes[2] == 0x44.toByte() && bytes[3] == 0x46.toByte()) return true
             if (bytes[0] == 0x50.toByte() && bytes[1] == 0x4B.toByte() && bytes[2] == 0x03.toByte() && bytes[3] == 0x04.toByte()) return true
@@ -78,18 +75,14 @@ object AttachmentProcessor {
         val longest = max(width, height)
         if (longest <= maxEdge) return width to height
         val scale = maxEdge.toDouble() / longest.toDouble()
-        val targetW = (width * scale).roundToInt().coerceAtLeast(1)
-        val targetH = (height * scale).roundToInt().coerceAtLeast(1)
-        return targetW to targetH
+        return (width * scale).roundToInt().coerceAtLeast(1) to (height * scale).roundToInt().coerceAtLeast(1)
     }
 
     fun calculateInSampleSize(width: Int, height: Int, maxEdge: Int = MAX_IMAGE_EDGE): Int {
         var inSample = 1
-        var halfW = width / 2
-        var halfH = height / 2
-        while (max(halfW, halfH) / inSample >= maxEdge) {
-            inSample *= 2
-        }
+        val halfW = width / 2
+        val halfH = height / 2
+        while (max(halfW, halfH) / inSample >= maxEdge) inSample *= 2
         return inSample.coerceAtLeast(1)
     }
 
@@ -112,7 +105,7 @@ object AttachmentProcessor {
         var displayName = if (isImageRequest) "gorsel.jpg" else "dosya.txt"
         var declaredSize = -1L
 
-        runCatching {
+        try {
             resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)?.use { c ->
                 if (c.moveToFirst()) {
                     val nameIdx = c.getColumnIndex(OpenableColumns.DISPLAY_NAME)
@@ -121,6 +114,7 @@ object AttachmentProcessor {
                     if (sizeIdx >= 0 && !c.isNull(sizeIdx)) declaredSize = c.getLong(sizeIdx)
                 }
             }
+        } catch (_: Throwable) {
         }
 
         val effectiveMime = detectedMime ?: if (isImageRequest) "image/jpeg" else "application/octet-stream"
@@ -158,15 +152,12 @@ object AttachmentProcessor {
             )
         }
 
-        val text = String(rawBytes, Charsets.UTF_8).take(MAX_TEXT_CHARS)
-        val savedPath = persistFile(context, displayName, text.toByteArray(Charsets.UTF_8))
+        val fullText = String(rawBytes, Charsets.UTF_8)
+        val truncated = fullText.length > MAX_TEXT_CHARS
+        val text = if (truncated) fullText.take(MAX_TEXT_CHARS) else fullText
+        val savedPath = AttachmentStorage.persistDraftFile(context, displayName, text.toByteArray(Charsets.UTF_8))
         return AttachmentProcessResult.Success(
-            AttachmentItem(
-                name = displayName,
-                mimeType = "text/plain",
-                textContent = text,
-                filePath = savedPath
-            )
+            AttachmentItem(displayName, "text/plain", textContent = text, filePath = savedPath, wasTruncated = truncated)
         )
     }
 
@@ -186,52 +177,40 @@ object AttachmentProcessor {
         if (scaled !== bitmap) scaled.recycle()
         validateSize(bytes.size.toLong())?.let { return AttachmentProcessResult.Rejected(it) }
 
-        val savedPath = persistFile(context, "kamera.jpg", bytes)
+        val savedPath = AttachmentStorage.persistDraftFile(context, "kamera.jpg", bytes)
         return AttachmentProcessResult.Success(
-            AttachmentItem(
-                name = "kamera.jpg",
-                mimeType = "image/jpeg",
-                base64Data = Base64.encodeToString(bytes, Base64.NO_WRAP),
-                filePath = savedPath
-            )
+            AttachmentItem("kamera.jpg", "image/jpeg", base64Data = Base64.encodeToString(bytes, Base64.NO_WRAP), filePath = savedPath)
         )
     }
 
-    fun hydrate(stored: StoredAttachment): AttachmentItem? = runCatching {
-        val file = File(stored.filePath)
-        if (!file.exists() || !file.isFile) return null
-        val bytes = file.readBytes()
-        if (stored.mimeType.startsWith("image/", ignoreCase = true)) {
-            AttachmentItem(
-                name = stored.name,
-                mimeType = stored.mimeType,
-                base64Data = Base64.encodeToString(bytes, Base64.NO_WRAP),
-                filePath = stored.filePath
-            )
-        } else {
-            AttachmentItem(
-                name = stored.name,
-                mimeType = stored.mimeType,
-                textContent = String(bytes, Charsets.UTF_8).take(MAX_TEXT_CHARS),
-                filePath = stored.filePath
-            )
-        }
-    }.getOrNull()
+    fun commitDraftAttachments(context: Context, items: List<AttachmentItem>): List<AttachmentItem> =
+        AttachmentStorage.commitDraftAttachments(context, items)
 
-    fun deleteFiles(paths: List<String>) {
-        paths.forEach { path -> runCatching { File(path).delete() } }
-    }
+    fun cleanupOrphanFiles(context: Context, referencedPaths: Set<String>): Int =
+        AttachmentStorage.cleanupOrphanFiles(context, referencedPaths)
+
+    fun hydrate(stored: StoredAttachment): AttachmentItem? =
+        AttachmentStorage.hydrate(stored, MAX_TEXT_CHARS)
+
+    fun hydrateHistoryAttachments(
+        history: List<ChatMessage>,
+        preloaded: Map<String, List<AttachmentItem>>,
+        imageLimit: HistoryImageLimit = HistoryImageLimit.LAST_2
+    ): Map<String, List<AttachmentItem>> =
+        AttachmentStorage.hydrateHistoryAttachments(history, preloaded, imageLimit, MAX_TEXT_CHARS)
+
+    fun deleteFiles(paths: List<String>) = AttachmentStorage.deleteFiles(paths)
 
     private fun processImageUri(context: Context, uri: Uri, displayName: String): AttachmentProcessResult {
         val resolver = context.contentResolver
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        runCatching {
+        try {
             resolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
+        } catch (_: Throwable) {
         }
         if (bounds.outWidth <= 0 || bounds.outHeight <= 0) {
             return AttachmentProcessResult.Rejected("Görsel çözümlenemedi. Geçerli bir görsel dosyası seçin.")
         }
-
         val decodeOpts = BitmapFactory.Options().apply {
             inSampleSize = calculateInSampleSize(bounds.outWidth, bounds.outHeight, MAX_IMAGE_EDGE)
         }
@@ -243,32 +222,23 @@ object AttachmentProcessor {
         val jpegBytes = compressJpeg(scaled)
         if (scaled !== decoded) scaled.recycle()
         decoded.recycle()
-
         validateSize(jpegBytes.size.toLong())?.let { return AttachmentProcessResult.Rejected(it) }
 
         val jpegName = displayName.substringBeforeLast('.') + ".jpg"
-        val savedPath = persistFile(context, jpegName, jpegBytes)
+        val savedPath = AttachmentStorage.persistDraftFile(context, jpegName, jpegBytes)
         return AttachmentProcessResult.Success(
-            AttachmentItem(
-                name = jpegName,
-                mimeType = "image/jpeg",
-                base64Data = Base64.encodeToString(jpegBytes, Base64.NO_WRAP),
-                filePath = savedPath
-            )
+            AttachmentItem(jpegName, "image/jpeg", base64Data = Base64.encodeToString(jpegBytes, Base64.NO_WRAP), filePath = savedPath)
         )
     }
 
     private fun scaleBitmap(source: Bitmap): Bitmap {
         val (targetW, targetH) = computeTargetDimensions(source.width, source.height, MAX_IMAGE_EDGE)
-        if (targetW == source.width && targetH == source.height) return source
-        return Bitmap.createScaledBitmap(source, targetW, targetH, true)
+        return if (targetW == source.width && targetH == source.height) source
+        else Bitmap.createScaledBitmap(source, targetW, targetH, true)
     }
 
-    private fun compressJpeg(bitmap: Bitmap): ByteArray {
-        val out = ByteArrayOutputStream()
-        bitmap.compress(Bitmap.CompressFormat.JPEG, JPEG_QUALITY, out)
-        return out.toByteArray()
-    }
+    private fun compressJpeg(bitmap: Bitmap): ByteArray =
+        ByteArrayOutputStream().also { bitmap.compress(Bitmap.CompressFormat.JPEG, JPEG_QUALITY, it) }.toByteArray()
 
     private fun readBoundedBytes(resolver: android.content.ContentResolver, uri: Uri): ByteArray? = runCatching {
         resolver.openInputStream(uri)?.use { input ->
@@ -285,12 +255,4 @@ object AttachmentProcessor {
             out.toByteArray()
         }
     }.getOrNull()
-
-    private fun persistFile(context: Context, name: String, bytes: ByteArray): String {
-        val dir = File(context.filesDir, "attachments").apply { mkdirs() }
-        val safeName = name.replace(Regex("[^A-Za-z0-9._-]"), "_").take(64)
-        val file = File(dir, "${UUID.randomUUID()}_$safeName")
-        file.writeBytes(bytes)
-        return file.absolutePath
-    }
 }

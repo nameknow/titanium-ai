@@ -2,6 +2,12 @@ package com.titaniumai.app.data
 
 import kotlinx.coroutines.flow.StateFlow
 
+sealed interface SecretReadStatus {
+    data object Missing : SecretReadStatus
+    data class Ok(val value: String) : SecretReadStatus
+    data class DecryptFailed(val reason: String) : SecretReadStatus
+}
+
 interface ChatStore {
     fun listSessions(): List<ChatSession>
     fun searchSessionIdsByContent(rawQuery: String): Set<String>
@@ -19,6 +25,7 @@ interface ChatStore {
         newUserMessage: ChatMessage,
         updatedSession: ChatSession?
     )
+    fun allReferencedAttachmentPaths(): Set<String> = emptySet()
     fun listMcpServers(): List<McpServerConfig>
     fun upsertMcpServer(server: McpServerConfig)
     fun deleteMcpServer(id: String)
@@ -32,8 +39,14 @@ interface ChatStore {
 
 interface SecretStore {
     fun getApiKey(provider: ProviderId): String
+    fun readApiKeyStatus(provider: ProviderId): SecretReadStatus {
+        val key = getApiKey(provider)
+        return if (key.isBlank()) SecretReadStatus.Missing else SecretReadStatus.Ok(key)
+    }
     fun getBaseUrl(provider: ProviderId): String
     fun getGitHubToken(): String
+    fun getBraveApiKey(): String = ""
+    fun getTavilyApiKey(): String = ""
     fun getMcpToken(serverId: String): String
     fun hasMcpToken(serverId: String): Boolean
     fun saveMcpToken(serverId: String, token: String)

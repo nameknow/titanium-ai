@@ -159,6 +159,7 @@ fun McpSkillsScreen(
                 servers = servers,
                 controller = controller,
                 onToggle = { server, enabled -> controller.upsertMcpServer(server.copy(enabled = enabled)) },
+                onTrustChange = { server, trust -> controller.upsertMcpServer(server.copy(trustMode = trust)) },
                 onDelete = { controller.deleteMcpServer(it) }
             )
             McpTab.SKILLS -> SkillsList(
@@ -172,9 +173,9 @@ fun McpSkillsScreen(
     if (showAddMcp) {
         AddMcpDialog(
             onDismiss = { showAddMcp = false },
-            onSave = { name, url, token ->
+            onSave = { name, url, token, trustMode ->
                 controller.upsertMcpServer(
-                    server = McpServerConfig(name = name, endpointUrl = url),
+                    server = McpServerConfig(name = name, endpointUrl = url, trustMode = trustMode),
                     bearerToken = token.ifBlank { null }
                 )
                 activeTab = McpTab.INSTALLED

@@ -3,35 +3,19 @@ package com.titaniumai.app.screens
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Edit
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.KeyboardArrowDown
-import androidx.compose.material.icons.rounded.Menu
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -44,21 +28,23 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.layout.statusBarsPadding
 import com.titaniumai.app.components.AssistantFlowItem
-import com.titaniumai.app.components.BrandIcon
 import com.titaniumai.app.components.ChatComposerBar
+import com.titaniumai.app.components.ChatNoticeBanner
+import com.titaniumai.app.components.ChatTopHeaderBar
 import com.titaniumai.app.components.ComposerControlSheet
+import com.titaniumai.app.components.DraftAttachmentsStrip
 import com.titaniumai.app.components.TitaniumMark
+import com.titaniumai.app.components.ToolApprovalSheet
 import com.titaniumai.app.components.UserMessageBubble
-import com.titaniumai.app.components.resolveModelBrand
 import com.titaniumai.app.data.AttachmentItem
 import com.titaniumai.app.data.AttachmentProcessResult
 import com.titaniumai.app.data.AttachmentProcessor
 import com.titaniumai.app.data.ChatController
+import com.titaniumai.app.data.DefaultCatalog
 import com.titaniumai.app.data.MessageRole
 import com.titaniumai.app.data.SettingsStore
 import com.titaniumai.app.ui.LocalTitaniumPalette
@@ -78,11 +64,12 @@ fun ChatScreen(
     val messages by controller.messages.collectAsState()
     val isGenerating by controller.isGenerating.collectAsState()
     val notice by controller.notice.collectAsState()
+    val pendingApproval by controller.pendingToolApproval.collectAsState()
     val settings by settingsStore.settings.collectAsState()
     val customModels by controller.customModels.collectAsState()
     val allModels = remember(customModels) { controller.allModels() }
     val activeModel = remember(allModels, settings.activeModelId) {
-        com.titaniumai.app.data.DefaultCatalog.resolveModel(allModels, settings.activeModelId)
+        DefaultCatalog.resolveModel(allModels, settings.activeModelId)
     }
 
     var inputText by remember { mutableStateOf("") }
@@ -115,7 +102,12 @@ fun ChatScreen(
                     AttachmentProcessor.processUri(context, uri, false, activeModel.supportsVision, activeModel.displayName)
                 }
                 when (res) {
-                    is AttachmentProcessResult.Success -> attachments = attachments + res.item
+                    is AttachmentProcessResult.Success -> {
+                        attachments = attachments + res.item
+                        if (res.item.wasTruncated) {
+                            controller.showNotice("${res.item.name}: İlk 40.000 karakter aktarıldı.")
+                        }
+                    }
                     is AttachmentProcessResult.Rejected -> controller.showNotice(res.reason)
                 }
             }
@@ -142,79 +134,18 @@ fun ChatScreen(
             .statusBarsPadding()
             .imePadding()
     ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 8.dp, vertical = 6.dp)
-        ) {
-            IconButton(onClick = onOpenDrawer, modifier = Modifier.size(48.dp)) {
-                Icon(Icons.Rounded.Menu, contentDescription = "Menü", tint = palette.onBackground)
-            }
-
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier
-                    .widthIn(max = 228.dp)
-                    .clip(RoundedCornerShape(999.dp))
-                    .background(palette.surfaceContainer)
-                    .border(1.dp, palette.outlineVariant, RoundedCornerShape(999.dp))
-                    .clickable {
-                        openSheetInModelPicker = true
-                        showControlSheet = true
-                    }
-                    .padding(start = 8.dp, end = 10.dp, top = 7.dp, bottom = 7.dp)
-            ) {
-                BrandIcon(brand = resolveModelBrand(activeModel), size = 16.dp)
-                Spacer(modifier = Modifier.width(8.dp))
-                Text(
-                    text = activeModel.displayName,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = palette.onBackground,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f, fill = false)
-                )
-                Spacer(modifier = Modifier.width(2.dp))
-                Icon(
-                    imageVector = Icons.Rounded.KeyboardArrowDown,
-                    contentDescription = "Model seç",
-                    tint = palette.onSurfaceVariant,
-                    modifier = Modifier.size(18.dp)
-                )
-            }
-
-            IconButton(onClick = { controller.startNewChat() }, modifier = Modifier.size(48.dp)) {
-                Icon(
-                    imageVector = Icons.Outlined.Edit,
-                    contentDescription = "Yeni Sohbet",
-                    tint = palette.onBackground,
-                    modifier = Modifier.size(21.dp)
-                )
-            }
-        }
+        ChatTopHeaderBar(
+            activeModel = activeModel,
+            onOpenDrawer = onOpenDrawer,
+            onOpenModelPicker = {
+                openSheetInModelPicker = true
+                showControlSheet = true
+            },
+            onNewChat = { controller.startNewChat() }
+        )
 
         if (!notice.isNullOrBlank()) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 4.dp)
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(palette.surfaceContainerHigh)
-                    .padding(start = 12.dp, end = 4.dp, top = 6.dp, bottom = 6.dp)
-            ) {
-                Text(
-                    text = notice.orEmpty(),
-                    style = MaterialTheme.typography.labelMedium,
-                    color = palette.errorText,
-                    modifier = Modifier.weight(1f)
-                )
-                IconButton(onClick = { controller.clearNotice() }, modifier = Modifier.size(48.dp)) {
-                    Icon(Icons.Rounded.Close, contentDescription = "Uyarıyı kapat", tint = palette.onSurfaceVariant, modifier = Modifier.size(16.dp))
-                }
-            }
+            ChatNoticeBanner(notice = notice.orEmpty(), onDismiss = { controller.clearNotice() })
         }
 
         if (messages.isEmpty()) {
@@ -263,36 +194,16 @@ fun ChatScreen(
         }
 
         if (attachments.isNotEmpty()) {
-            LazyRow(
-                contentPadding = PaddingValues(horizontal = 16.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(bottom = 8.dp)
-            ) {
-                items(attachments) { item ->
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(palette.surfaceContainerHigh)
-                            .padding(start = 10.dp, end = 2.dp)
-                    ) {
-                        Text(item.name, style = MaterialTheme.typography.labelMedium, color = palette.onBackground, maxLines = 1)
-                        IconButton(
-                            onClick = { attachments = attachments - item },
-                            modifier = Modifier.size(48.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Close,
-                                contentDescription = "Kaldır",
-                                tint = palette.onSurfaceVariant,
-                                modifier = Modifier.size(16.dp)
-                            )
-                        }
+            DraftAttachmentsStrip(
+                attachments = attachments,
+                onRemove = { item ->
+                    attachments = attachments - item
+                    val path = item.filePath
+                    if (!path.isNullOrBlank()) {
+                        scope.launch(Dispatchers.IO) { AttachmentProcessor.deleteFiles(listOf(path)) }
                     }
                 }
-            }
+            )
         }
 
         ChatComposerBar(
@@ -308,11 +219,7 @@ fun ChatScreen(
                 if (isGenerating) {
                     controller.stopGeneration()
                 } else {
-                    val visionErr = AttachmentProcessor.validateVisionSupport(
-                        attachments = attachments,
-                        supportsVision = activeModel.supportsVision,
-                        modelName = activeModel.displayName
-                    )
+                    val visionErr = AttachmentProcessor.validateVisionSupport(attachments, activeModel.supportsVision, activeModel.displayName)
                     if (visionErr != null) {
                         controller.showNotice(visionErr)
                     } else {
@@ -342,5 +249,9 @@ fun ChatScreen(
             onToggleWebSearch = { enabled -> settingsStore.update { it.copy(webSearchEnabled = enabled) } },
             onToggleMcpSkills = { enabled -> settingsStore.update { it.copy(mcpSkillsEnabled = enabled) } }
         )
+    }
+
+    pendingApproval?.let { req ->
+        ToolApprovalSheet(request = req, onDecision = { controller.resolveToolApproval(it) })
     }
 }

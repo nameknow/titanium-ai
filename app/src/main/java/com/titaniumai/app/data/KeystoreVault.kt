@@ -13,36 +13,46 @@ import javax.crypto.spec.GCMParameterSpec
 class KeystoreVault(context: Context) : SecretStore {
     private val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
-    fun saveApiKey(provider: ProviderId, apiKey: String) {
-        saveSecret(keyPref(provider), apiKey)
-    }
-
+    fun saveApiKey(provider: ProviderId, apiKey: String) = saveSecret(keyPref(provider), apiKey)
     override fun getApiKey(provider: ProviderId): String = getSecret(keyPref(provider))
-
-    fun hasApiKey(provider: ProviderId): Boolean = getApiKey(provider).isNotBlank()
+    override fun readApiKeyStatus(provider: ProviderId): SecretReadStatus = readSecretStatus(keyPref(provider))
+    fun hasApiKey(provider: ProviderId): Boolean = readApiKeyStatus(provider) is SecretReadStatus.Ok
 
     fun hasAnyApiKey(): Boolean =
         ProviderId.entries.any { it.requiresApiKey && hasApiKey(it) } ||
             getBaseUrl(ProviderId.OLLAMA).isNotBlank()
 
-    fun saveGitHubToken(token: String) {
-        saveSecret(KEY_GITHUB_PAT, token)
-    }
-
+    fun saveGitHubToken(token: String) = saveSecret(KEY_GITHUB_PAT, token)
     override fun getGitHubToken(): String = getSecret(KEY_GITHUB_PAT)
+    fun readGitHubTokenStatus(): SecretReadStatus = readSecretStatus(KEY_GITHUB_PAT)
+    fun hasGitHubToken(): Boolean = readGitHubTokenStatus() is SecretReadStatus.Ok
 
-    fun hasGitHubToken(): Boolean = getGitHubToken().isNotBlank()
+    fun saveBraveApiKey(apiKey: String) = saveSecret(KEY_BRAVE_SEARCH, apiKey)
+    override fun getBraveApiKey(): String = getSecret(KEY_BRAVE_SEARCH)
+    fun readBraveKeyStatus(): SecretReadStatus = readSecretStatus(KEY_BRAVE_SEARCH)
+    fun hasBraveApiKey(): Boolean = readBraveKeyStatus() is SecretReadStatus.Ok
 
-    override fun saveMcpToken(serverId: String, token: String) {
-        saveSecret(mcpTokenPref(serverId), token)
-    }
+    fun saveTavilyApiKey(apiKey: String) = saveSecret(KEY_TAVILY_SEARCH, apiKey)
+    override fun getTavilyApiKey(): String = getSecret(KEY_TAVILY_SEARCH)
+    fun readTavilyKeyStatus(): SecretReadStatus = readSecretStatus(KEY_TAVILY_SEARCH)
+    fun hasTavilyApiKey(): Boolean = readTavilyKeyStatus() is SecretReadStatus.Ok
 
+    override fun saveMcpToken(serverId: String, token: String) = saveSecret(mcpTokenPref(serverId), token)
     override fun getMcpToken(serverId: String): String = getSecret(mcpTokenPref(serverId))
-
-    override fun hasMcpToken(serverId: String): Boolean = getMcpToken(serverId).isNotBlank()
+    fun readMcpTokenStatus(serverId: String): SecretReadStatus = readSecretStatus(mcpTokenPref(serverId))
+    override fun hasMcpToken(serverId: String): Boolean = readMcpTokenStatus(serverId) is SecretReadStatus.Ok
 
     override fun deleteMcpToken(serverId: String) {
         prefs.edit().remove(mcpTokenPref(serverId)).apply()
+    }
+
+    fun listDecryptFailureLabels(): List<String> = buildList {
+        ProviderId.entries.forEach { provider ->
+            if (readApiKeyStatus(provider) is SecretReadStatus.DecryptFailed) add(provider.displayName)
+        }
+        if (readGitHubTokenStatus() is SecretReadStatus.DecryptFailed) add("GitHub PAT")
+        if (readBraveKeyStatus() is SecretReadStatus.DecryptFailed) add("Brave Search API")
+        if (readTavilyKeyStatus() is SecretReadStatus.DecryptFailed) add("Tavily API")
     }
 
     fun saveBaseUrl(provider: ProviderId, baseUrl: String) {
@@ -69,9 +79,24 @@ class KeystoreVault(context: Context) : SecretStore {
         prefs.edit().putString(prefKey, encrypted).apply()
     }
 
-    private fun getSecret(prefKey: String): String {
-        val stored = prefs.getString(prefKey, null) ?: return ""
-        return runCatching { decrypt(stored) }.getOrDefault("")
+    private fun getSecret(prefKey: String): String = when (val status = readSecretStatus(prefKey)) {
+        is SecretReadStatus.Ok -> status.value
+        SecretReadStatus.Missing, is SecretReadStatus.DecryptFailed -> ""
+    }
+
+    private fun readSecretStatus(prefKey: String): SecretReadStatus {
+        val stored = prefs.getString(prefKey, null) ?: return SecretReadStatus.Missing
+        if (stored.isBlank()) return SecretReadStatus.Missing
+        return try {
+            val plain = decrypt(stored)
+            if (plain.isEmpty()) {
+                SecretReadStatus.DecryptFailed("Anahtar çözülemedi; lütfen yeniden girin.")
+            } else {
+                SecretReadStatus.Ok(plain)
+            }
+        } catch (_: Throwable) {
+            SecretReadStatus.DecryptFailed("Android Keystore şifre çözme başarısız; anahtarı yeniden girin.")
+        }
     }
 
     private fun getOrCreateKey(): SecretKey {
@@ -105,7 +130,7 @@ class KeystoreVault(context: Context) : SecretStore {
 
     private fun decrypt(payload: String): String {
         val parts = payload.split(":", limit = 2)
-        if (parts.size != 2) return ""
+        if (parts.size != 2) throw IllegalArgumentException("Invalid ciphertext format")
         val iv = Base64.decode(parts[0], Base64.NO_WRAP)
         val data = Base64.decode(parts[1], Base64.NO_WRAP)
         val cipher = Cipher.getInstance(TRANSFORMATION)
@@ -122,6 +147,8 @@ class KeystoreVault(context: Context) : SecretStore {
         private const val ANDROID_KEYSTORE = "AndroidKeyStore"
         private const val KEY_ALIAS = "titanium_ai_master_aes_gcm"
         private const val KEY_GITHUB_PAT = "github_pat_encrypted"
+        private const val KEY_BRAVE_SEARCH = "brave_search_api_encrypted"
+        private const val KEY_TAVILY_SEARCH = "tavily_search_api_encrypted"
         private const val TRANSFORMATION = "AES/GCM/NoPadding"
     }
 }

@@ -89,7 +89,7 @@ internal object ChatDatabaseMappers {
     private fun encodeStoredAttachments(list: List<StoredAttachment>): String =
         if (list.isEmpty()) "" else runCatching { JsonSafe.json.encodeToString(list) }.getOrDefault("")
 
-    private fun decodeStoredAttachments(raw: String): List<StoredAttachment> =
+    internal fun decodeStoredAttachments(raw: String): List<StoredAttachment> =
         if (raw.isBlank()) emptyList()
         else runCatching { JsonSafe.json.decodeFromString<List<StoredAttachment>>(raw) }.getOrDefault(emptyList())
 }

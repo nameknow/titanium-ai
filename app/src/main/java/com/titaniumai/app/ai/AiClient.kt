@@ -6,6 +6,7 @@ import com.titaniumai.app.data.ChatMessage
 import com.titaniumai.app.data.ModelSpec
 import com.titaniumai.app.data.ProviderId
 import com.titaniumai.app.data.ReasoningEffort
+import com.titaniumai.app.data.SecretReadStatus
 import com.titaniumai.app.data.SecretStore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -42,7 +43,14 @@ class AiClient(
         toolTurns: List<ToolTurnRecord>,
         onChunk: (StreamChunk) -> Unit
     ): ProtocolStreamResult = withContext(Dispatchers.IO) {
-        val apiKey = vault.getApiKey(model.provider)
+        val keyStatus = vault.readApiKeyStatus(model.provider)
+        val apiKey = when (keyStatus) {
+            is SecretReadStatus.DecryptFailed -> throw AiError.ConfigurationError(
+                "${model.provider.displayName} API anahtarı Keystore ile çözülemedi. Sol menüden API sayfasına gidip anahtarınızı yeniden girin."
+            )
+            is SecretReadStatus.Ok -> keyStatus.value
+            SecretReadStatus.Missing -> ""
+        }
         if (model.provider.requiresApiKey && apiKey.isBlank()) {
             throw AiError.ConfigurationError(
                 "${model.provider.displayName} için API anahtarı bulunamadı. Sol menüden API sayfasına gidip anahtarınızı ekleyin."

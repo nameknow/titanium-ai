@@ -4,6 +4,9 @@ import com.titaniumai.app.ai.AiGateway
 import com.titaniumai.app.ai.GitHubRepoInspector
 import com.titaniumai.app.ai.McpDiscoveryResult
 import com.titaniumai.app.ai.McpJsonRpcClient
+import com.titaniumai.app.ai.McpSessionManager
+import com.titaniumai.app.ai.ToolApprovalDecision
+import com.titaniumai.app.ai.ToolApprovalRequest
 import com.titaniumai.app.ai.WebSearcher
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -25,15 +28,19 @@ class ChatController(
     private val aiClient: AiGateway,
     private val webSearcher: WebSearcher,
     private val repoInspector: GitHubRepoInspector,
-    private val mcpClient: McpJsonRpcClient,
+    mcpClient: McpJsonRpcClient,
+    private val mcpSessionManager: McpSessionManager = McpSessionManager(mcpClient),
+    private val commitDrafts: (List<AttachmentItem>) -> List<AttachmentItem> = { it },
+    private val cleanupOrphans: (Set<String>) -> Unit = {},
     mainDispatcher: CoroutineDispatcher = Dispatchers.Main.immediate,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
     private val clockMs: () -> Long = { System.currentTimeMillis() }
 ) {
     private val scope = CoroutineScope(SupervisorJob() + mainDispatcher)
-    private val catalog = CatalogManager(db, vault, aiClient, mcpClient, scope, ioDispatcher)
+    private val catalog = CatalogManager(db, vault, aiClient, mcpSessionManager, scope, ioDispatcher)
+    private val approvals = ToolApprovalCoordinator()
     private val turnExecutor = ChatTurnExecutor(
-        db, vault, aiClient, webSearcher, repoInspector, mcpClient, ioDispatcher, clockMs
+        db, vault, aiClient, webSearcher, repoInspector, mcpSessionManager, ioDispatcher, clockMs
     )
 
     private val _sessions = MutableStateFlow<List<ChatSession>>(emptyList())
@@ -48,6 +55,7 @@ class ChatController(
     val customModels: StateFlow<List<ModelSpec>> = catalog.customModels
     val mcpServers: StateFlow<List<McpServerConfig>> = catalog.mcpServers
     val skills: StateFlow<List<SkillItem>> = catalog.skills
+    val pendingToolApproval: StateFlow<ToolApprovalRequest?> = approvals.pending
 
     private val _isGenerating = MutableStateFlow(false)
     val isGenerating: StateFlow<Boolean> = _isGenerating.asStateFlow()
@@ -60,23 +68,26 @@ class ChatController(
     private var activeJob: Job? = null
 
     init {
-        refreshAll()
+        refreshAll(runOrphanCleanup = true)
     }
 
     fun clearNotice() { _notice.value = null }
     fun showNotice(message: String) { _notice.value = message }
 
-    fun refreshAll() {
+    fun refreshAll(runOrphanCleanup: Boolean = false) {
         scope.launch {
             _sessions.value = withContext(ioDispatcher) { db.listSessions() }
             catalog.refresh()
+            if (runOrphanCleanup) {
+                withContext(ioDispatcher) {
+                    try { cleanupOrphans(db.allReferencedAttachmentPaths()) } catch (_: Throwable) {}
+                }
+            }
         }
     }
 
     fun allModels(): List<ModelSpec> = catalog.allModels()
-
-    fun activeModel(): ModelSpec =
-        DefaultCatalog.resolveModel(allModels(), settingsStore.settings.value.activeModelId)
+    fun activeModel(): ModelSpec = DefaultCatalog.resolveModel(allModels(), settingsStore.settings.value.activeModelId)
 
     fun startNewChat() {
         stopGeneration()
@@ -87,9 +98,7 @@ class ChatController(
     fun selectSession(sessionId: String) {
         stopGeneration()
         _activeSessionId.value = sessionId
-        scope.launch {
-            _messages.value = withContext(ioDispatcher) { db.listMessages(sessionId) }
-        }
+        scope.launch { _messages.value = withContext(ioDispatcher) { db.listMessages(sessionId) } }
     }
 
     fun deleteSession(sessionId: String) {
@@ -119,7 +128,15 @@ class ChatController(
         activeGenerationId.set(0L)
         activeJob = null
         _isGenerating.value = false
+        approvals.cancelPending()
         jobToCancel?.cancel()
+    }
+
+    fun resolveToolApproval(decision: ToolApprovalDecision) {
+        val req = approvals.resolve(decision)
+        if (decision == ToolApprovalDecision.TRUST_SERVER && req != null) {
+            catalog.trustMcpServer(req.serverId)
+        }
     }
 
     fun sendMessage(prompt: String, attachments: List<AttachmentItem>) {
@@ -163,14 +180,14 @@ class ChatController(
             _sessions.value = listOf(sessionToSave) + _sessions.value
         }
 
-        val storedList = storedToHydrate.ifEmpty { attachments.mapNotNull { it.toStored() } }
+        val initialStored = storedToHydrate.ifEmpty { attachments.mapNotNull { it.toStored() } }
         val namesList = if (attachments.isNotEmpty()) attachments.map { it.name } else storedToHydrate.map { it.name }
         val userMsg = ChatMessage(
             sessionId = sessionId,
             role = MessageRole.USER,
             content = cleanText.ifBlank { "Ekli içerikleri incele." },
             attachmentNames = namesList,
-            attachments = storedList,
+            attachments = initialStored,
             createdAt = nowMs
         )
         val detectedRepo = repoInspector.detectRepoRef(cleanText)
@@ -185,19 +202,23 @@ class ChatController(
             createdAt = nowMs + 1
         )
 
-        val historyForModel = _messages.value + userMsg
-        _messages.value = historyForModel + assistantMsg
+        val baseHistory = _messages.value
+        _messages.value = baseHistory + userMsg + assistantMsg
 
         startTrackedGeneration {
-            val (refreshedSessions, preloadedForUser) = withContext(ioDispatcher) {
+            val (persistedUser, refreshedSessions, preloadedForUser) = withContext(ioDispatcher) {
+                val committed = if (attachments.isNotEmpty()) commitDrafts(attachments) else emptyList()
+                val finalStored = if (committed.isNotEmpty()) committed.mapNotNull { it.toStored() } else initialStored
+                val finalUser = userMsg.copy(attachments = finalStored)
                 if (replaceFromCreatedAt != null) {
-                    db.replaceMessagesFrom(sessionId, replaceFromCreatedAt, userMsg, sessionToSave)
+                    db.replaceMessagesFrom(sessionId, replaceFromCreatedAt, finalUser, sessionToSave)
                 } else {
-                    db.saveTurnStart(sessionToSave, userMsg)
+                    db.saveTurnStart(sessionToSave, finalUser)
                 }
-                val hydrated = attachments.ifEmpty { storedToHydrate.mapNotNull { AttachmentProcessor.hydrate(it) } }
-                db.listSessions() to hydrated
+                val hydrated = committed.ifEmpty { storedToHydrate.mapNotNull { AttachmentProcessor.hydrate(it) } }
+                Triple(finalUser, db.listSessions(), hydrated)
             }
+            if (persistedUser != userMsg) updateMessageInList(persistedUser)
             _sessions.value = refreshedSessions
 
             turnExecutor.executeTurn(
@@ -205,14 +226,15 @@ class ChatController(
                 settings = settings,
                 activeSkills = skills.value.filter { it.enabled },
                 activeMcpServers = activeMcps,
-                historyForModel = historyForModel,
+                historyForModel = baseHistory + persistedUser,
                 targetAssistant = assistantMsg,
-                preloadedAttachments = if (preloadedForUser.isEmpty()) emptyMap() else mapOf(userMsg.id to preloadedForUser),
+                preloadedAttachments = if (preloadedForUser.isEmpty()) emptyMap() else mapOf(persistedUser.id to preloadedForUser),
                 detectedRepo = detectedRepo,
                 isContinuation = false,
                 onUpdate = { snap -> scope.launch { updateMessageInList(snap) } },
                 onDiscard = { msgId -> scope.launch { removeMessageFromList(msgId) } },
-                onNotice = { msg -> scope.launch { _notice.value = msg } }
+                onNotice = { msg -> scope.launch { _notice.value = msg } },
+                onApprovalRequired = { req -> approvals.request(req) }
             )
             catalog.refreshMcpServers()
         }
@@ -227,30 +249,18 @@ class ChatController(
         val idx = list.indexOfFirst { it.id == messageId && it.role == MessageRole.ASSISTANT }
         if (idx < 0) return
         val partialMsg = list[idx]
-        val settings = settingsStore.settings.value
-        val model = activeModel()
-
         val resuming = partialMsg.copy(
-            activePhase = ProcessPhase.THINKING,
-            isInterrupted = false,
-            isTruncated = false,
-            isError = false,
-            errorMessage = ""
+            activePhase = ProcessPhase.THINKING, isInterrupted = false, isTruncated = false, isError = false, errorMessage = ""
         )
         updateMessageInList(resuming)
-
         val promptText = if (partialMsg.isTruncated) {
             "Önceki yanıt maksimum uzunluk sınırına ulaştığı için kesildi. Tekrar etmeden kaldığın yerden doğrudan devam et."
         } else {
             "Önceki yanıt yarıda kesildi. Tekrar etmeden kaldığın yerden doğrudan devam et."
         }
-        val continuationPrompt = ChatMessage(
-            sessionId = partialMsg.sessionId,
-            role = MessageRole.USER,
-            content = promptText,
-            createdAt = clockMs()
-        )
-        val historyForModel = list.take(idx + 1) + continuationPrompt
+        val historyForModel = list.take(idx + 1) + ChatMessage(sessionId = partialMsg.sessionId, role = MessageRole.USER, content = promptText, createdAt = clockMs())
+        val settings = settingsStore.settings.value
+        val model = activeModel()
 
         startTrackedGeneration {
             turnExecutor.executeTurn(
@@ -271,10 +281,7 @@ class ChatController(
     fun editAndResend(messageId: String, updatedText: String) {
         val clean = updatedText.trim()
         if (clean.isEmpty()) return
-        if (_isGenerating.value) {
-            _notice.value = "Yanıt üretimi sürerken mesaj düzenlenemez."
-            return
-        }
+        if (_isGenerating.value) { _notice.value = "Yanıt üretimi sürerken mesaj düzenlenemez."; return }
         val list = _messages.value
         val idx = list.indexOfFirst { it.id == messageId && it.role == MessageRole.USER }
         if (idx < 0) return
@@ -284,14 +291,10 @@ class ChatController(
     }
 
     fun regenerateLast() {
-        if (_isGenerating.value) {
-            _notice.value = "Yanıt üretimi sürerken yeniden üretim başlatılamaz."
-            return
-        }
+        if (_isGenerating.value) { _notice.value = "Yanıt üretimi sürerken yeniden üretim başlatılamaz."; return }
         val list = _messages.value
         val lastUser = list.lastOrNull { it.role == MessageRole.USER } ?: return
-        val trimmed = list.dropLastWhile { it.role == MessageRole.ASSISTANT }
-        _messages.value = trimmed.dropLast(1)
+        _messages.value = list.dropLastWhile { it.role == MessageRole.ASSISTANT }.dropLast(1)
         launchSendMessage(lastUser.content, emptyList(), lastUser.attachments, replaceFromCreatedAt = lastUser.createdAt)
     }
 
@@ -314,9 +317,9 @@ class ChatController(
     fun deleteMcpServer(id: String) = catalog.deleteMcpServer(id)
     fun getMcpToken(serverId: String): String = vault.getMcpToken(serverId)
     fun hasMcpToken(serverId: String): Boolean = vault.hasMcpToken(serverId)
-    fun saveMcpToken(serverId: String, token: String) = vault.saveMcpToken(serverId, token)
+    fun saveMcpToken(serverId: String, token: String) = catalog.saveMcpToken(serverId, token)
     suspend fun discoverMcpServer(server: McpServerConfig, tokenOverride: String? = null): McpDiscoveryResult =
-        catalog.discoverMcpServer(server, tokenOverride)
+        catalog.discoverMcpServer(server, tokenOverride, forceRefresh = true)
     fun upsertSkill(skill: SkillItem) = catalog.upsertSkill(skill)
     fun deleteSkill(id: String) = catalog.deleteSkill(id)
 

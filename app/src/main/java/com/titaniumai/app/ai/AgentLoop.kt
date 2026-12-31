@@ -2,6 +2,7 @@ package com.titaniumai.app.ai
 
 import com.titaniumai.app.ai.JsonSafe.asObj
 import kotlinx.coroutines.CancellationException
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 
 data class AgentTraceUpdate(
@@ -38,12 +39,19 @@ class AgentLoop(private val maxSteps: Int = DEFAULT_MAX_STEPS) {
             initialTraceLines = initialTraceLines,
             initialSourceCount = initialSourceCount
         ),
+        onApprovalRequired: (suspend (ToolApprovalRequest) -> ToolApprovalDecision)? = null,
         onChunk: (StreamChunk) -> Unit,
         onTraceUpdate: (AgentTraceUpdate) -> Unit,
         runStep: AgentStepRunner
     ): AgentLoopResult {
-        val toolMap = tools.associateBy { it.definition.name }
-        val definitions = tools.map { it.definition }
+        val toolMap = linkedMapOf<String, AppTool>()
+        tools.forEach { t ->
+            if (!toolMap.containsKey(t.definition.name)) {
+                toolMap[t.definition.name] = t
+            }
+        }
+        val definitions = toolMap.values.map { it.definition }
+        val sessionTrustedServers = mutableSetOf<String>()
 
         if (turn.hasTrace) {
             onTraceUpdate(AgentTraceUpdate(turn.traceMarkdown, turn.sourceCount, isRunningTool = false))
@@ -80,6 +88,29 @@ class AgentLoop(private val maxSteps: Int = DEFAULT_MAX_STEPS) {
                     onTraceUpdate(AgentTraceUpdate(turn.traceMarkdown, turn.sourceCount, isRunningTool = true))
                     outputs.add(ToolCallOutput(call.id, call.name, repeatMsg, isError = true))
                     continue
+                }
+
+                val approvalMeta = tool.approvalMetadata
+                if (approvalMeta != null && approvalMeta.requiresApproval && approvalMeta.serverId !in sessionTrustedServers) {
+                    val req = ToolApprovalRequest(
+                        serverId = approvalMeta.serverId,
+                        serverName = approvalMeta.serverName,
+                        toolName = call.name,
+                        remoteToolName = approvalMeta.remoteToolName,
+                        argumentsPreview = formatArgumentsPreview(argsObj)
+                    )
+                    val decision = onApprovalRequired?.invoke(req) ?: ToolApprovalDecision.DENY
+                    when (decision) {
+                        ToolApprovalDecision.ALLOW_ONCE -> Unit
+                        ToolApprovalDecision.TRUST_SERVER -> sessionTrustedServers.add(approvalMeta.serverId)
+                        ToolApprovalDecision.DENY -> {
+                            val deniedMsg = "Kullanıcı '${approvalMeta.serverName}/${approvalMeta.remoteToolName}' aracının çalıştırılmasını reddetti."
+                            turn.addTraceLine("**${call.name}**: Kullanıcı tarafından reddedildi")
+                            onTraceUpdate(AgentTraceUpdate(turn.traceMarkdown, turn.sourceCount, isRunningTool = true))
+                            outputs.add(ToolCallOutput(call.id, call.name, deniedMsg, isError = true))
+                            continue
+                        }
+                    }
                 }
 
                 onTraceUpdate(
@@ -146,6 +177,13 @@ class AgentLoop(private val maxSteps: Int = DEFAULT_MAX_STEPS) {
         turn.appendStepThinking(synthesis.thinking)
 
         return turn.toResult(finalText = synthesis.text, isTruncated = synthesis.isTruncated)
+    }
+
+    private fun formatArgumentsPreview(args: JsonObject): String {
+        if (args.isEmpty()) return "{}"
+        return args.entries.joinToString("\n") { (k, v) ->
+            "$k: ${v.toString().take(120)}"
+        }.take(360)
     }
 
     companion object {

@@ -48,7 +48,8 @@ internal object ChatDatabaseSchema {
                 name TEXT NOT NULL,
                 endpoint_url TEXT NOT NULL,
                 enabled INTEGER NOT NULL DEFAULT 1,
-                tool_count INTEGER NOT NULL DEFAULT 0
+                tool_count INTEGER NOT NULL DEFAULT 0,
+                trust_mode TEXT NOT NULL DEFAULT 'ASK_ALWAYS'
             )
             """.trimIndent()
         )
@@ -98,6 +99,7 @@ internal object ChatDatabaseSchema {
         if (oldVersion < 4) {
             addColumnIfMissing(db, "messages", "is_truncated", "INTEGER NOT NULL DEFAULT 0")
             addColumnIfMissing(db, "messages", "context_dropped_count", "INTEGER NOT NULL DEFAULT 0")
+            addColumnIfMissing(db, "mcp_servers", "trust_mode", "TEXT NOT NULL DEFAULT 'ASK_ALWAYS'")
             migrateCustomModelsToCompositeKey(db)
         }
     }

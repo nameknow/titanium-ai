@@ -4,7 +4,9 @@ import android.content.Context
 import com.titaniumai.app.ai.AiClient
 import com.titaniumai.app.ai.GitHubRepoInspector
 import com.titaniumai.app.ai.McpJsonRpcClient
+import com.titaniumai.app.ai.McpSessionManager
 import com.titaniumai.app.ai.WebSearcher
+import com.titaniumai.app.data.AttachmentProcessor
 import com.titaniumai.app.data.ChatController
 import com.titaniumai.app.data.ChatDatabase
 import com.titaniumai.app.data.KeystoreVault
@@ -17,9 +19,15 @@ class AppContainer(context: Context) {
     val settingsStore: SettingsStore by lazy { SettingsStore(appContext) }
     val database: ChatDatabase by lazy { ChatDatabase(appContext) }
     val aiClient: AiClient by lazy { AiClient(vault) }
-    val webSearcher: WebSearcher by lazy { WebSearcher() }
+    val webSearcher: WebSearcher by lazy {
+        WebSearcher(
+            secretStore = vault,
+            providerSelector = { settingsStore.settings.value.webSearchProvider }
+        )
+    }
     val repoInspector: GitHubRepoInspector by lazy { GitHubRepoInspector(vault) }
     val mcpClient: McpJsonRpcClient by lazy { McpJsonRpcClient() }
+    val mcpSessionManager: McpSessionManager by lazy { McpSessionManager(mcpClient) }
     val chatController: ChatController by lazy {
         ChatController(
             db = database,
@@ -28,7 +36,10 @@ class AppContainer(context: Context) {
             aiClient = aiClient,
             webSearcher = webSearcher,
             repoInspector = repoInspector,
-            mcpClient = mcpClient
+            mcpClient = mcpClient,
+            mcpSessionManager = mcpSessionManager,
+            commitDrafts = { items -> AttachmentProcessor.commitDraftAttachments(appContext, items) },
+            cleanupOrphans = { referenced -> AttachmentProcessor.cleanupOrphanFiles(appContext, referenced) }
         )
     }
 }
