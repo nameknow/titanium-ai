@@ -36,7 +36,8 @@ internal object ChatDatabaseSchema {
                 error_message TEXT NOT NULL DEFAULT '',
                 input_tokens INTEGER NOT NULL DEFAULT 0,
                 output_tokens INTEGER NOT NULL DEFAULT 0,
-                context_optimized INTEGER NOT NULL DEFAULT 0
+                context_optimized INTEGER NOT NULL DEFAULT 0,
+                context_dropped_count INTEGER NOT NULL DEFAULT 0
             )
             """.trimIndent()
         )
@@ -96,6 +97,7 @@ internal object ChatDatabaseSchema {
         }
         if (oldVersion < 4) {
             addColumnIfMissing(db, "messages", "is_truncated", "INTEGER NOT NULL DEFAULT 0")
+            addColumnIfMissing(db, "messages", "context_dropped_count", "INTEGER NOT NULL DEFAULT 0")
             migrateCustomModelsToCompositeKey(db)
         }
     }

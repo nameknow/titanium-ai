@@ -1,0 +1,142 @@
+package com.titaniumai.app.ai
+
+import com.titaniumai.app.data.ChatMessage
+import com.titaniumai.app.data.MessageRole
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+
+/**
+ * Single-turn contract managing step count, accumulated tool output load,
+ * per-step vs cross-step token accounting, duplicate-call guard, and role safety.
+ */
+class AgentTurn(
+    val maxSteps: Int = AgentLoop.DEFAULT_MAX_STEPS,
+    private val baseUsage: TokenUsage = TokenUsage(),
+    initialTraceLines: List<String> = emptyList(),
+    initialSourceCount: Int = 0
+) {
+    private val _toolTurns = mutableListOf<ToolTurnRecord>()
+    private val _traceLines = initialTraceLines.toMutableList()
+    private val executedCallSignatures = mutableSetOf<Pair<String, String>>()
+    private val combinedThinkingBuf = StringBuilder()
+
+    private var completedStepsUsage: TokenUsage = TokenUsage()
+    private var currentStepUsage: TokenUsage = TokenUsage()
+
+    var stepsExecuted: Int = 0
+        private set
+
+    var sourceCount: Int = initialSourceCount
+        private set
+
+    var accumulatedToolChars: Int = 0
+        private set
+
+    val estimatedToolTokens: Int
+        get() = if (accumulatedToolChars <= 0) 0 else (accumulatedToolChars + 3) / 4
+
+    val totalUsage: TokenUsage
+        get() = baseUsage + completedStepsUsage + currentStepUsage
+
+    val toolTurns: List<ToolTurnRecord>
+        get() = _toolTurns.toList()
+
+    val traceMarkdown: String
+        get() = _traceLines.joinToString("\n\n")
+
+    val hasTrace: Boolean
+        get() = _traceLines.isNotEmpty()
+
+    fun canRunNextStep(): Boolean = stepsExecuted < maxSteps
+
+    fun beginStep(): Int {
+        stepsExecuted++
+        currentStepUsage = TokenUsage()
+        return stepsExecuted
+    }
+
+    /**
+     * Updates usage inside a single streaming API call using merge so cumulative
+     * in-stream usage chunks never double-count.
+     */
+    fun onStreamUsage(delta: TokenUsage?): TokenUsage {
+        if (delta != null) {
+            currentStepUsage = currentStepUsage.merge(delta)
+        }
+        return totalUsage
+    }
+
+    /**
+     * Finalizes one model step and adds its usage to the turn total via plus.
+     */
+    fun commitStepUsage(stepFinalUsage: TokenUsage): TokenUsage {
+        val resolved = currentStepUsage.merge(stepFinalUsage)
+        completedStepsUsage += resolved
+        currentStepUsage = TokenUsage()
+        return totalUsage
+    }
+
+    fun appendStepThinking(thinking: String) {
+        if (thinking.isEmpty()) return
+        if (combinedThinkingBuf.isNotEmpty()) combinedThinkingBuf.append("\n\n")
+        combinedThinkingBuf.append(thinking)
+    }
+
+    fun combinedThinking(): String = combinedThinkingBuf.toString()
+
+    fun tryRegisterToolCall(toolName: String, argsObj: JsonObject): Boolean =
+        executedCallSignatures.add(toolName to normalizeJson(argsObj))
+
+    fun addTraceLine(line: String) {
+        if (line.isNotBlank()) _traceLines.add(line)
+    }
+
+    fun previewTraceWith(transientLine: String): String =
+        (_traceLines + transientLine).joinToString("\n\n")
+
+    fun recordToolSources(sources: List<String>, isError: Boolean) {
+        sourceCount += sources.size.coerceAtLeast(if (isError) 0 else 1)
+    }
+
+    fun recordToolTurn(record: ToolTurnRecord) {
+        _toolTurns.add(record)
+        accumulatedToolChars += record.assistantText.length + record.assistantThinking.length
+        record.calls.forEach { accumulatedToolChars += it.name.length + it.argumentsJson.length }
+        record.results.forEach { accumulatedToolChars += it.toolName.length + it.content.length }
+    }
+
+    fun toResult(finalText: String, isTruncated: Boolean): AgentLoopResult = AgentLoopResult(
+        finalText = finalText,
+        combinedThinking = combinedThinking(),
+        traceMarkdown = traceMarkdown,
+        sourceCount = sourceCount,
+        totalUsage = totalUsage,
+        stepsExecuted = stepsExecuted,
+        isTruncated = isTruncated,
+        accumulatedToolChars = accumulatedToolChars
+    )
+
+    companion object {
+        fun ensureLeadingUserRole(history: List<ChatMessage>): List<ChatMessage> {
+            val firstUserIdx = history.indexOfFirst { it.role == MessageRole.USER }
+            return when {
+                firstUserIdx < 0 -> emptyList()
+                firstUserIdx == 0 -> history
+                else -> history.drop(firstUserIdx)
+            }
+        }
+
+        fun normalizeJson(element: JsonElement): String = when (element) {
+            is JsonObject -> element.entries
+                .sortedBy { it.key }
+                .joinToString(prefix = "{", postfix = "}", separator = ",") { (k, v) ->
+                    "\"$k\":${normalizeJson(v)}"
+                }
+            is JsonArray -> element.joinToString(prefix = "[", postfix = "]", separator = ",") {
+                normalizeJson(it)
+            }
+            else -> element.toString()
+        }
+    }
+}

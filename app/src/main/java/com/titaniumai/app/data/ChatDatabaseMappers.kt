@@ -29,7 +29,8 @@ internal object ChatDatabaseMappers {
             errorMessage = c.getString(15),
             inputTokens = c.getInt(16),
             outputTokens = c.getInt(17),
-            contextOptimized = c.getInt(18) == 1
+            contextOptimized = c.getInt(18) == 1,
+            contextDroppedCount = c.getInt(19)
         )
     }
 
@@ -53,6 +54,7 @@ internal object ChatDatabaseMappers {
         put("input_tokens", msg.inputTokens)
         put("output_tokens", msg.outputTokens)
         put("context_optimized", if (msg.contextOptimized) 1 else 0)
+        put("context_dropped_count", msg.contextDroppedCount)
     }
 
     fun sessionToValues(session: ChatSession): ContentValues = ContentValues().apply {

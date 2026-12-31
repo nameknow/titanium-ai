@@ -1,6 +1,7 @@
 package com.titaniumai.app.data
 
 import com.titaniumai.app.ai.AgentLoop
+import com.titaniumai.app.ai.AgentTurn
 import com.titaniumai.app.ai.AiError
 import com.titaniumai.app.ai.AiGateway
 import com.titaniumai.app.ai.AppTool
@@ -38,7 +39,8 @@ internal class ChatTurnExecutor(
         detectedRepo: Pair<String, String>?,
         isContinuation: Boolean,
         onUpdate: (ChatMessage) -> Unit,
-        onDiscard: (String) -> Unit = {}
+        onDiscard: (String) -> Unit = {},
+        onNotice: (String) -> Unit = {}
     ) {
         var current = targetAssistant
         val startMs = clockMs()
@@ -46,38 +48,24 @@ internal class ChatTurnExecutor(
         val thinkBuf = StringBuilder(if (isContinuation) targetAssistant.thinking else "")
         var thinkingStartedMs = 0L
         var thinkingDoneSec = targetAssistant.thinkingSeconds
-        var totalUsage = TokenUsage(targetAssistant.inputTokens, targetAssistant.outputTokens)
-        val initTraceLines = mutableListOf<String>()
+        val turn = AgentTurn(
+            maxSteps = AgentLoop.DEFAULT_MAX_STEPS,
+            baseUsage = TokenUsage(targetAssistant.inputTokens, targetAssistant.outputTokens),
+            initialSourceCount = current.searchSourceCount
+        )
 
         try {
-            val tools = mutableListOf<AppTool>()
-            if (!isContinuation) {
-                if (settings.webSearchEnabled) {
-                    tools.add(webSearcher.asAppTool())
-                }
-                if (detectedRepo != null) {
-                    tools.addAll(repoInspector.createTools())
-                }
-                if (settings.mcpSkillsEnabled && activeMcpServers.isNotEmpty()) {
+            val tools = assembleTools(
+                settings = settings,
+                activeMcpServers = activeMcpServers,
+                detectedRepo = detectedRepo,
+                isContinuation = isContinuation,
+                turn = turn,
+                onSearching = {
                     current = current.copy(activePhase = ProcessPhase.SEARCHING)
                     onUpdate(current)
-                    activeMcpServers.forEach { server ->
-                        val token = vault.getMcpToken(server.id)
-                        val (mcpTools, err) = mcpClient.buildAppTools(server, token)
-                        if (err != null) {
-                            initTraceLines.add(err)
-                        } else {
-                            tools.addAll(mcpTools)
-                            if (mcpTools.size != server.discoveredToolCount) {
-                                withContext(ioDispatcher) {
-                                    db.upsertMcpServer(server.copy(discoveredToolCount = mcpTools.size))
-                                }
-                            }
-                        }
-                    }
                 }
-            }
-
+            )
             val hydratedMap = withContext(ioDispatcher) {
                 hydrateHistoryAttachments(historyForModel, preloadedAttachments)
             }
@@ -87,22 +75,12 @@ internal class ChatTurnExecutor(
                 detectedRepo = detectedRepo,
                 hasWebTool = !isContinuation && settings.webSearchEnabled
             )
-            val contextPlan = ContextWindowManager.fitToWindow(
-                history = historyForModel,
-                systemPrompt = rawSystem,
-                contextWindow = model.contextWindow,
-                attachmentsByMessageId = hydratedMap
-            )
-            if (contextPlan.wasTrimmed) {
-                current = current.copy(contextOptimized = true)
-                onUpdate(current)
-            }
 
             var lastFlushMs = 0L
+            var truncationNotified = false
             val loopResult = agentLoop.run(
                 tools = tools,
-                initialTraceLines = initTraceLines,
-                initialSourceCount = current.searchSourceCount,
+                turn = turn,
                 onChunk = { chunk ->
                     if (chunk.thinkingDelta.isNotEmpty()) {
                         if (thinkingStartedMs == 0L) thinkingStartedMs = clockMs()
@@ -110,47 +88,61 @@ internal class ChatTurnExecutor(
                     }
                     if (chunk.textDelta.isNotEmpty()) {
                         if (thinkingStartedMs > 0L && thinkingDoneSec == 0) {
-                            thinkingDoneSec = ((clockMs() - thinkingStartedMs) / 1000L)
-                                .toInt().coerceAtLeast(1)
+                            thinkingDoneSec = ((clockMs() - thinkingStartedMs) / 1000L).toInt().coerceAtLeast(1)
                         }
                         textBuf.append(chunk.textDelta)
-                    }
-                    if (chunk.usage != null) {
-                        totalUsage = totalUsage.merge(chunk.usage)
                     }
                     val now = clockMs()
                     if (lastFlushMs == 0L || now - lastFlushMs >= 40L) {
                         lastFlushMs = now
-                        val phase = if (textBuf.isNotEmpty()) ProcessPhase.IDLE else ProcessPhase.THINKING
+                        val usageNow = turn.totalUsage
                         val snap = current.copy(
                             content = textBuf.toString(),
                             thinking = thinkBuf.toString(),
                             thinkingSeconds = thinkingDoneSec,
-                            activePhase = phase,
-                            inputTokens = totalUsage.inputTokens,
-                            outputTokens = totalUsage.outputTokens
+                            activePhase = if (textBuf.isNotEmpty()) ProcessPhase.IDLE else ProcessPhase.THINKING,
+                            inputTokens = usageNow.inputTokens,
+                            outputTokens = usageNow.outputTokens
                         )
                         current = snap
                         onUpdate(snap)
                     }
                 },
                 onTraceUpdate = { update ->
-                    val nextPhase = if (update.isRunningTool) ProcessPhase.SEARCHING else ProcessPhase.THINKING
                     val snap = current.copy(
                         searchTrace = update.traceMarkdown,
                         searchSourceCount = update.sourceCount,
-                        activePhase = nextPhase
+                        activePhase = if (update.isRunningTool) ProcessPhase.SEARCHING else ProcessPhase.THINKING
                     )
                     current = snap
                     onUpdate(snap)
                 },
                 runStep = { stepTools, toolTurns, stepChunk ->
+                    val plan = ContextWindowManager.fitToWindow(
+                        history = historyForModel,
+                        systemPrompt = rawSystem,
+                        contextWindow = model.contextWindow,
+                        attachmentsByMessageId = hydratedMap,
+                        tools = stepTools,
+                        toolTurns = toolTurns
+                    )
+                    if (plan.wasTrimmed && (!current.contextOptimized || plan.droppedMessageCount > current.contextDroppedCount)) {
+                        current = current.copy(
+                            contextOptimized = true,
+                            contextDroppedCount = maxOf(current.contextDroppedCount, plan.droppedMessageCount)
+                        )
+                        onUpdate(current)
+                    }
+                    if (!truncationNotified && !plan.truncationNotice.isNullOrBlank()) {
+                        truncationNotified = true
+                        onNotice(plan.truncationNotice)
+                    }
                     aiClient.streamReply(
                         model = model,
-                        history = contextPlan.messages,
-                        systemPrompt = contextPlan.systemPrompt,
+                        history = plan.messages,
+                        systemPrompt = plan.systemPrompt,
                         effort = settings.reasoningEffort,
-                        attachmentsByMessageId = hydratedMap,
+                        attachmentsByMessageId = plan.attachmentsByMessageId,
                         tools = stepTools,
                         toolTurns = toolTurns,
                         onChunk = stepChunk
@@ -158,11 +150,11 @@ internal class ChatTurnExecutor(
                 }
             )
 
-            totalUsage = totalUsage.merge(loopResult.totalUsage)
             val elapsedSec = if (thinkingDoneSec > 0) thinkingDoneSec
             else if (thinkBuf.isNotEmpty()) ((clockMs() - startMs) / 1000L).toInt().coerceAtLeast(1)
             else 0
 
+            val finalUsage = loopResult.totalUsage
             val finalContent = textBuf.toString().ifBlank { loopResult.finalText }.ifBlank { "Yanıt alınamadı." }
             val finalMsg = current.copy(
                 content = finalContent,
@@ -174,18 +166,18 @@ internal class ChatTurnExecutor(
                 isInterrupted = false,
                 isTruncated = loopResult.isTruncated,
                 errorMessage = "",
-                inputTokens = totalUsage.inputTokens,
-                outputTokens = totalUsage.outputTokens
+                inputTokens = finalUsage.inputTokens,
+                outputTokens = finalUsage.outputTokens
             )
             onUpdate(finalMsg)
             withContext(ioDispatcher) { db.upsertMessage(finalMsg) }
         } catch (_: CancellationException) {
             val hasText = textBuf.isNotBlank()
-            val hasAnyContent = hasText || thinkBuf.isNotBlank()
-            if (!hasAnyContent && !isContinuation) {
+            if (!hasText && thinkBuf.isBlank() && !isContinuation) {
                 onDiscard(current.id)
                 return
             }
+            val usageNow = turn.totalUsage
             val stopped = current.copy(
                 content = textBuf.toString(),
                 thinking = thinkBuf.toString(),
@@ -193,60 +185,76 @@ internal class ChatTurnExecutor(
                 isInterrupted = hasText,
                 isTruncated = false,
                 errorMessage = if (hasText) "Kullanıcı tarafından durduruldu" else "",
-                inputTokens = totalUsage.inputTokens,
-                outputTokens = totalUsage.outputTokens
+                inputTokens = usageNow.inputTokens,
+                outputTokens = usageNow.outputTokens
             )
             onUpdate(stopped)
             withContext(NonCancellable + ioDispatcher) { db.upsertMessage(stopped) }
         } catch (e: Exception) {
-            val aiError = AiError.classifyThrowable(e)
-            val reason = aiError.userMessage
+            val reason = AiError.classifyThrowable(e).userMessage
             val hasPartial = textBuf.isNotEmpty()
-            val failed = if (hasPartial) {
-                current.copy(
-                    content = textBuf.toString(),
-                    thinking = thinkBuf.toString(),
-                    activePhase = ProcessPhase.IDLE,
-                    isError = false,
-                    isInterrupted = true,
-                    isTruncated = false,
-                    errorMessage = reason,
-                    inputTokens = totalUsage.inputTokens,
-                    outputTokens = totalUsage.outputTokens
-                )
-            } else {
-                current.copy(
-                    content = reason,
-                    thinking = thinkBuf.toString(),
-                    activePhase = ProcessPhase.IDLE,
-                    isError = true,
-                    isInterrupted = false,
-                    isTruncated = false,
-                    errorMessage = reason,
-                    inputTokens = totalUsage.inputTokens,
-                    outputTokens = totalUsage.outputTokens
-                )
-            }
+            val usageNow = turn.totalUsage
+            val failed = current.copy(
+                content = if (hasPartial) textBuf.toString() else reason,
+                thinking = thinkBuf.toString(),
+                activePhase = ProcessPhase.IDLE,
+                isError = !hasPartial,
+                isInterrupted = hasPartial,
+                isTruncated = false,
+                errorMessage = reason,
+                inputTokens = usageNow.inputTokens,
+                outputTokens = usageNow.outputTokens
+            )
             onUpdate(failed)
             withContext(ioDispatcher) { db.upsertMessage(failed) }
         }
     }
 
+    private suspend fun assembleTools(
+        settings: AppSettings,
+        activeMcpServers: List<McpServerConfig>,
+        detectedRepo: Pair<String, String>?,
+        isContinuation: Boolean,
+        turn: AgentTurn,
+        onSearching: () -> Unit
+    ): List<AppTool> {
+        if (isContinuation) return emptyList()
+        val tools = mutableListOf<AppTool>()
+        if (settings.webSearchEnabled) tools.add(webSearcher.asAppTool())
+        if (detectedRepo != null) tools.addAll(repoInspector.createTools())
+        if (settings.mcpSkillsEnabled && activeMcpServers.isNotEmpty()) {
+            onSearching()
+            activeMcpServers.forEach { server ->
+                val token = vault.getMcpToken(server.id)
+                val (mcpTools, err) = mcpClient.buildAppTools(server, token)
+                if (err != null) {
+                    turn.addTraceLine(err)
+                } else {
+                    tools.addAll(mcpTools)
+                    if (mcpTools.size != server.discoveredToolCount) {
+                        withContext(ioDispatcher) {
+                            db.upsertMcpServer(server.copy(discoveredToolCount = mcpTools.size))
+                        }
+                    }
+                }
+            }
+        }
+        return tools
+    }
+
     private fun hydrateHistoryAttachments(
         history: List<ChatMessage>,
         preloaded: Map<String, List<AttachmentItem>>
-    ): Map<String, List<AttachmentItem>> {
-        val result = mutableMapOf<String, List<AttachmentItem>>()
+    ): Map<String, List<AttachmentItem>> = buildMap {
         history.forEach { msg ->
             val ready = preloaded[msg.id]
             if (!ready.isNullOrEmpty()) {
-                result[msg.id] = ready
+                put(msg.id, ready)
             } else if (msg.attachments.isNotEmpty()) {
                 val hydrated = msg.attachments.mapNotNull { AttachmentProcessor.hydrate(it) }
-                if (hydrated.isNotEmpty()) result[msg.id] = hydrated
+                if (hydrated.isNotEmpty()) put(msg.id, hydrated)
             }
         }
-        return result
     }
 
     private fun buildSystemPrompt(

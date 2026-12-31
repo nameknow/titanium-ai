@@ -84,38 +84,14 @@ fun UserMessageBubble(
 
         if (!isGenerating) {
             Row(horizontalArrangement = Arrangement.End) {
-                IconButton(
-                    onClick = { clipboard.setText(AnnotatedString(msg.content)) },
-                    modifier = Modifier.size(48.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.ContentCopy,
-                        contentDescription = "Kopyala",
-                        tint = palette.onSurfaceVariant,
-                        modifier = Modifier.size(17.dp)
-                    )
+                IconButton(onClick = { clipboard.setText(AnnotatedString(msg.content)) }, modifier = Modifier.size(48.dp)) {
+                    Icon(Icons.Outlined.ContentCopy, "Kopyala", tint = palette.onSurfaceVariant, modifier = Modifier.size(17.dp))
                 }
-                IconButton(
-                    onClick = { showEditDialog = true },
-                    modifier = Modifier.size(48.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.Edit,
-                        contentDescription = "Düzenle ve Yeniden Gönder",
-                        tint = palette.onSurfaceVariant,
-                        modifier = Modifier.size(17.dp)
-                    )
+                IconButton(onClick = { showEditDialog = true }, modifier = Modifier.size(48.dp)) {
+                    Icon(Icons.Outlined.Edit, "Düzenle ve Yeniden Gönder", tint = palette.onSurfaceVariant, modifier = Modifier.size(17.dp))
                 }
-                IconButton(
-                    onClick = onDelete,
-                    modifier = Modifier.size(48.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.DeleteOutline,
-                        contentDescription = "Sil",
-                        tint = palette.onSurfaceVariant,
-                        modifier = Modifier.size(17.dp)
-                    )
+                IconButton(onClick = onDelete, modifier = Modifier.size(48.dp)) {
+                    Icon(Icons.Outlined.DeleteOutline, "Sil", tint = palette.onSurfaceVariant, modifier = Modifier.size(17.dp))
                 }
             }
         }
@@ -165,9 +141,14 @@ fun AssistantFlowItem(
     val streamingNow = isLast && isGenerating
 
     Column(modifier = Modifier.fillMaxWidth()) {
-        if (msg.contextOptimized) {
+        if (msg.contextOptimized || msg.contextDroppedCount > 0) {
+            val ctxLabel = if (msg.contextDroppedCount > 0) {
+                "Önceki ${msg.contextDroppedCount} mesaj özetlendi"
+            } else {
+                "Mesaj bağlam sınırı için kısaltıldı"
+            }
             Text(
-                text = "Bağlam optimize edildi",
+                text = ctxLabel,
                 style = MaterialTheme.typography.labelMedium,
                 color = palette.onSurfaceVariant.copy(alpha = 0.8f),
                 modifier = Modifier.padding(bottom = 4.dp)

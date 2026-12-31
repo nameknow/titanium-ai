@@ -178,7 +178,8 @@ data class ChatMessage(
     val errorMessage: String = "",
     val inputTokens: Int = 0,
     val outputTokens: Int = 0,
-    val contextOptimized: Boolean = false
+    val contextOptimized: Boolean = false,
+    val contextDroppedCount: Int = 0
 )
 
 data class ChatSession(

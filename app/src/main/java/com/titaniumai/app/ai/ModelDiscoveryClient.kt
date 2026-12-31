@@ -73,7 +73,7 @@ object ModelDiscoveryClient {
             )
         }
         val endpoint = when (provider) {
-            ProviderId.GEMINI -> "$baseUrl/models?key=$apiKey"
+            ProviderId.GEMINI -> "$baseUrl/models"
             ProviderId.OLLAMA -> "${baseUrl.removeSuffix("/v1")}/api/tags"
             else -> "$baseUrl/models"
         }
@@ -90,7 +90,9 @@ object ModelDiscoveryClient {
                 ApiFormat.OPENAI_COMPAT -> {
                     if (apiKey.isNotBlank()) setRequestProperty("Authorization", "Bearer $apiKey")
                 }
-                ApiFormat.GEMINI -> Unit
+                ApiFormat.GEMINI -> {
+                    if (apiKey.isNotBlank()) setRequestProperty("x-goog-api-key", apiKey)
+                }
             }
         }
         val raw = try {

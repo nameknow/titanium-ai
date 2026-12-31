@@ -6,9 +6,11 @@ import com.titaniumai.app.ai.JsonSafe.bool
 import com.titaniumai.app.ai.JsonSafe.int
 import com.titaniumai.app.ai.JsonSafe.obj
 import com.titaniumai.app.ai.JsonSafe.str
+import com.titaniumai.app.data.ChatMessage
 import com.titaniumai.app.data.MessageRole
 import com.titaniumai.app.data.ReasoningEffort
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
@@ -22,7 +24,7 @@ class GeminiProtocol : ChatProtocol {
     ): ProtocolStreamResult {
         val baseUrl = request.baseUrl.trimEnd('/')
         val modelPath = if (request.model.id.startsWith("models/")) request.model.id else "models/${request.model.id}"
-        val endpoint = "$baseUrl/$modelPath:streamGenerateContent?alt=sse&key=${request.apiKey}"
+        val endpoint = "$baseUrl/$modelPath:streamGenerateContent?alt=sse"
         val body = buildRequestBody(request).toString()
 
         val conn = ProtocolHttp.openSsePost(
@@ -30,7 +32,9 @@ class GeminiProtocol : ChatProtocol {
             body = body,
             providerName = request.model.provider.displayName,
             modelId = request.model.id
-        ) {}
+        ) {
+            if (request.apiKey.isNotBlank()) setRequestProperty("x-goog-api-key", request.apiKey)
+        }
 
         val textBuf = StringBuilder()
         val thinkBuf = StringBuilder()
@@ -94,7 +98,7 @@ class GeminiProtocol : ChatProtocol {
         )
     }
 
-    private fun buildRequestBody(request: ProtocolRequest): JsonObject = buildJsonObject {
+    internal fun buildRequestBody(request: ProtocolRequest): JsonObject = buildJsonObject {
         if (request.systemPrompt.isNotBlank()) {
             put("systemInstruction", buildJsonObject {
                 put("parts", buildJsonArray {
@@ -136,21 +140,24 @@ class GeminiProtocol : ChatProtocol {
     }
 
     private fun buildContents(request: ProtocolRequest): JsonArray = buildJsonArray {
-        request.history.forEach { msg ->
-            val role = if (msg.role == MessageRole.USER) "user" else "model"
-            val msgAtt = request.attachmentsByMessageId[msg.id].orEmpty()
+        val grouped = groupAdjacentByRole(AgentTurn.ensureLeadingUserRole(request.history))
+        grouped.forEach { (role, group) ->
+            val apiRole = if (role == MessageRole.USER) "user" else "model"
             add(buildJsonObject {
-                put("role", role)
+                put("role", apiRole)
                 put("parts", buildJsonArray {
-                    add(buildJsonObject { put("text", ProtocolHttp.appendTextAttachments(msg.content, msgAtt)) })
-                    if (request.model.supportsVision) {
-                        msgAtt.filter { it.isImage && !it.base64Data.isNullOrBlank() }.forEach { img ->
-                            add(buildJsonObject {
-                                put("inlineData", buildJsonObject {
-                                    put("mimeType", img.mimeType)
-                                    put("data", img.base64Data ?: "")
+                    group.forEach { msg ->
+                        val msgAtt = request.attachmentsByMessageId[msg.id].orEmpty()
+                        add(buildJsonObject { put("text", ProtocolHttp.appendTextAttachments(msg.content, msgAtt)) })
+                        if (request.model.supportsVision) {
+                            msgAtt.filter { it.isImage && !it.base64Data.isNullOrBlank() }.forEach { img ->
+                                add(buildJsonObject {
+                                    put("inlineData", buildJsonObject {
+                                        put("mimeType", img.mimeType)
+                                        put("data", img.base64Data ?: "")
+                                    })
                                 })
-                            })
+                            }
                         }
                     }
                 })
@@ -190,13 +197,61 @@ class GeminiProtocol : ChatProtocol {
         }
     }
 
-    private fun sanitizeSchemaForGemini(raw: JsonObject?): JsonObject {
-        if (raw == null) return buildJsonObject { put("type", "object") }
-        return buildJsonObject {
-            raw.forEach { (k, v) ->
-                if (k != "\$schema" && k != "additionalProperties") put(k, v)
+    private fun groupAdjacentByRole(history: List<ChatMessage>): List<Pair<MessageRole, List<ChatMessage>>> {
+        val groups = mutableListOf<Pair<MessageRole, MutableList<ChatMessage>>>()
+        history.forEach { msg ->
+            val last = groups.lastOrNull()
+            if (last != null && last.first == msg.role) {
+                last.second.add(msg)
+            } else {
+                groups.add(msg.role to mutableListOf(msg))
             }
-            if (!raw.containsKey("type")) put("type", "object")
         }
+        return groups
+    }
+
+    internal fun sanitizeSchemaForGemini(raw: JsonObject?): JsonObject {
+        if (raw == null) return buildJsonObject { put("type", "object") }
+        val sanitized = sanitizeSchemaObject(raw)
+        return if (sanitized.containsKey("type")) sanitized
+        else buildJsonObject {
+            sanitized.forEach { (k, v) -> put(k, v) }
+            put("type", "object")
+        }
+    }
+
+    private fun sanitizeSchemaElement(el: JsonElement): JsonElement = when (el) {
+        is JsonObject -> sanitizeSchemaObject(el)
+        is JsonArray -> buildJsonArray { el.forEach { add(sanitizeSchemaElement(it)) } }
+        else -> el
+    }
+
+    private fun sanitizeSchemaObject(obj: JsonObject): JsonObject = buildJsonObject {
+        obj.forEach { (k, v) ->
+            if (k in UNSUPPORTED_SCHEMA_KEYS) return@forEach
+            if (k == "properties" && v is JsonObject) {
+                put("properties", buildJsonObject {
+                    v.forEach { (propName, propSchema) ->
+                        put(propName, sanitizeSchemaElement(propSchema))
+                    }
+                })
+            } else {
+                put(k, sanitizeSchemaElement(v))
+            }
+        }
+    }
+
+    companion object {
+        private val UNSUPPORTED_SCHEMA_KEYS = setOf(
+            "\$schema",
+            "\$id",
+            "\$defs",
+            "definitions",
+            "additionalProperties",
+            "additionalItems",
+            "examples",
+            "exclusiveMinimum",
+            "exclusiveMaximum"
+        )
     }
 }

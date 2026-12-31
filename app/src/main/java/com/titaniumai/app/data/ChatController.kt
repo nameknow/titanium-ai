@@ -211,7 +211,8 @@ class ChatController(
                 detectedRepo = detectedRepo,
                 isContinuation = false,
                 onUpdate = { snap -> scope.launch { updateMessageInList(snap) } },
-                onDiscard = { msgId -> scope.launch { removeMessageFromList(msgId) } }
+                onDiscard = { msgId -> scope.launch { removeMessageFromList(msgId) } },
+                onNotice = { msg -> scope.launch { _notice.value = msg } }
             )
             catalog.refreshMcpServers()
         }

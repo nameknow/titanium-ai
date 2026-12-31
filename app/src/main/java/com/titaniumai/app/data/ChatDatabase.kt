@@ -98,7 +98,8 @@ class ChatDatabase(
             SELECT id, session_id, role, content, thinking, search_trace,
                    thinking_seconds, search_sources, attachments, attachment_paths,
                    model_name, created_at, is_error, is_interrupted, is_truncated,
-                   error_message, input_tokens, output_tokens, context_optimized
+                   error_message, input_tokens, output_tokens, context_optimized,
+                   context_dropped_count
             FROM messages WHERE session_id = ? ORDER BY created_at ASC
             """.trimIndent(),
             arrayOf(sessionId)

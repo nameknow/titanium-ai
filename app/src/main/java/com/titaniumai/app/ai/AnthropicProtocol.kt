@@ -4,6 +4,7 @@ import com.titaniumai.app.ai.JsonSafe.asObj
 import com.titaniumai.app.ai.JsonSafe.int
 import com.titaniumai.app.ai.JsonSafe.obj
 import com.titaniumai.app.ai.JsonSafe.str
+import com.titaniumai.app.data.ChatMessage
 import com.titaniumai.app.data.MessageRole
 import com.titaniumai.app.data.ReasoningEffort
 import kotlinx.serialization.json.JsonArray
@@ -19,6 +20,15 @@ class AnthropicProtocol : ChatProtocol {
         val name: String,
         val inputJson: StringBuilder = StringBuilder()
     )
+
+    private sealed interface PendingThinkingSlot {
+        class Thinking(
+            val thinking: StringBuilder = StringBuilder(),
+            val signature: StringBuilder = StringBuilder()
+        ) : PendingThinkingSlot
+
+        class Redacted(val data: String) : PendingThinkingSlot
+    }
 
     override suspend fun stream(
         request: ProtocolRequest,
@@ -40,6 +50,7 @@ class AnthropicProtocol : ChatProtocol {
         val textBuf = StringBuilder()
         val thinkBuf = StringBuilder()
         val pendingBlocks = linkedMapOf<Int, PendingToolBlock>()
+        val pendingThinking = linkedMapOf<Int, PendingThinkingSlot>()
         var usage = TokenUsage()
         var stopReason = ""
 
@@ -68,11 +79,29 @@ class AnthropicProtocol : ChatProtocol {
                 "content_block_start" -> {
                     val idx = root.int("index") ?: return@readSse
                     val block = root.obj("content_block") ?: return@readSse
-                    if (block.str("type") == "tool_use") {
-                        pendingBlocks[idx] = PendingToolBlock(
+                    when (block.str("type")) {
+                        "tool_use" -> pendingBlocks[idx] = PendingToolBlock(
                             id = block.str("id") ?: "tool_${idx + 1}",
                             name = block.str("name").orEmpty()
                         )
+                        "thinking" -> {
+                            val initThink = block.str("thinking").orEmpty()
+                            val initSig = block.str("signature").orEmpty()
+                            pendingThinking[idx] = PendingThinkingSlot.Thinking(
+                                thinking = StringBuilder(initThink),
+                                signature = StringBuilder(initSig)
+                            )
+                            if (initThink.isNotEmpty()) {
+                                thinkBuf.append(initThink)
+                                onChunk(StreamChunk(thinkingDelta = initThink))
+                            }
+                        }
+                        "redacted_thinking" -> {
+                            val redactedData = block.str("data").orEmpty()
+                            if (redactedData.isNotEmpty()) {
+                                pendingThinking[idx] = PendingThinkingSlot.Redacted(redactedData)
+                            }
+                        }
                     }
                 }
                 "content_block_delta" -> {
@@ -82,8 +111,17 @@ class AnthropicProtocol : ChatProtocol {
                         "thinking_delta" -> {
                             val t = delta.str("thinking").orEmpty()
                             if (t.isNotEmpty()) {
+                                val slot = pendingThinking.getOrPut(idx) { PendingThinkingSlot.Thinking() }
+                                if (slot is PendingThinkingSlot.Thinking) slot.thinking.append(t)
                                 thinkBuf.append(t)
                                 onChunk(StreamChunk(thinkingDelta = t))
+                            }
+                        }
+                        "signature_delta" -> {
+                            val sig = delta.str("signature").orEmpty()
+                            if (sig.isNotEmpty()) {
+                                val slot = pendingThinking.getOrPut(idx) { PendingThinkingSlot.Thinking() }
+                                if (slot is PendingThinkingSlot.Thinking) slot.signature.append(sig)
                             }
                         }
                         "text_delta" -> {
@@ -109,9 +147,20 @@ class AnthropicProtocol : ChatProtocol {
                 argumentsJson = block.inputJson.toString().ifBlank { "{}" }
             )
         }
+        val thinkingBlocks = pendingThinking.entries.sortedBy { it.key }.mapNotNull { (_, slot) ->
+            when (slot) {
+                is PendingThinkingSlot.Thinking -> {
+                    val t = slot.thinking.toString()
+                    val s = slot.signature.toString()
+                    if (t.isEmpty() && s.isEmpty()) null else ThinkingBlock.Thinking(t, s)
+                }
+                is PendingThinkingSlot.Redacted -> ThinkingBlock.RedactedThinking(slot.data)
+            }
+        }
         return ProtocolStreamResult(
             text = textBuf.toString(),
             thinking = thinkBuf.toString(),
+            thinkingBlocks = thinkingBlocks,
             toolCalls = toolCalls,
             usage = usage,
             isTruncated = stopReason.equals("max_tokens", ignoreCase = true),
@@ -119,7 +168,7 @@ class AnthropicProtocol : ChatProtocol {
         )
     }
 
-    private fun buildRequestBody(request: ProtocolRequest): JsonObject = buildJsonObject {
+    internal fun buildRequestBody(request: ProtocolRequest): JsonObject = buildJsonObject {
         put("model", request.model.id)
         put("max_tokens", 8192)
         put("stream", true)
@@ -153,33 +202,37 @@ class AnthropicProtocol : ChatProtocol {
     }
 
     private fun buildMessages(request: ProtocolRequest): JsonArray = buildJsonArray {
-        request.history.forEach { msg ->
-            val role = if (msg.role == MessageRole.USER) "user" else "assistant"
-            val msgAtt = request.attachmentsByMessageId[msg.id].orEmpty()
-            val text = ProtocolHttp.appendTextAttachments(msg.content, msgAtt)
-            val imgs = if (request.model.supportsVision) {
-                msgAtt.filter { it.isImage && !it.base64Data.isNullOrBlank() }
-            } else {
-                emptyList()
+        val safeHistory = AgentTurn.ensureLeadingUserRole(request.history)
+        val grouped = groupAdjacentByRole(safeHistory)
+        grouped.forEach { (role, group) ->
+            val apiRole = if (role == MessageRole.USER) "user" else "assistant"
+            val blocks = mutableListOf<JsonObject>()
+            group.forEach { msg ->
+                val msgAtt = request.attachmentsByMessageId[msg.id].orEmpty()
+                val text = ProtocolHttp.appendTextAttachments(msg.content, msgAtt)
+                val imgs = if (request.model.supportsVision) {
+                    msgAtt.filter { it.isImage && !it.base64Data.isNullOrBlank() }
+                } else {
+                    emptyList()
+                }
+                imgs.forEach { img ->
+                    blocks.add(buildJsonObject {
+                        put("type", "image")
+                        put("source", buildJsonObject {
+                            put("type", "base64")
+                            put("media_type", img.mimeType)
+                            put("data", img.base64Data ?: "")
+                        })
+                    })
+                }
+                blocks.add(buildJsonObject { put("type", "text"); put("text", text) })
             }
             add(buildJsonObject {
-                put("role", role)
-                if (imgs.isEmpty()) {
-                    put("content", text)
+                put("role", apiRole)
+                if (blocks.size == 1 && blocks.first().str("type") == "text") {
+                    put("content", blocks.first().str("text").orEmpty())
                 } else {
-                    put("content", buildJsonArray {
-                        imgs.forEach { img ->
-                            add(buildJsonObject {
-                                put("type", "image")
-                                put("source", buildJsonObject {
-                                    put("type", "base64")
-                                    put("media_type", img.mimeType)
-                                    put("data", img.base64Data ?: "")
-                                })
-                            })
-                        }
-                        add(buildJsonObject { put("type", "text"); put("text", text) })
-                    })
+                    put("content", buildJsonArray { blocks.forEach { add(it) } })
                 }
             })
         }
@@ -187,6 +240,19 @@ class AnthropicProtocol : ChatProtocol {
             add(buildJsonObject {
                 put("role", "assistant")
                 put("content", buildJsonArray {
+                    turn.assistantThinkingBlocks.forEach { tb ->
+                        when (tb) {
+                            is ThinkingBlock.Thinking -> add(buildJsonObject {
+                                put("type", "thinking")
+                                put("thinking", tb.thinking)
+                                if (tb.signature.isNotEmpty()) put("signature", tb.signature)
+                            })
+                            is ThinkingBlock.RedactedThinking -> add(buildJsonObject {
+                                put("type", "redacted_thinking")
+                                put("data", tb.data)
+                            })
+                        }
+                    }
                     if (turn.assistantText.isNotBlank()) {
                         add(buildJsonObject { put("type", "text"); put("text", turn.assistantText) })
                     }
@@ -215,5 +281,18 @@ class AnthropicProtocol : ChatProtocol {
                 })
             })
         }
+    }
+
+    private fun groupAdjacentByRole(history: List<ChatMessage>): List<Pair<MessageRole, List<ChatMessage>>> {
+        val groups = mutableListOf<Pair<MessageRole, MutableList<ChatMessage>>>()
+        history.forEach { msg ->
+            val last = groups.lastOrNull()
+            if (last != null && last.first == msg.role) {
+                last.second.add(msg)
+            } else {
+                groups.add(msg.role to mutableListOf(msg))
+            }
+        }
+        return groups
     }
 }

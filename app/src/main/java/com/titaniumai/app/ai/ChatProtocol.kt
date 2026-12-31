@@ -45,9 +45,15 @@ data class ToolCallOutput(
     val isError: Boolean = false
 )
 
+sealed interface ThinkingBlock {
+    data class Thinking(val thinking: String, val signature: String) : ThinkingBlock
+    data class RedactedThinking(val data: String) : ThinkingBlock
+}
+
 data class ToolTurnRecord(
     val assistantText: String = "",
     val assistantThinking: String = "",
+    val assistantThinkingBlocks: List<ThinkingBlock> = emptyList(),
     val calls: List<ToolCallRequest>,
     val results: List<ToolCallOutput>
 )
@@ -61,6 +67,7 @@ data class StreamChunk(
 data class ProtocolStreamResult(
     val text: String,
     val thinking: String,
+    val thinkingBlocks: List<ThinkingBlock> = emptyList(),
     val toolCalls: List<ToolCallRequest> = emptyList(),
     val usage: TokenUsage = TokenUsage(),
     val isTruncated: Boolean = false,

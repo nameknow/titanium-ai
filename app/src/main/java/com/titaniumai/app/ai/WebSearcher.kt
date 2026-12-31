@@ -1,6 +1,7 @@
 package com.titaniumai.app.ai
 
 import com.titaniumai.app.ai.JsonSafe.str
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonObject
@@ -18,10 +19,18 @@ data class WebSearchHit(
 data class WebSearchResult(
     val query: String,
     val hits: List<WebSearchHit>,
-    val traceSummary: String
+    val traceSummary: String,
+    val errorMessage: String? = null
 )
 
-class WebSearcher {
+data class WebHttpResponse(
+    val statusCode: Int,
+    val body: String
+)
+
+class WebSearcher(
+    private val httpFetcher: (suspend (url: String, headers: Map<String, String>) -> WebHttpResponse)? = null
+) {
 
     fun asAppTool(): AppTool = object : AppTool {
         override val definition = ToolDefinition(
@@ -40,6 +49,13 @@ class WebSearcher {
                 )
             }
             val result = search(query)
+            if (!result.errorMessage.isNullOrBlank()) {
+                return ToolExecutionResult(
+                    content = "Web araması başarısız ('$query'): ${result.errorMessage}",
+                    summary = "'$query' hatası: ${result.errorMessage}",
+                    isError = true
+                )
+            }
             if (result.hits.isEmpty()) {
                 return ToolExecutionResult(
                     content = "Web araması ('$query') için sonuç bulunamadı.",
@@ -68,24 +84,60 @@ class WebSearcher {
 
     suspend fun search(query: String): WebSearchResult = withContext(Dispatchers.IO) {
         val encoded = URLEncoder.encode(query.trim(), "UTF-8")
-        val url = URL("https://html.duckduckgo.com/html/?q=$encoded")
-        val conn = (url.openConnection() as HttpURLConnection).apply {
-            requestMethod = "GET"
-            connectTimeout = 10_000
-            readTimeout = 12_000
-            setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 15) TitaniumAI/3.0")
+        val endpoint = "https://html.duckduckgo.com/html/?q=$encoded"
+        val headers = mapOf("User-Agent" to "Mozilla/5.0 (Linux; Android 15) TitaniumAI/3.1")
+
+        val response = try {
+            if (httpFetcher != null) httpFetcher.invoke(endpoint, headers)
+            else defaultGet(endpoint, headers)
+        } catch (c: CancellationException) {
+            throw c
+        } catch (t: Throwable) {
+            val errMsg = AiError.classifyThrowable(t).userMessage
+            return@withContext WebSearchResult(
+                query = query,
+                hits = emptyList(),
+                traceSummary = "Sorgu: $query\nHata: $errMsg",
+                errorMessage = errMsg
+            )
         }
 
-        val html = runCatching {
-            conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
-        }.getOrDefault("")
-        conn.disconnect()
+        if (response.statusCode !in 200..299) {
+            val errMsg = "Web arama servisi HTTP ${response.statusCode} hatası döndürdü."
+            return@withContext WebSearchResult(
+                query = query,
+                hits = emptyList(),
+                traceSummary = "Sorgu: $query\nHata: $errMsg",
+                errorMessage = errMsg
+            )
+        }
+
+        val html = response.body
+        if (html.isBlank()) {
+            val errMsg = "Web arama yanıtı boş döndü ve ayrıştırılamadı."
+            return@withContext WebSearchResult(
+                query = query,
+                hits = emptyList(),
+                traceSummary = "Sorgu: $query\nHata: $errMsg",
+                errorMessage = errMsg
+            )
+        }
 
         val hits = parseDuckDuckGoHtml(html)
+        if (hits.isEmpty() && looksLikeBlockedOrUnparseableHtml(html)) {
+            val errMsg = "Web arama yanıtı ayrıştırılamadı (bot doğrulaması veya beklenmeyen HTML biçimi)."
+            return@withContext WebSearchResult(
+                query = query,
+                hits = emptyList(),
+                traceSummary = "Sorgu: $query\nHata: $errMsg",
+                errorMessage = errMsg
+            )
+        }
+
         val trace = buildString {
             appendLine("Sorgu: $query")
             if (hits.isEmpty()) {
-                appendLine("Canlı web sonucu alınamadı.")
+                appendLine("Sonuç bulunamadı.")
             } else {
                 hits.forEach { hit ->
                     if (hit.url.startsWith("http")) appendLine("- [${hit.title}](${hit.url})")
@@ -95,6 +147,35 @@ class WebSearcher {
         }.trim()
 
         WebSearchResult(query = query, hits = hits, traceSummary = trace)
+    }
+
+    private fun defaultGet(endpoint: String, headers: Map<String, String>): WebHttpResponse {
+        val conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
+            requestMethod = "GET"
+            connectTimeout = 10_000
+            readTimeout = 12_000
+            headers.forEach { (k, v) -> setRequestProperty(k, v) }
+        }
+        return try {
+            val code = conn.responseCode
+            val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+            val body = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
+            WebHttpResponse(code, body)
+        } finally {
+            conn.disconnect()
+        }
+    }
+
+    private fun looksLikeBlockedOrUnparseableHtml(html: String): Boolean {
+        val lower = html.lowercase()
+        if (lower.contains("anomaly-modal") || lower.contains("captcha") || lower.contains("bots use duckduckgo")) {
+            return true
+        }
+        val hasKnownDdgMarker = lower.contains("no-results") ||
+            lower.contains("result__body") ||
+            lower.contains("id=\"links\"") ||
+            lower.contains("class=\"results")
+        return !hasKnownDdgMarker
     }
 
     internal fun parseDuckDuckGoHtml(html: String): List<WebSearchHit> {
