@@ -25,7 +25,7 @@ import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Extension
 import androidx.compose.material.icons.outlined.Key
 import androidx.compose.material.icons.outlined.Layers
-import androidx.compose.material.icons.outlined.MenuBook
+import androidx.compose.material.icons.automirrored.outlined.MenuBook
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.HorizontalDivider
@@ -129,7 +129,7 @@ fun SplitNavigationDrawer(
                         color = palette.onBackground
                     )
                 }
-                IconButton(onClick = onNewChat, modifier = Modifier.size(36.dp)) {
+                IconButton(onClick = onNewChat, modifier = Modifier.size(48.dp)) {
                     Icon(
                         imageVector = Icons.Outlined.Edit,
                         contentDescription = "Yeni Sohbet",
@@ -156,7 +156,7 @@ fun SplitNavigationDrawer(
                 DrawerPageItem("MCP & Skills", Icons.Outlined.Extension, currentScreen == AppScreen.MCP_SKILLS) {
                     onSelectScreen(AppScreen.MCP_SKILLS)
                 }
-                DrawerPageItem("Docs", Icons.Outlined.MenuBook, currentScreen == AppScreen.DOCS) {
+                DrawerPageItem("Docs", Icons.AutoMirrored.Outlined.MenuBook, currentScreen == AppScreen.DOCS) {
                     onSelectScreen(AppScreen.DOCS)
                 }
                 DrawerPageItem("Ayarlar", Icons.Outlined.Settings, currentScreen == AppScreen.SETTINGS) {
@@ -193,7 +193,7 @@ fun SplitNavigationDrawer(
                         .clip(RoundedCornerShape(12.dp))
                         .background(palette.surfaceContainerHigh)
                         .clickable(enabled = !isSearching) { isSearching = true }
-                        .padding(horizontal = 10.dp, vertical = 8.dp)
+                        .padding(start = 10.dp, end = 2.dp, top = 2.dp, bottom = 2.dp)
                 ) {
                     Icon(
                         imageVector = Icons.Outlined.Search,
@@ -223,19 +223,22 @@ fun SplitNavigationDrawer(
                                 inner()
                             }
                         )
-                        Icon(
-                            imageVector = Icons.Outlined.Close,
-                            contentDescription = "Aramayı kapat",
-                            tint = palette.onSurfaceVariant,
-                            modifier = Modifier
-                                .size(16.dp)
-                                .clickable {
-                                    query = ""
-                                    isSearching = false
-                                    focusManager.clearFocus(force = true)
-                                    keyboardController?.hide()
-                                }
-                        )
+                        IconButton(
+                            onClick = {
+                                query = ""
+                                isSearching = false
+                                focusManager.clearFocus(force = true)
+                                keyboardController?.hide()
+                            },
+                            modifier = Modifier.size(48.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Close,
+                                contentDescription = "Aramayı kapat",
+                                tint = palette.onSurfaceVariant,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
                     } else {
                         Text(
                             text = if (query.isBlank()) "Sohbetlerde ara..." else query,
@@ -243,7 +246,9 @@ fun SplitNavigationDrawer(
                             color = if (query.isBlank()) palette.onSurfaceVariant else palette.onBackground,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f)
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(vertical = 10.dp)
                         )
                     }
                 }
@@ -273,7 +278,7 @@ fun SplitNavigationDrawer(
                                         if (isSelected) palette.surfaceContainerHigh else palette.surfaceContainer
                                     )
                                     .clickable { onSelectSession(session.id) }
-                                    .padding(start = 10.dp, end = 4.dp, top = 8.dp, bottom = 8.dp)
+                                    .padding(start = 10.dp, end = 2.dp, top = 2.dp, bottom = 2.dp)
                             ) {
                                 Icon(
                                     imageVector = Icons.Outlined.ChatBubbleOutline,
@@ -292,13 +297,13 @@ fun SplitNavigationDrawer(
                                 )
                                 IconButton(
                                     onClick = { onDeleteSession(session.id) },
-                                    modifier = Modifier.size(28.dp)
+                                    modifier = Modifier.size(48.dp)
                                 ) {
                                     Icon(
                                         imageVector = Icons.Outlined.DeleteOutline,
                                         contentDescription = "Sil",
                                         tint = palette.onSurfaceVariant.copy(alpha = 0.7f),
-                                        modifier = Modifier.size(16.dp)
+                                        modifier = Modifier.size(18.dp)
                                     )
                                 }
                             }

@@ -211,7 +211,7 @@ fun ChatScreen(
                     color = palette.errorText,
                     modifier = Modifier.weight(1f)
                 )
-                IconButton(onClick = { controller.clearNotice() }, modifier = Modifier.size(40.dp)) {
+                IconButton(onClick = { controller.clearNotice() }, modifier = Modifier.size(48.dp)) {
                     Icon(Icons.Rounded.Close, contentDescription = "Uyarıyı kapat", tint = palette.onSurfaceVariant, modifier = Modifier.size(16.dp))
                 }
             }
@@ -242,14 +242,20 @@ fun ChatScreen(
             ) {
                 items(messages, key = { it.id }) { msg ->
                     if (msg.role == MessageRole.USER) {
-                        UserMessageBubble(msg)
+                        UserMessageBubble(
+                            msg = msg,
+                            isGenerating = isGenerating,
+                            onEditAndResend = { edited -> controller.editAndResend(msg.id, edited) },
+                            onDelete = { controller.deleteMessage(msg.id) }
+                        )
                     } else {
                         AssistantFlowItem(
                             msg = msg,
                             isLast = msg.id == messages.lastOrNull()?.id,
                             isGenerating = isGenerating,
                             onRegenerate = { controller.regenerateLast() },
-                            onContinue = { controller.continueInterrupted(msg.id) }
+                            onContinue = { controller.continueInterrupted(msg.id) },
+                            onDelete = { controller.deleteMessage(msg.id) }
                         )
                     }
                 }
@@ -270,18 +276,20 @@ fun ChatScreen(
                         modifier = Modifier
                             .clip(RoundedCornerShape(12.dp))
                             .background(palette.surfaceContainerHigh)
-                            .padding(start = 10.dp, end = 6.dp, top = 6.dp, bottom = 6.dp)
+                            .padding(start = 10.dp, end = 2.dp)
                     ) {
                         Text(item.name, style = MaterialTheme.typography.labelMedium, color = palette.onBackground, maxLines = 1)
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Icon(
-                            imageVector = Icons.Rounded.Close,
-                            contentDescription = "Kaldır",
-                            tint = palette.onSurfaceVariant,
-                            modifier = Modifier
-                                .size(18.dp)
-                                .clickable { attachments = attachments - item }
-                        )
+                        IconButton(
+                            onClick = { attachments = attachments - item },
+                            modifier = Modifier.size(48.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Close,
+                                contentDescription = "Kaldır",
+                                tint = palette.onSurfaceVariant,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
                     }
                 }
             }

@@ -181,7 +181,7 @@ fun ModelsScreen(
                         if (model.isCustom) {
                             IconButton(
                                 onClick = { controller.deleteCustomModel(model.id) },
-                                modifier = Modifier.size(32.dp)
+                                modifier = Modifier.size(48.dp)
                             ) {
                                 Icon(
                                     imageVector = Icons.Outlined.DeleteOutline,
