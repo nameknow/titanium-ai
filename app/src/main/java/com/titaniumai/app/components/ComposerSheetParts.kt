@@ -52,9 +52,18 @@ internal fun AttachmentTile(
             .clickable(onClick = onClick)
             .padding(vertical = 16.dp)
     ) {
-        Icon(icon, contentDescription = label, tint = palette.onBackground, modifier = Modifier.size(22.dp))
+        Icon(
+            imageVector = icon,
+            contentDescription = label,
+            tint = palette.onBackground,
+            modifier = Modifier.size(22.dp)
+        )
         Spacer(modifier = Modifier.height(6.dp))
-        Text(label, style = MaterialTheme.typography.bodyMedium, color = palette.onBackground)
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodyMedium,
+            color = palette.onBackground
+        )
     }
 }
 
@@ -73,9 +82,19 @@ internal fun ToggleControlRow(
             .clickable { onCheckedChange(!checked) }
             .padding(vertical = 8.dp)
     ) {
-        Icon(icon, null, tint = palette.onSurfaceVariant, modifier = Modifier.size(20.dp))
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = palette.onSurfaceVariant,
+            modifier = Modifier.size(20.dp)
+        )
         Spacer(modifier = Modifier.width(12.dp))
-        Text(label, style = MaterialTheme.typography.bodyLarge, color = palette.onBackground, modifier = Modifier.weight(1f))
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodyLarge,
+            color = palette.onBackground,
+            modifier = Modifier.weight(1f)
+        )
         Switch(
             checked = checked,
             onCheckedChange = onCheckedChange,
@@ -107,14 +126,22 @@ internal fun ModelPickerInsideSheet(
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = onBack) {
-                Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Geri", tint = palette.onBackground)
+                Icon(
+                    imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                    contentDescription = "Geri",
+                    tint = palette.onBackground
+                )
             }
-            Text("Model Seç", style = MaterialTheme.typography.titleMedium, color = palette.onBackground)
+            Text(
+                text = "Model Seç",
+                style = MaterialTheme.typography.titleMedium,
+                color = palette.onBackground
+            )
         }
         LazyColumn(
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(max = 360.dp),
+                .heightIn(max = 380.dp),
             verticalArrangement = Arrangement.spacedBy(2.dp)
         ) {
             items(models, key = { "${it.provider.name}_${it.id}" }) { model ->
@@ -126,10 +153,30 @@ internal fun ModelPickerInsideSheet(
                         .clip(RoundedCornerShape(12.dp))
                         .background(if (selected) palette.surfaceContainerHigh else palette.surfaceContainer)
                         .clickable { onSelect(model) }
-                        .padding(horizontal = 14.dp, vertical = 12.dp)
+                        .padding(horizontal = 12.dp, vertical = 11.dp)
                 ) {
+                    BrandIcon(brand = resolveModelBrand(model), size = 18.dp)
+                    Spacer(modifier = Modifier.width(10.dp))
                     Column(modifier = Modifier.weight(1f)) {
-                        Text(model.displayName, style = MaterialTheme.typography.bodyLarge, color = palette.onBackground)
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text(
+                                text = model.displayName,
+                                style = MaterialTheme.typography.bodyLarge,
+                                color = palette.onBackground,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            if (model.badge.isNotBlank()) {
+                                Text(
+                                    text = model.badge,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = palette.onSurfaceVariant
+                                )
+                            }
+                        }
                         Text(
                             text = "${model.provider.displayName} · ${model.id}",
                             style = MaterialTheme.typography.labelMedium,
@@ -139,7 +186,12 @@ internal fun ModelPickerInsideSheet(
                         )
                     }
                     if (selected) {
-                        Icon(Icons.Rounded.Check, contentDescription = "Seçili", tint = palette.onBackground, modifier = Modifier.size(18.dp))
+                        Icon(
+                            imageVector = Icons.Rounded.Check,
+                            contentDescription = "Seçili",
+                            tint = palette.onBackground,
+                            modifier = Modifier.size(18.dp)
+                        )
                     }
                 }
             }

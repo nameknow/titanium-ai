@@ -18,6 +18,7 @@ import com.titaniumai.app.components.SplitNavigationDrawer
 import com.titaniumai.app.data.AppScreen
 import com.titaniumai.app.screens.ApiScreen
 import com.titaniumai.app.screens.ChatScreen
+import com.titaniumai.app.screens.DocsScreen
 import com.titaniumai.app.screens.McpSkillsScreen
 import com.titaniumai.app.screens.ModelsScreen
 import com.titaniumai.app.screens.SettingsScreen
@@ -57,6 +58,7 @@ private fun TitaniumApp(container: AppContainer) {
             drawerState = drawerState,
             drawerContent = {
                 SplitNavigationDrawer(
+                    isDrawerOpen = drawerState.isOpen,
                     currentScreen = currentScreen,
                     activeSessionId = activeSessionId,
                     sessions = sessions,
@@ -97,6 +99,9 @@ private fun TitaniumApp(container: AppContainer) {
                 )
                 AppScreen.MCP_SKILLS -> McpSkillsScreen(
                     controller = container.chatController,
+                    onOpenDrawer = openDrawer
+                )
+                AppScreen.DOCS -> DocsScreen(
                     onOpenDrawer = openDrawer
                 )
                 AppScreen.SETTINGS -> SettingsScreen(

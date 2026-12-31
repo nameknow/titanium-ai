@@ -19,11 +19,13 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.ChatBubbleOutline
+import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Extension
 import androidx.compose.material.icons.outlined.Key
 import androidx.compose.material.icons.outlined.Layers
+import androidx.compose.material.icons.outlined.MenuBook
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.HorizontalDivider
@@ -33,6 +35,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalDrawerSheet
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -40,8 +43,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.titaniumai.app.data.AppScreen
@@ -50,6 +57,7 @@ import com.titaniumai.app.ui.LocalTitaniumPalette
 
 @Composable
 fun SplitNavigationDrawer(
+    isDrawerOpen: Boolean,
     currentScreen: AppScreen,
     activeSessionId: String?,
     sessions: List<ChatSession>,
@@ -59,7 +67,28 @@ fun SplitNavigationDrawer(
     onDeleteSession: (String) -> Unit
 ) {
     val palette = LocalTitaniumPalette.current
+    val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
+    val searchFocusRequester = remember { FocusRequester() }
+
     var query by remember { mutableStateOf("") }
+    var isSearching by remember { mutableStateOf(false) }
+
+    // Ensure keyboard never auto-opens when drawer opens or closes
+    LaunchedEffect(isDrawerOpen) {
+        if (!isDrawerOpen) {
+            isSearching = false
+            focusManager.clearFocus(force = true)
+            keyboardController?.hide()
+        }
+    }
+
+    LaunchedEffect(isSearching) {
+        if (isSearching) {
+            searchFocusRequester.requestFocus()
+            keyboardController?.show()
+        }
+    }
 
     val filteredSessions = remember(sessions, query) {
         if (query.isBlank()) sessions
@@ -102,17 +131,29 @@ fun SplitNavigationDrawer(
                 }
             }
 
+            // TOP HALF: Pages (Modeller, API, MCP & Skills, Docs, Ayarlar)
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .weight(0.42f)
-                    .padding(horizontal = 12.dp, vertical = 4.dp),
+                    .weight(0.46f)
+                    .padding(horizontal = 12.dp, vertical = 2.dp),
                 verticalArrangement = Arrangement.spacedBy(2.dp)
             ) {
-                DrawerPageItem("Modeller", Icons.Outlined.Layers, currentScreen == AppScreen.MODELS) { onSelectScreen(AppScreen.MODELS) }
-                DrawerPageItem("API", Icons.Outlined.Key, currentScreen == AppScreen.API) { onSelectScreen(AppScreen.API) }
-                DrawerPageItem("MCP & Skills", Icons.Outlined.Extension, currentScreen == AppScreen.MCP_SKILLS) { onSelectScreen(AppScreen.MCP_SKILLS) }
-                DrawerPageItem("Ayarlar", Icons.Outlined.Settings, currentScreen == AppScreen.SETTINGS) { onSelectScreen(AppScreen.SETTINGS) }
+                DrawerPageItem("Modeller", Icons.Outlined.Layers, currentScreen == AppScreen.MODELS) {
+                    onSelectScreen(AppScreen.MODELS)
+                }
+                DrawerPageItem("API", Icons.Outlined.Key, currentScreen == AppScreen.API) {
+                    onSelectScreen(AppScreen.API)
+                }
+                DrawerPageItem("MCP & Skills", Icons.Outlined.Extension, currentScreen == AppScreen.MCP_SKILLS) {
+                    onSelectScreen(AppScreen.MCP_SKILLS)
+                }
+                DrawerPageItem("Docs", Icons.Outlined.MenuBook, currentScreen == AppScreen.DOCS) {
+                    onSelectScreen(AppScreen.DOCS)
+                }
+                DrawerPageItem("Ayarlar", Icons.Outlined.Settings, currentScreen == AppScreen.SETTINGS) {
+                    onSelectScreen(AppScreen.SETTINGS)
+                }
             }
 
             HorizontalDivider(
@@ -121,10 +162,11 @@ fun SplitNavigationDrawer(
                 modifier = Modifier.padding(horizontal = 16.dp)
             )
 
+            // BOTTOM HALF: Chats (Sohbetler)
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .weight(0.58f)
+                    .weight(0.54f)
                     .padding(horizontal = 12.dp, vertical = 10.dp)
             ) {
                 Text(
@@ -134,6 +176,7 @@ fun SplitNavigationDrawer(
                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                 )
 
+                // Tap-to-activate search bar: never steals focus on drawer open
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier
@@ -141,24 +184,60 @@ fun SplitNavigationDrawer(
                         .padding(horizontal = 6.dp, vertical = 6.dp)
                         .clip(RoundedCornerShape(12.dp))
                         .background(palette.surfaceContainerHigh)
+                        .clickable(enabled = !isSearching) { isSearching = true }
                         .padding(horizontal = 10.dp, vertical = 8.dp)
                 ) {
-                    Icon(Icons.Outlined.Search, null, tint = palette.onSurfaceVariant, modifier = Modifier.size(16.dp))
-                    Spacer(modifier = Modifier.width(8.dp))
-                    BasicTextField(
-                        value = query,
-                        onValueChange = { query = it },
-                        singleLine = true,
-                        textStyle = MaterialTheme.typography.bodyMedium.copy(color = palette.onBackground),
-                        cursorBrush = SolidColor(palette.onBackground),
-                        modifier = Modifier.weight(1f),
-                        decorationBox = { inner ->
-                            if (query.isEmpty()) {
-                                Text("Sohbetlerde ara...", style = MaterialTheme.typography.bodyMedium, color = palette.onSurfaceVariant)
-                            }
-                            inner()
-                        }
+                    Icon(
+                        imageVector = Icons.Outlined.Search,
+                        contentDescription = null,
+                        tint = palette.onSurfaceVariant,
+                        modifier = Modifier.size(16.dp)
                     )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    if (isSearching) {
+                        BasicTextField(
+                            value = query,
+                            onValueChange = { query = it },
+                            singleLine = true,
+                            textStyle = MaterialTheme.typography.bodyMedium.copy(color = palette.onBackground),
+                            cursorBrush = SolidColor(palette.onBackground),
+                            modifier = Modifier
+                                .weight(1f)
+                                .focusRequester(searchFocusRequester),
+                            decorationBox = { inner ->
+                                if (query.isEmpty()) {
+                                    Text(
+                                        text = "Sohbetlerde ara...",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = palette.onSurfaceVariant
+                                    )
+                                }
+                                inner()
+                            }
+                        )
+                        Icon(
+                            imageVector = Icons.Outlined.Close,
+                            contentDescription = "Aramayı kapat",
+                            tint = palette.onSurfaceVariant,
+                            modifier = Modifier
+                                .size(16.dp)
+                                .clickable {
+                                    query = ""
+                                    isSearching = false
+                                    focusManager.clearFocus(force = true)
+                                    keyboardController?.hide()
+                                }
+                        )
+                    } else {
+                        Text(
+                            text = if (query.isBlank()) "Sohbetlerde ara..." else query,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = if (query.isBlank()) palette.onSurfaceVariant else palette.onBackground,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
                 }
 
                 Spacer(modifier = Modifier.height(4.dp))
@@ -182,11 +261,18 @@ fun SplitNavigationDrawer(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .clip(RoundedCornerShape(12.dp))
-                                    .background(if (isSelected) palette.surfaceContainerHigh else palette.surfaceContainer)
+                                    .background(
+                                        if (isSelected) palette.surfaceContainerHigh else palette.surfaceContainer
+                                    )
                                     .clickable { onSelectSession(session.id) }
                                     .padding(start = 10.dp, end = 4.dp, top = 8.dp, bottom = 8.dp)
                             ) {
-                                Icon(Icons.Outlined.ChatBubbleOutline, null, tint = palette.onSurfaceVariant, modifier = Modifier.size(16.dp))
+                                Icon(
+                                    imageVector = Icons.Outlined.ChatBubbleOutline,
+                                    contentDescription = null,
+                                    tint = palette.onSurfaceVariant,
+                                    modifier = Modifier.size(16.dp)
+                                )
                                 Spacer(modifier = Modifier.width(10.dp))
                                 Text(
                                     text = session.title,
@@ -196,7 +282,10 @@ fun SplitNavigationDrawer(
                                     overflow = TextOverflow.Ellipsis,
                                     modifier = Modifier.weight(1f)
                                 )
-                                IconButton(onClick = { onDeleteSession(session.id) }, modifier = Modifier.size(28.dp)) {
+                                IconButton(
+                                    onClick = { onDeleteSession(session.id) },
+                                    modifier = Modifier.size(28.dp)
+                                ) {
                                     Icon(
                                         imageVector = Icons.Outlined.DeleteOutline,
                                         contentDescription = "Sil",
@@ -228,10 +317,19 @@ private fun DrawerPageItem(
             .clip(RoundedCornerShape(12.dp))
             .background(if (selected) palette.surfaceContainerHigh else palette.surfaceContainer)
             .clickable(onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 11.dp)
+            .padding(horizontal = 12.dp, vertical = 10.dp)
     ) {
-        Icon(icon, null, tint = if (selected) palette.onBackground else palette.onSurfaceVariant, modifier = Modifier.size(20.dp))
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = if (selected) palette.onBackground else palette.onSurfaceVariant,
+            modifier = Modifier.size(20.dp)
+        )
         Spacer(modifier = Modifier.width(14.dp))
-        Text(label, style = MaterialTheme.typography.bodyLarge, color = palette.onBackground)
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodyLarge,
+            color = palette.onBackground
+        )
     }
 }

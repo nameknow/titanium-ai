@@ -120,6 +120,8 @@ fun ComposerControlSheet(
                     Icon(Icons.Outlined.Memory, null, tint = palette.onSurfaceVariant, modifier = Modifier.size(20.dp))
                     Spacer(modifier = Modifier.width(12.dp))
                     Text("Model", style = MaterialTheme.typography.bodyLarge, color = palette.onBackground, modifier = Modifier.weight(1f))
+                    BrandIcon(brand = resolveModelBrand(activeModel), size = 16.dp)
+                    Spacer(modifier = Modifier.width(8.dp))
                     Text(
                         text = activeModel.displayName,
                         style = MaterialTheme.typography.bodyMedium,
