@@ -4,17 +4,86 @@ on:
   push:
     branches: [main]
     tags: ["v*"]
+  pull_request:
+    branches: [main]
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   build:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     steps:
       - name: Checkout
         uses: actions/checkout@v7
+
+      - name: Static Quality Audit
+        run: |
+          python3 - <<'PY'
+          import pathlib, re, sys
+
+          root = pathlib.Path(".")
+          errors = []
+
+          # 1. Every .kt file must be <= 350 lines
+          for p in sorted(root.rglob("*.kt")):
+              if "build/" in p.as_posix():
+                  continue
+              lines = p.read_text(encoding="utf-8").splitlines()
+              if len(lines) > 350:
+                  errors.append(f"Line limit (>350): {p} has {len(lines)} lines")
+
+          # 2. No .jsonObject / .jsonArray / .jsonPrimitive outside JsonSafe.kt
+          json_pat = re.compile(r"\.(jsonObject|jsonArray|jsonPrimitive)\b")
+          for p in sorted(root.rglob("*.kt")):
+              if "build/" in p.as_posix() or p.name == "JsonSafe.kt":
+                  continue
+              text = p.read_text(encoding="utf-8")
+              if json_pat.search(text):
+                  errors.append(f"Direct JSON accessor outside JsonSafe.kt: {p}")
+
+          # 3. Zero Unicode emojis in UI files
+          emoji_pat = re.compile(
+              "["
+              "\U0001F300-\U0001FAFF"
+              "\U00002600-\U000027BF"
+              "\U0000FE0F"
+              "\U0000200D"
+              "\U0000231A-\U0000231B"
+              "\U000023E9-\U000023FA"
+              "\U000025AA-\U000025FE"
+              "\U00002B05-\U00002B55"
+              "]"
+          )
+          ui_dirs = [
+              root / "app/src/main/java/com/titaniumai/app/screens",
+              root / "app/src/main/java/com/titaniumai/app/components",
+              root / "app/src/main/java/com/titaniumai/app/ui",
+          ]
+          for d in ui_dirs:
+              for p in sorted(d.rglob("*.kt")):
+                  text = p.read_text(encoding="utf-8")
+                  m = emoji_pat.search(text)
+                  if m:
+                      errors.append(f"Unicode emoji U+{ord(m.group(0)):04X} found in UI file: {p}")
+
+          # 4. No ?key= or &key= in GeminiProtocol.kt / ModelDiscoveryClient.kt
+          for name in ("GeminiProtocol.kt", "ModelDiscoveryClient.kt"):
+              p = root / "app/src/main/java/com/titaniumai/app/ai" / name
+              text = p.read_text(encoding="utf-8")
+              if "?key=" in text or "&key=" in text:
+                  errors.append(f"Query-param API key found in {p}")
+
+          if errors:
+              print("STATIC AUDIT FAILED:")
+              for e in errors:
+                  print(" -", e)
+              sys.exit(1)
+          print("Static quality audit passed (0 violations).")
+          PY
 
       - name: Setup JDK 17
         uses: actions/setup-java@v6
@@ -48,8 +117,20 @@ jobs:
           name: titanium-ai-debug-apk
           path: dist/titanium-ai-debug.apk
 
+  release:
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download Build Artifact
+        uses: actions/download-artifact@v5
+        with:
+          name: titanium-ai-debug-apk
+          path: dist
+
       - name: Publish 1-Tap Phone Download Release
-        if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
         uses: softprops/action-gh-release@v3
         with:
           tag_name: "${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || format('dev-{0}', github.run_number) }}"

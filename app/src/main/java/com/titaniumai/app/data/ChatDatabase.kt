@@ -42,11 +42,11 @@ class ChatDatabase(
         val clean = rawQuery.trim()
         if (clean.isEmpty()) return emptySet()
         val ftsTokens = clean.split(Regex("\\s+"))
-            .map { it.replace(Regex("[^\\p{L}\\p{N}_-]"), "") }
+            .map { it.replace(Regex("[^\\p{L}\\p{N}_]"), "").lowercase() }
             .filter { it.isNotBlank() }
         val result = mutableSetOf<String>()
         if (ftsTokens.isNotEmpty()) {
-            val matchExpr = ftsTokens.joinToString(" AND ") { "\"$it\"*" }
+            val matchExpr = ftsTokens.joinToString(" AND ") { "$it*" }
             runCatching {
                 readableDatabase.rawQuery(
                     "SELECT DISTINCT session_id FROM messages_fts WHERE messages_fts MATCH ?",
@@ -57,9 +57,12 @@ class ChatDatabase(
             }.getOrNull()
         }
         if (result.isEmpty()) {
+            val likeTerms = ftsTokens.ifEmpty { listOf(clean) }
+            val whereClause = likeTerms.joinToString(" AND ") { "content LIKE ? COLLATE NOCASE" }
+            val args = likeTerms.map { "%$it%" }.toTypedArray()
             readableDatabase.rawQuery(
-                "SELECT DISTINCT session_id FROM messages WHERE content LIKE ? COLLATE NOCASE",
-                arrayOf("%$clean%")
+                "SELECT DISTINCT session_id FROM messages WHERE $whereClause",
+                args
             ).use { c ->
                 while (c.moveToNext()) result.add(c.getString(0))
             }

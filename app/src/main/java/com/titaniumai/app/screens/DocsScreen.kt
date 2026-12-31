@@ -40,46 +40,46 @@ private val TitaniumDocs = listOf(
         title = "Sohbet, Model Seçici & + Kontrol Paneli",
         summary = "Üst çubuktaki model hapı veya alt çubuktaki + düğmesiyle model, düşünme ve ekleri tek yerden yönetin.",
         bullets = listOf(
-            "Model Seçimi: OpenRouter, Gemini, Anthropic, OpenAI, DeepSeek, xAI, Groq, Mistral, Perplexity, Together, Fireworks, Ollama ve özel sağlayıcılar arasında geçiş.",
+            "Bileşik Model Seçimi (provider:id): OpenRouter, Gemini, Anthropic, OpenAI, DeepSeek, xAI, Groq, Mistral, Perplexity, Together, Fireworks, Ollama ve özel sağlayıcılarda aynı model kimlikleri çakışmadan seçilir.",
             "Efor (Reasoning Effort): Kapalı, Düşük, Orta ve Yüksek seviyeleriyle akıl yürütme bütçesini belirler.",
-            "Güvenli Ek İşleme: Görseller en uzun kenar 1536 px ve %85 JPEG olarak küçültülür; 5 MB üzeri ve PDF/ZIP/ikili dosyalar açık uyarı ile reddedilir.",
+            "Taslak ve Güvenli Ek İşleme: Gönderilmemiş ekler geçici önbellekte tutulur; görseller 1536 px / %85 JPEG'e küçültülür, 40.000 karakter sınırı aşıldığında uyarı gösterilir ve Ayarlar'dan geçmişte gönderilecek görsel sayısı seçilebilir.",
             "Vision Kontrolü: Görsel desteklemeyen bir model seçiliyken görsel ekleme/gönderme engellenir."
         )
     ),
     DocSection(
-        title = "Kısmi Yanıt Koruması ve Bağlam Yönetimi",
-        summary = "Ağ kesintilerinde biriken yanıt kaybolmaz; uzun sohbetlerde bağlam penceresi otomatik korunur.",
+        title = "Anında İptal, Kesilme Koruması ve Bağlam Yönetimi",
+        summary = "Durdur'a basıldığında ağ akışı anında kesilir; uzunluk veya bağlantı kesintilerinde tek dokunuşla devam edilir.",
         bullets = listOf(
-            "Streaming kesildiğinde mevcut metin korunur ve altında Devam et | Yeniden dene aksiyonları görünür.",
-            "Bağlam kullanımınız model sınırının %80'ini aştığında eski mesajlar sıkıştırılarak kısa bağlam özeti eklenir.",
-            "Yanıtların altında sağlanan gerçek giriş/çıkış token sayıları gösterilir."
+            "max_tokens veya ağ kesintisi durumunda biriken yanıt korunur ve altında Devam et aksiyonu sunulur.",
+            "Bağlam bütçesi dolduğunda eski mesajlar user/assistant sınırından sıkıştırılır, güvenilmeyen özet sistem prompt'undan ayrı aktarılır ve 'Önceki N mesaj özetlendi' olarak gösterilir.",
+            "Çok adımlı ajan turlarında tüm adımların toplam giriş/çıkış token sayısı hesaplanır."
         )
     ),
     DocSection(
-        title = "Gerçek Tool-Calling: Web Araması ve GitHub Repo İnceleme",
-        summary = "Modeller çok adımlı ajan döngüsüyle (maks. 6 adım) web ve GitHub araçlarını doğrudan çağırır.",
+        title = "Tool-Calling: Web Araması (Brave/Tavily/DDG) & GitHub",
+        summary = "Modeller döngü korumalı çok adımlı ajan çekirdeğiyle (maks. 6 adım) web ve GitHub araçlarını çağırır.",
         bullets = listOf(
-            "Sohbete https://github.com/kullanici/repo yapıştırdığınızda model github_repo_tree ile dosya ağacını görür, ardından incelemek istediği dosyaları github_read_file ile seçip okur (40.000 karakter bütçesi).",
-            "Web Araması açıkken model web_search aracını çağırır; Araştırılıyor... > satırında tıklanabilir kaynak URL'leri listelenir.",
-            "Özel (private) GitHub repoları için API sayfasına şifreli GitHub PAT eklemeniz yeterlidir."
+            "API ekranından isteğe bağlı Brave Search veya Tavily API anahtarı ekleyebilir, Ayarlar'dan arama sağlayıcısını (Otomatik / Brave / Tavily / DuckDuckGo) seçebilirsiniz.",
+            "Sohbete https://github.com/kullanici/repo yapıştırdığınızda model github_repo_tree ve github_read_file ile depoyu inceler; özel repolar için şifreli GitHub PAT desteklenir.",
+            "Araştırılıyor... > satırında tıklanabilir kaynak URL'leri ve araç çalışma adımları özetlenir."
         )
     ),
     DocSection(
-        title = "Gerçek Streamable HTTP MCP (JSON-RPC 2.0) ve Skills",
-        summary = "Eklediğiniz MCP sunucularına gerçek initialize, tools/list ve tools/call istekleri gönderilir.",
+        title = "MCP Güven Politikası, Oturum Önbelleği ve Skills",
+        summary = "Streamable HTTP MCP sunucuları sunucu bazlı güven politikası, oturum önbelleği ve 1 MB yanıt korumasıyla çalışır.",
         bullets = listOf(
-            "Ekli MCP sekmesinden isteğe bağlı şifreli Bearer Token girip Bağlan & Araçları Keşfet ile sunucunun araç sayısını doğrulayabilirsiniz.",
-            "Keşfedilen araçlar sohbet sırasında modelin gerçek tool şemasına eklenir ve çağrıldığında canlı yürütülür.",
-            "Skills sekmesinden İlk İlkeler, Eleştirel Analiz ve kendi özel talimatlarınızı açıp kapatabilirsiniz."
+            "Her MCP sunucusunda 'Her zaman sor' (varsayılan) veya 'Güvenilen' modu doğrudan kart üzerinden değiştirilebilir; onay bekleyen araçlarda İzin ver / Bu sunucuya güven / Reddet seçenekleri sunulur.",
+            "initialize ve tools/list keşfi oturum boyunca önbelleklenir; değişiklik olduğunda sunucu kartından 'Araçları Yenile' ile güncellenebilir.",
+            "Skills sekmesinden İlk İlkeler, Eleştirel Analiz ve kendi özel talimatlarınızı yönetebilirsiniz."
         )
     ),
     DocSection(
         title = "BYOK Güvenliği, FTS5 Arama ve Dışa Aktarma",
-        summary = "Tüm anahtarlar cihazınızda kalır; sohbetleriniz tam metin aranabilir ve dışa aktarılabilir.",
+        summary = "Tüm anahtarlar cihazınızda şifreli kalır; API ekranı ekran görüntüsüne karşı korunur.",
         bullets = listOf(
-            "API anahtarları, GitHub PAT ve MCP token'ları Android Keystore (AES-256-GCM) ile şifrelenir; uygulama yedeklemesi (allowBackup) kapalıdır.",
-            "Genel internette HTTPS zorunludur; yerel ağdaki Ollama sunucuları için API ekranında canlı bağlantı testi sunulur.",
-            "Sol çekmecedeki arama çubuğu FTS5 ile hem başlık hem mesaj içeriklerinde arama yapar; Ayarlar ekranından sohbetleri Markdown veya JSON olarak dışa aktarabilirsiniz."
+            "API anahtarları, Brave/Tavily arama anahtarları, GitHub PAT ve MCP token'ları Android Keystore (AES-256-GCM) ile şifrelenir; API sayfası açıkken FLAG_SECURE etkindir.",
+            "Gemini API anahtarları URL yerine x-goog-api-key başlığıyla gönderilir; Ollama için ham LAN IP girildiğinde cleartext güvenlik uyarısı gösterilir.",
+            "Sol çekmecedeki arama çubuğu FTS5 ile tam metin arama yapar; sohbetler Markdown veya JSON olarak dışa aktarılabilir."
         )
     )
 )
@@ -119,13 +119,13 @@ fun DocsScreen(onOpenDrawer: () -> Unit) {
         ) {
             item {
                 Text(
-                    text = "Titanium AI v3 Kullanım Rehberi",
+                    text = "Titanium AI v3.1 Kullanım Rehberi",
                     style = MaterialTheme.typography.headlineSmall,
                     color = palette.onBackground
                 )
                 Spacer(modifier = Modifier.height(4.dp))
                 Text(
-                    text = "Uygulamadaki gerçek araç çekirdeği, MCP JSON-RPC 2.0 istemcisi, güvenlik ve bağlam yönetimi özeti.",
+                    text = "Ajan çekirdeği, MCP güven politikası ve oturum önbelleği, arama API'leri, bağlam ve güvenlik özeti.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = palette.onSurfaceVariant
                 )

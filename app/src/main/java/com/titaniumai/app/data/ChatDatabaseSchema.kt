@@ -101,6 +101,8 @@ internal object ChatDatabaseSchema {
             addColumnIfMissing(db, "messages", "context_dropped_count", "INTEGER NOT NULL DEFAULT 0")
             addColumnIfMissing(db, "mcp_servers", "trust_mode", "TEXT NOT NULL DEFAULT 'ASK_ALWAYS'")
             migrateCustomModelsToCompositeKey(db)
+            createV3IndexesAndFts(db)
+            rebuildFtsIndex(db)
         }
     }
 
@@ -134,7 +136,7 @@ internal object ChatDatabaseSchema {
 
     private fun createV3IndexesAndFts(db: SQLiteDatabase) {
         db.execSQL("CREATE INDEX IF NOT EXISTS idx_messages_session ON messages(session_id, created_at)")
-        runCatching {
+        val fts5Created = runCatching {
             db.execSQL(
                 """
                 CREATE VIRTUAL TABLE IF NOT EXISTS messages_fts USING fts5(
@@ -144,7 +146,22 @@ internal object ChatDatabaseSchema {
                 )
                 """.trimIndent()
             )
-        }.getOrNull()
+        }.isSuccess
+        if (!fts5Created) {
+            runCatching {
+                db.execSQL(
+                    """
+                    CREATE VIRTUAL TABLE IF NOT EXISTS messages_fts USING fts4(
+                        message_id,
+                        session_id,
+                        content,
+                        notindexed=message_id,
+                        notindexed=session_id
+                    )
+                    """.trimIndent()
+                )
+            }.getOrNull()
+        }
     }
 
     private fun rebuildFtsIndex(db: SQLiteDatabase) {

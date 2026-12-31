@@ -1,16 +1,12 @@
 package com.titaniumai.app.ai
 
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.isActive
-import kotlinx.coroutines.withContext
+import kotlinx.coroutines.suspendCancellableCoroutine
 import java.io.ByteArrayOutputStream
 import java.io.InputStream
 import java.net.HttpURLConnection
 import java.net.URL
-import kotlin.coroutines.coroutineContext
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
 
 data class McpHttpResponse(
     val statusCode: Int,
@@ -34,8 +30,7 @@ class DefaultMcpHttpTransport(
         url: String,
         body: String,
         headers: Map<String, String>
-    ): McpHttpResponse = withContext(Dispatchers.IO) {
-        coroutineContext.ensureActive()
+    ): McpHttpResponse = suspendCancellableCoroutine { cont ->
         val conn = (URL(url).openConnection() as HttpURLConnection).apply {
             requestMethod = "POST"
             doOutput = true
@@ -43,36 +38,39 @@ class DefaultMcpHttpTransport(
             readTimeout = 30_000
             headers.forEach { (k, v) -> setRequestProperty(k, v) }
         }
-        val cancelHandle = coroutineContext[Job]?.invokeOnCompletion { cause ->
-            if (cause != null) {
+        cont.invokeOnCancellation {
+            mcpExecutor.execute { try { conn.disconnect() } catch (_: Throwable) {} }
+        }
+        mcpExecutor.execute {
+            try {
+                if (!cont.isActive) return@execute
+                conn.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
+                if (!cont.isActive) return@execute
+                val code = conn.responseCode
+                val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+                val text = if (stream != null) readBoundedUtf8(stream, maxResponseBytes) else ""
+                val resp = McpHttpResponse(
+                    statusCode = code,
+                    contentType = conn.contentType.orEmpty(),
+                    body = text,
+                    sessionId = conn.getHeaderField("Mcp-Session-Id")
+                        ?: conn.getHeaderField("mcp-session-id")
+                )
+                if (cont.isActive) cont.resume(resp)
+            } catch (t: Throwable) {
+                if (cont.isActive) cont.resumeWithException(t)
+            } finally {
                 try { conn.disconnect() } catch (_: Throwable) {}
             }
-        }
-        try {
-            conn.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
-            coroutineContext.ensureActive()
-            val code = conn.responseCode
-            val stream = if (code in 200..299) conn.inputStream else conn.errorStream
-            val text = if (stream != null) readBoundedUtf8(stream, maxResponseBytes) else ""
-            McpHttpResponse(
-                statusCode = code,
-                contentType = conn.contentType.orEmpty(),
-                body = text,
-                sessionId = conn.getHeaderField("Mcp-Session-Id")
-                    ?: conn.getHeaderField("mcp-session-id")
-            )
-        } catch (t: Throwable) {
-            if (t is CancellationException) throw t
-            if (!coroutineContext.isActive) throw CancellationException("MCP isteği iptal edildi", t)
-            throw t
-        } finally {
-            cancelHandle?.dispose()
-            try { conn.disconnect() } catch (_: Throwable) {}
         }
     }
 
     companion object {
         const val MAX_RESPONSE_BYTES: Int = 1024 * 1024
+
+        private val mcpExecutor = java.util.concurrent.Executors.newCachedThreadPool { r ->
+            Thread(r, "titanium-mcp-io").apply { isDaemon = true }
+        }
 
         internal fun readBoundedUtf8(input: InputStream, maxBytes: Int = MAX_RESPONSE_BYTES): String {
             input.use { stream ->

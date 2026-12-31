@@ -5,14 +5,13 @@ import com.titaniumai.app.data.ChatMessage
 import com.titaniumai.app.data.ModelSpec
 import com.titaniumai.app.data.ReasoningEffort
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.isActive
+import kotlinx.coroutines.suspendCancellableCoroutine
 import java.io.BufferedReader
 import java.io.InputStreamReader
 import java.net.HttpURLConnection
 import java.net.URL
-import kotlin.coroutines.coroutineContext
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
 
 data class TokenUsage(
     val inputTokens: Int = 0,
@@ -94,6 +93,10 @@ interface ChatProtocol {
 }
 
 internal object ProtocolHttp {
+    private val streamExecutor = java.util.concurrent.Executors.newCachedThreadPool { r ->
+        Thread(r, "titanium-sse-io").apply { isDaemon = true }
+    }
+
     fun appendTextAttachments(baseText: String, attachments: List<AttachmentItem>): String {
         val textDocs = attachments.filter { !it.textContent.isNullOrBlank() }
         if (textDocs.isEmpty()) return baseText
@@ -112,8 +115,7 @@ internal object ProtocolHttp {
         providerName: String,
         modelId: String,
         configure: HttpURLConnection.() -> Unit
-    ): HttpURLConnection {
-        coroutineContext.ensureActive()
+    ): HttpURLConnection = suspendCancellableCoroutine { cont ->
         val conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
             requestMethod = "POST"
             doOutput = true
@@ -123,61 +125,75 @@ internal object ProtocolHttp {
             setRequestProperty("Accept", "text/event-stream")
             configure()
         }
-        val cancelHandle = coroutineContext[Job]?.invokeOnCompletion { cause ->
-            if (cause != null) safeDisconnect(conn)
-        }
-        try {
-            conn.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
-            coroutineContext.ensureActive()
-            val code = conn.responseCode
-            if (code !in 200..299) {
-                val err = runCatching {
-                    conn.errorStream?.bufferedReader(Charsets.UTF_8)?.readText()
-                }.getOrNull().orEmpty()
-                val retryAfter = conn.getHeaderField("Retry-After")
-                conn.disconnect()
-                throw AiError.classifyHttpError(code, err, retryAfter, providerName, modelId)
+        cont.invokeOnCancellation { disconnectAsync(conn) }
+        streamExecutor.execute {
+            try {
+                if (!cont.isActive) {
+                    safeDisconnect(conn)
+                    return@execute
+                }
+                conn.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
+                if (!cont.isActive) {
+                    safeDisconnect(conn)
+                    return@execute
+                }
+                val code = conn.responseCode
+                if (code !in 200..299) {
+                    val err = runCatching {
+                        conn.errorStream?.bufferedReader(Charsets.UTF_8)?.readText()
+                    }.getOrNull().orEmpty()
+                    val retryAfter = conn.getHeaderField("Retry-After")
+                    safeDisconnect(conn)
+                    val apiErr = AiError.classifyHttpError(code, err, retryAfter, providerName, modelId)
+                    if (cont.isActive) cont.resumeWithException(apiErr)
+                    return@execute
+                }
+                if (cont.isActive) cont.resume(conn) else safeDisconnect(conn)
+            } catch (t: Throwable) {
+                safeDisconnect(conn)
+                if (cont.isActive) {
+                    val mapped = if (t is CancellationException) t else AiError.classifyThrowable(t)
+                    cont.resumeWithException(mapped)
+                }
             }
-            return conn
-        } catch (t: Throwable) {
-            safeDisconnect(conn)
-            if (t is CancellationException) throw t
-            if (!coroutineContext.isActive) throw CancellationException("İstek iptal edildi", t)
-            throw AiError.classifyThrowable(t)
-        } finally {
-            cancelHandle?.dispose()
         }
     }
 
-    suspend fun readSse(conn: HttpURLConnection, onEvent: (eventName: String, data: String) -> Unit) {
-        val cancelHandle = coroutineContext[Job]?.invokeOnCompletion { cause ->
-            if (cause != null) safeDisconnect(conn)
-        }
-        try {
-            coroutineContext.ensureActive()
-            BufferedReader(InputStreamReader(conn.inputStream, Charsets.UTF_8)).use { reader ->
-                var currentEvent = ""
-                while (true) {
-                    coroutineContext.ensureActive()
-                    val line = reader.readLine() ?: break
-                    when {
-                        line.startsWith("event:") -> currentEvent = line.removePrefix("event:").trim()
-                        line.startsWith("data:") -> {
-                            val payload = line.removePrefix("data:").trim()
-                            if (payload.isNotEmpty()) onEvent(currentEvent, payload)
+    suspend fun readSse(conn: HttpURLConnection, onEvent: (eventName: String, data: String) -> Unit) =
+        suspendCancellableCoroutine<Unit> { cont ->
+            cont.invokeOnCancellation { disconnectAsync(conn) }
+            streamExecutor.execute {
+                try {
+                    if (!cont.isActive) return@execute
+                    BufferedReader(InputStreamReader(conn.inputStream, Charsets.UTF_8)).use { reader ->
+                        var currentEvent = ""
+                        while (cont.isActive) {
+                            val line = reader.readLine() ?: break
+                            if (!cont.isActive) break
+                            when {
+                                line.startsWith("event:") -> currentEvent = line.removePrefix("event:").trim()
+                                line.startsWith("data:") -> {
+                                    val payload = line.removePrefix("data:").trim()
+                                    if (payload.isNotEmpty()) onEvent(currentEvent, payload)
+                                }
+                                line.isEmpty() -> currentEvent = ""
+                            }
                         }
-                        line.isEmpty() -> currentEvent = ""
                     }
+                    if (cont.isActive) cont.resume(Unit)
+                } catch (t: Throwable) {
+                    if (cont.isActive) {
+                        val mapped = if (t is CancellationException) t else AiError.classifyThrowable(t)
+                        cont.resumeWithException(mapped)
+                    }
+                } finally {
+                    safeDisconnect(conn)
                 }
             }
-        } catch (t: Throwable) {
-            if (t is CancellationException) throw t
-            if (!coroutineContext.isActive) throw CancellationException("Akış iptal edildi", t)
-            throw AiError.classifyThrowable(t)
-        } finally {
-            cancelHandle?.dispose()
-            safeDisconnect(conn)
         }
+
+    private fun disconnectAsync(conn: HttpURLConnection) {
+        streamExecutor.execute { safeDisconnect(conn) }
     }
 
     private fun safeDisconnect(conn: HttpURLConnection) {

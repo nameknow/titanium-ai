@@ -1,7 +1,9 @@
 package com.titaniumai.app.components
 
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -19,13 +21,15 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.DeleteOutline
-import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ArrowUpward
+import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -52,6 +56,7 @@ import com.titaniumai.app.ui.LocalTitaniumPalette
 import java.text.NumberFormat
 import java.util.Locale
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun UserMessageBubble(
     msg: ChatMessage,
@@ -61,38 +66,42 @@ fun UserMessageBubble(
 ) {
     val palette = LocalTitaniumPalette.current
     val clipboard = LocalClipboardManager.current
+    var showMenu by remember { mutableStateOf(false) }
     var showEditDialog by remember { mutableStateOf(false) }
 
     Column(horizontalAlignment = Alignment.End, modifier = Modifier.fillMaxWidth()) {
-        Column(
-            modifier = Modifier
-                .widthIn(max = 292.dp)
-                .clip(RoundedCornerShape(20.dp))
-                .background(palette.surfaceContainerHigh)
-                .padding(horizontal = 15.dp, vertical = 11.dp)
-        ) {
-            if (msg.attachmentNames.isNotEmpty()) {
-                Text(
-                    text = msg.attachmentNames.joinToString(", "),
-                    style = MaterialTheme.typography.labelMedium,
-                    color = palette.onSurfaceVariant
-                )
-                Spacer(modifier = Modifier.height(4.dp))
+        Box {
+            Column(
+                modifier = Modifier
+                    .widthIn(max = 292.dp)
+                    .clip(RoundedCornerShape(20.dp))
+                    .background(palette.surfaceContainerHigh)
+                    .combinedClickable(
+                        enabled = !isGenerating,
+                        onClick = {},
+                        onLongClick = { showMenu = true }
+                    )
+                    .padding(horizontal = 15.dp, vertical = 11.dp)
+            ) {
+                if (msg.attachmentNames.isNotEmpty()) {
+                    Text(msg.attachmentNames.joinToString(", "), style = MaterialTheme.typography.labelMedium, color = palette.onSurfaceVariant)
+                    Spacer(modifier = Modifier.height(4.dp))
+                }
+                Text(msg.content, style = MaterialTheme.typography.bodyLarge, color = palette.onBackground)
             }
-            Text(msg.content, style = MaterialTheme.typography.bodyLarge, color = palette.onBackground)
-        }
-
-        if (!isGenerating) {
-            Row(horizontalArrangement = Arrangement.End) {
-                IconButton(onClick = { clipboard.setText(AnnotatedString(msg.content)) }, modifier = Modifier.size(48.dp)) {
-                    Icon(Icons.Outlined.ContentCopy, "Kopyala", tint = palette.onSurfaceVariant, modifier = Modifier.size(17.dp))
-                }
-                IconButton(onClick = { showEditDialog = true }, modifier = Modifier.size(48.dp)) {
-                    Icon(Icons.Outlined.Edit, "Düzenle ve Yeniden Gönder", tint = palette.onSurfaceVariant, modifier = Modifier.size(17.dp))
-                }
-                IconButton(onClick = onDelete, modifier = Modifier.size(48.dp)) {
-                    Icon(Icons.Outlined.DeleteOutline, "Sil", tint = palette.onSurfaceVariant, modifier = Modifier.size(17.dp))
-                }
+            DropdownMenu(expanded = showMenu, onDismissRequest = { showMenu = false }) {
+                DropdownMenuItem(text = { Text("Kopyala") }, onClick = {
+                    clipboard.setText(AnnotatedString(msg.content))
+                    showMenu = false
+                })
+                DropdownMenuItem(text = { Text("Düzenle ve Yeniden Gönder") }, onClick = {
+                    showMenu = false
+                    showEditDialog = true
+                })
+                DropdownMenuItem(text = { Text("Sil", color = palette.errorText) }, onClick = {
+                    showMenu = false
+                    onDelete()
+                })
             }
         }
     }
@@ -103,25 +112,15 @@ fun UserMessageBubble(
             onDismissRequest = { showEditDialog = false },
             title = { Text("Mesajı Düzenle ve Yeniden Gönder") },
             text = {
-                OutlinedTextField(
-                    value = draft,
-                    onValueChange = { draft = it },
-                    minLines = 3,
-                    modifier = Modifier.fillMaxWidth()
-                )
+                OutlinedTextField(value = draft, onValueChange = { draft = it }, minLines = 3, modifier = Modifier.fillMaxWidth())
             },
             confirmButton = {
-                TextButton(
-                    enabled = draft.isNotBlank(),
-                    onClick = {
-                        showEditDialog = false
-                        onEditAndResend(draft.trim())
-                    }
-                ) { Text("Yeniden Gönder") }
+                TextButton(enabled = draft.isNotBlank(), onClick = {
+                    showEditDialog = false
+                    onEditAndResend(draft.trim())
+                }) { Text("Yeniden Gönder") }
             },
-            dismissButton = {
-                TextButton(onClick = { showEditDialog = false }) { Text("İptal") }
-            }
+            dismissButton = { TextButton(onClick = { showEditDialog = false }) { Text("İptal") } }
         )
     }
 }
@@ -139,20 +138,13 @@ fun AssistantFlowItem(
     val clipboard = LocalClipboardManager.current
     val context = LocalContext.current
     val streamingNow = isLast && isGenerating
+    var showOverflow by remember(msg.id) { mutableStateOf(false) }
 
     Column(modifier = Modifier.fillMaxWidth()) {
         if (msg.contextOptimized || msg.contextDroppedCount > 0) {
-            val ctxLabel = if (msg.contextDroppedCount > 0) {
-                "Önceki ${msg.contextDroppedCount} mesaj özetlendi"
-            } else {
-                "Mesaj bağlam sınırı için kısaltıldı"
-            }
-            Text(
-                text = ctxLabel,
-                style = MaterialTheme.typography.labelMedium,
-                color = palette.onSurfaceVariant.copy(alpha = 0.8f),
-                modifier = Modifier.padding(bottom = 4.dp)
-            )
+            val ctxLabel = if (msg.contextDroppedCount > 0) "Önceki ${msg.contextDroppedCount} mesaj özetlendi"
+            else "Mesaj bağlam sınırı için kısaltıldı"
+            Text(ctxLabel, style = MaterialTheme.typography.labelMedium, color = palette.onSurfaceVariant.copy(alpha = 0.8f), modifier = Modifier.padding(bottom = 4.dp))
         }
 
         ThinkingInlineRow(
@@ -165,18 +157,15 @@ fun AssistantFlowItem(
 
         if (msg.content.isNotBlank()) {
             Spacer(modifier = Modifier.height(4.dp))
-            if (msg.isError) {
-                Text(msg.content, style = MaterialTheme.typography.bodyLarge, color = palette.errorText)
-            } else {
-                MarkdownText(markdown = msg.content)
-            }
+            if (msg.isError) Text(msg.content, style = MaterialTheme.typography.bodyLarge, color = palette.errorText)
+            else MarkdownText(markdown = msg.content)
         }
 
-        if ((msg.isInterrupted || msg.isTruncated) && !streamingNow) {
+        if ((msg.isInterrupted || msg.isTruncated) && !msg.isError && !streamingNow) {
             Spacer(modifier = Modifier.height(8.dp))
             InterruptedActionRow(
                 reason = if (msg.isTruncated && !msg.isInterrupted) "Yanıt uzunluk sınırına ulaştı"
-                else "Yanıt kesildi (${msg.errorMessage.ifBlank { "Bağlantı kesildi" }})",
+                else msg.errorMessage.ifBlank { "Yanıt yarıda kesildi" },
                 isErrorStyle = msg.isInterrupted,
                 onContinue = onContinue,
                 onRetry = onRegenerate
@@ -194,23 +183,31 @@ fun AssistantFlowItem(
         }
 
         if (!streamingNow && msg.content.isNotBlank()) {
-            Row {
-                IconButton(onClick = { clipboard.setText(AnnotatedString(msg.content)) }, modifier = Modifier.size(48.dp)) {
-                    Icon(Icons.Outlined.ContentCopy, "Kopyala", tint = palette.onSurfaceVariant, modifier = Modifier.size(18.dp))
-                }
-                if (isLast) {
+            if (isLast) {
+                Row {
+                    IconButton(onClick = { clipboard.setText(AnnotatedString(msg.content)) }, modifier = Modifier.size(48.dp)) {
+                        Icon(Icons.Outlined.ContentCopy, "Kopyala", tint = palette.onSurfaceVariant, modifier = Modifier.size(18.dp))
+                    }
                     IconButton(onClick = onRegenerate, modifier = Modifier.size(48.dp)) {
                         Icon(Icons.Outlined.Refresh, "Yeniden üret", tint = palette.onSurfaceVariant, modifier = Modifier.size(19.dp))
                     }
+                    IconButton(onClick = { ChatExporter.shareText(context, "Titanium AI Yanıtı", msg.content, "text/plain") }, modifier = Modifier.size(48.dp)) {
+                        Icon(Icons.Outlined.Share, "Paylaş", tint = palette.onSurfaceVariant, modifier = Modifier.size(18.dp))
+                    }
+                    IconButton(onClick = onDelete, modifier = Modifier.size(48.dp)) {
+                        Icon(Icons.Outlined.DeleteOutline, "Sil", tint = palette.onSurfaceVariant, modifier = Modifier.size(18.dp))
+                    }
                 }
-                IconButton(
-                    onClick = { ChatExporter.shareText(context, "Titanium AI Yanıtı", msg.content, "text/plain") },
-                    modifier = Modifier.size(48.dp)
-                ) {
-                    Icon(Icons.Outlined.Share, "Paylaş", tint = palette.onSurfaceVariant, modifier = Modifier.size(18.dp))
-                }
-                IconButton(onClick = onDelete, modifier = Modifier.size(48.dp)) {
-                    Icon(Icons.Outlined.DeleteOutline, "Sil", tint = palette.onSurfaceVariant, modifier = Modifier.size(18.dp))
+            } else {
+                Box {
+                    IconButton(onClick = { showOverflow = true }, modifier = Modifier.size(48.dp)) {
+                        Icon(Icons.Rounded.MoreHoriz, "Mesaj işlemleri", tint = palette.onSurfaceVariant, modifier = Modifier.size(18.dp))
+                    }
+                    DropdownMenu(expanded = showOverflow, onDismissRequest = { showOverflow = false }) {
+                        DropdownMenuItem(text = { Text("Kopyala") }, onClick = { clipboard.setText(AnnotatedString(msg.content)); showOverflow = false })
+                        DropdownMenuItem(text = { Text("Paylaş") }, onClick = { ChatExporter.shareText(context, "Titanium AI Yanıtı", msg.content, "text/plain"); showOverflow = false })
+                        DropdownMenuItem(text = { Text("Sil", color = palette.errorText) }, onClick = { showOverflow = false; onDelete() })
+                    }
                 }
             }
         }
@@ -278,15 +275,9 @@ fun ChatComposerBar(
             .padding(horizontal = 6.dp, vertical = 4.dp)
     ) {
         IconButton(onClick = onOpenControls, modifier = Modifier.size(48.dp)) {
-            Icon(Icons.Rounded.Add, contentDescription = "Kontroller ve Ekle", tint = palette.onBackground, modifier = Modifier.size(22.dp))
+            Icon(Icons.Rounded.Add, "Kontroller ve Ekle", tint = palette.onBackground, modifier = Modifier.size(22.dp))
         }
-
-        Box(
-            contentAlignment = Alignment.CenterStart,
-            modifier = Modifier
-                .weight(1f)
-                .padding(horizontal = 6.dp, vertical = 12.dp)
-        ) {
+        Box(contentAlignment = Alignment.CenterStart, modifier = Modifier.weight(1f).padding(horizontal = 6.dp, vertical = 12.dp)) {
             BasicTextField(
                 value = inputText,
                 onValueChange = onInputChange,
@@ -295,27 +286,18 @@ fun ChatComposerBar(
                 maxLines = 6,
                 modifier = Modifier.fillMaxWidth(),
                 decorationBox = { inner ->
-                    if (inputText.isEmpty()) {
-                        Text("Titanium ile konuş...", style = MaterialTheme.typography.bodyLarge, color = palette.onSurfaceVariant)
-                    }
+                    if (inputText.isEmpty()) Text("Titanium ile konuş...", style = MaterialTheme.typography.bodyLarge, color = palette.onSurfaceVariant)
                     inner()
                 }
             )
         }
-
         Box(
             contentAlignment = Alignment.Center,
-            modifier = Modifier
-                .size(48.dp)
-                .clip(CircleShape)
-                .clickable(enabled = isGenerating || canSend, onClick = onSendOrStop)
+            modifier = Modifier.size(48.dp).clip(CircleShape).clickable(enabled = isGenerating || canSend, onClick = onSendOrStop)
         ) {
             Box(
                 contentAlignment = Alignment.Center,
-                modifier = Modifier
-                    .size(40.dp)
-                    .clip(CircleShape)
-                    .background(if (isGenerating || canSend) palette.primaryAction else palette.surfaceContainerHigh)
+                modifier = Modifier.size(40.dp).clip(CircleShape).background(if (isGenerating || canSend) palette.primaryAction else palette.surfaceContainerHigh)
             ) {
                 Icon(
                     imageVector = if (isGenerating) Icons.Rounded.Stop else Icons.Rounded.ArrowUpward,

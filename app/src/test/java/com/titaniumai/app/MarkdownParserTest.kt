@@ -1,5 +1,6 @@
 package com.titaniumai.app
 
+import com.titaniumai.app.components.CodeHighlighter
 import com.titaniumai.app.components.InlineToken
 import com.titaniumai.app.components.MarkdownParser
 import com.titaniumai.app.components.MdBlock
@@ -64,5 +65,48 @@ class MarkdownParserTest {
         assertEquals("italik", tokens.filterIsInstance<InlineToken.Italic>().single().text)
         assertEquals("eski", tokens.filterIsInstance<InlineToken.Strike>().single().text)
         assertEquals("val x = 1", tokens.filterIsInstance<InlineToken.Code>().single().text)
+    }
+
+    @Test
+    fun splitStablePrefixPreservesFenceIntegrityAndBlockEquivalence() {
+        val streaming = """
+            İlk paragraf tamamlandı.
+
+            ```sql
+            SELECT id
+            FROM messages
+
+            WHERE is_truncated = 1
+            ```
+
+            Henüz bitmeyen son satır
+        """.trimIndent()
+        val (stable, tail) = MarkdownParser.splitStablePrefix(streaming)
+        assertTrue(stable.contains("SELECT id"))
+        assertEquals("Henüz bitmeyen son satır", tail)
+        assertEquals(
+            MarkdownParser.parseBlocks(streaming),
+            MarkdownParser.parseBlocks(stable) + MarkdownParser.parseBlocks(tail)
+        )
+
+        val openFence = "Giriş\n\n```json\n{\"a\": 1}\n\n{\"b\": 2}"
+        val (stableOpen, tailOpen) = MarkdownParser.splitStablePrefix(openFence)
+        assertEquals("Giriş\n\n", stableOpen)
+        assertTrue(tailOpen.startsWith("```json"))
+    }
+
+    @Test
+    fun codeHighlighterAppliesSpansForJsonSqlYamlAndHtmlXml() {
+        val jsonOut = CodeHighlighter.highlight("""{"name": "titanium", "ok": true, "v": 3}""", "json", isDark = true)
+        assertTrue(jsonOut.spanStyles.size >= 4)
+
+        val sqlOut = CodeHighlighter.highlight("-- sorgu\nSELECT id FROM sessions WHERE id = 1", "sql", isDark = false)
+        assertTrue(sqlOut.spanStyles.size >= 5)
+
+        val yamlOut = CodeHighlighter.highlight("# ayar\nversion: 3.1\nenabled: true\nname: \"app\"", "yaml", isDark = true)
+        assertTrue(yamlOut.spanStyles.size >= 5)
+
+        val htmlOut = CodeHighlighter.highlight("<!-- yorum --><div class=\"card\">Merhaba</div>", "html", isDark = false)
+        assertTrue(htmlOut.spanStyles.size >= 4)
     }
 }

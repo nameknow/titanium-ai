@@ -56,7 +56,14 @@ fun MarkdownText(
 ) {
     val palette = LocalTitaniumPalette.current
     val uriHandler = LocalUriHandler.current
-    val blocks = remember(markdown) { MarkdownParser.parseBlocks(markdown) }
+    val (stablePrefix, activeTail) = remember(markdown) { MarkdownParser.splitStablePrefix(markdown) }
+    val stableBlocks = remember(stablePrefix) {
+        if (stablePrefix.isEmpty()) emptyList() else MarkdownParser.parseBlocks(stablePrefix)
+    }
+    val tailBlocks = remember(activeTail) {
+        if (activeTail.isEmpty()) emptyList() else MarkdownParser.parseBlocks(activeTail)
+    }
+    val blocks = remember(stableBlocks, tailBlocks) { stableBlocks + tailBlocks }
 
     SelectionContainer(modifier = modifier.fillMaxWidth()) {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -296,7 +303,7 @@ private fun buildInlineAnnotated(
                             )
                         ),
                         linkInteractionListener = {
-                            runCatching { uriHandler.openUri(token.url) }
+                            try { uriHandler.openUri(token.url) } catch (_: Throwable) {}
                         }
                     )
                     withLink(annotation) {

@@ -25,6 +25,30 @@ object MarkdownParser {
         """(\[[^\]\n]+]\(https?://[^\s)]+\)|`[^`\n]+`|\*\*[^*\n]+\*\*|~~[^~\n]+~~|\*[^*\n]+\*)"""
     )
 
+    fun splitStablePrefix(raw: String): Pair<String, String> {
+        val normalized = raw.replace("\r\n", "\n")
+        var inCodeFence = false
+        var lastSafeBoundary = 0
+        var lineStart = 0
+        val len = normalized.length
+        while (lineStart < len) {
+            val nl = normalized.indexOf('\n', lineStart)
+            val lineEnd = if (nl >= 0) nl else len
+            val trimmed = normalized.substring(lineStart, lineEnd).trim()
+            if (trimmed.startsWith("```")) {
+                inCodeFence = !inCodeFence
+                if (!inCodeFence && nl >= 0) {
+                    lastSafeBoundary = nl + 1
+                }
+            } else if (!inCodeFence && trimmed.isEmpty() && nl >= 0) {
+                lastSafeBoundary = nl + 1
+            }
+            lineStart = if (nl >= 0) nl + 1 else len
+        }
+        return if (lastSafeBoundary <= 0) "" to normalized
+        else normalized.substring(0, lastSafeBoundary) to normalized.substring(lastSafeBoundary)
+    }
+
     fun parseBlocks(raw: String): List<MdBlock> {
         val lines = raw.replace("\r\n", "\n").split("\n")
         val out = mutableListOf<MdBlock>()

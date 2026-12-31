@@ -67,15 +67,26 @@ object CodeHighlighter {
     private val SQL_KEYWORDS = setOf(
         "select", "from", "where", "insert", "into", "values", "update", "set", "delete", "create",
         "table", "index", "virtual", "using", "alter", "add", "column", "drop", "join", "left",
-        "inner", "on", "group", "order", "by", "asc", "desc", "limit", "distinct", "and", "or", "not", "null", "as"
+        "right", "outer", "inner", "on", "group", "order", "by", "asc", "desc", "limit", "offset",
+        "distinct", "having", "union", "all", "and", "or", "not", "null", "is", "in", "like", "as",
+        "primary", "key", "foreign", "references", "default", "begin", "commit", "rollback", "transaction"
     )
 
-    private val JSON_TOKEN_REGEX = Regex(
+    private val JSON_REGEX = Regex(
         """("(?:\\.|[^"\\])*")\s*:|("(?:\\.|[^"\\])*")|\b(true|false|null)\b|(-?\d+(?:\.\d+)?)"""
     )
 
-    private val GENERAL_TOKEN_REGEX = Regex(
-        """(//[^\n]*|/\*[\s\S]*?\*/|#[^\n]*)|("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`)|(@[A-Za-z_][A-Za-z0-9_]*)|\b(\d+(?:[._]\d+)*)\b|\b([A-Za-z_][A-Za-z0-9_]*)\b"""
+    private val YAML_REGEX = Regex(
+        """(#[^\n]*)|^(\s*[\w.-]+)\s*:|("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')|\b(true|false|null|yes|no)\b|\b(-?\d+(?:\.\d+)?)\b""",
+        setOf(RegexOption.MULTILINE)
+    )
+
+    private val MARKUP_REGEX = Regex(
+        """(<!--[\s\S]*?-->)|(</?[A-Za-z][A-Za-z0-9:_-]*)|(\s[A-Za-z_:][A-Za-z0-9:._-]*)(?==)|("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')"""
+    )
+
+    private val GENERAL_REGEX = Regex(
+        """(--[^\n]*|//[^\n]*|/\*[\s\S]*?\*/|#[^\n]*)|("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`)|(@[A-Za-z_][A-Za-z0-9_]*)|\b(\d+(?:[._]\d+)*)\b|\b([A-Za-z_][A-Za-z0-9_]*)\b"""
     )
 
     fun highlight(code: String, language: String, isDark: Boolean): AnnotatedString {
@@ -83,25 +94,31 @@ object CodeHighlighter {
         val colors = if (isDark) DarkSyntax else LightSyntax
         val lang = language.trim().lowercase()
 
-        if (lang == "json" || lang == "jsonc") {
-            return highlightJson(code, colors)
+        return when (lang) {
+            "json", "jsonc" -> highlightJson(code, colors)
+            "yaml", "yml" -> highlightYaml(code, colors)
+            "html", "htm", "xml", "svg" -> highlightMarkup(code, colors)
+            else -> highlightGeneral(code, lang, colors)
         }
+    }
 
+    private fun highlightGeneral(code: String, lang: String, colors: SyntaxColors): AnnotatedString {
         val keywords = when (lang) {
             "kt", "kotlin", "java" -> KOTLIN_JAVA_KEYWORDS
             "js", "javascript", "ts", "typescript", "jsx", "tsx" -> JS_TS_KEYWORDS
             "py", "python" -> PYTHON_KEYWORDS
             "sh", "bash", "zsh", "shell" -> BASH_KEYWORDS
-            "sql", "sqlite" -> SQL_KEYWORDS
+            "sql", "sqlite", "postgres", "mysql" -> SQL_KEYWORDS
             else -> KOTLIN_JAVA_KEYWORDS + JS_TS_KEYWORDS + PYTHON_KEYWORDS
         }
-        val hashComments = lang in setOf("py", "python", "sh", "bash", "zsh", "shell", "yaml", "yml", "")
-        val slashComments = lang !in setOf("py", "python", "sh", "bash", "zsh", "shell", "yaml", "yml")
-        val caseInsensitive = lang in setOf("sql", "sqlite")
+        val hashComments = lang in setOf("py", "python", "sh", "bash", "zsh", "shell", "")
+        val dashComments = lang in setOf("sql", "sqlite", "postgres", "mysql")
+        val slashComments = lang !in setOf("py", "python", "sh", "bash", "zsh", "shell")
+        val caseInsensitive = dashComments
 
         return buildAnnotatedString {
             append(code)
-            GENERAL_TOKEN_REGEX.findAll(code).forEach { match ->
+            GENERAL_REGEX.findAll(code).forEach { match ->
                 val start = match.range.first
                 val end = match.range.last + 1
                 val comment = match.groups[1]?.value
@@ -112,21 +129,14 @@ object CodeHighlighter {
 
                 when {
                     comment != null -> {
-                        val validComment = (comment.startsWith("#") && hashComments) ||
+                        val valid = (comment.startsWith("#") && hashComments) ||
+                            (comment.startsWith("--") && dashComments) ||
                             ((comment.startsWith("//") || comment.startsWith("/*")) && slashComments)
-                        if (validComment) {
-                            addStyle(SpanStyle(color = colors.comment, fontStyle = FontStyle.Italic), start, end)
-                        }
+                        if (valid) addStyle(SpanStyle(color = colors.comment, fontStyle = FontStyle.Italic), start, end)
                     }
-                    strLit != null -> {
-                        addStyle(SpanStyle(color = colors.string), start, end)
-                    }
-                    annotation != null -> {
-                        addStyle(SpanStyle(color = colors.annotation), start, end)
-                    }
-                    number != null -> {
-                        addStyle(SpanStyle(color = colors.number), start, end)
-                    }
+                    strLit != null -> addStyle(SpanStyle(color = colors.string), start, end)
+                    annotation != null -> addStyle(SpanStyle(color = colors.annotation), start, end)
+                    number != null -> addStyle(SpanStyle(color = colors.number), start, end)
                     ident != null -> {
                         val lookup = if (caseInsensitive) ident.lowercase() else ident
                         if (lookup in keywords) {
@@ -140,19 +150,32 @@ object CodeHighlighter {
 
     private fun highlightJson(code: String, colors: SyntaxColors): AnnotatedString = buildAnnotatedString {
         append(code)
-        JSON_TOKEN_REGEX.findAll(code).forEach { match ->
-            match.groups[1]?.let { keyGroup ->
-                addStyle(SpanStyle(color = colors.property), keyGroup.range.first, keyGroup.range.last + 1)
-            }
-            match.groups[2]?.let { strGroup ->
-                addStyle(SpanStyle(color = colors.string), strGroup.range.first, strGroup.range.last + 1)
-            }
-            match.groups[3]?.let { boolGroup ->
-                addStyle(SpanStyle(color = colors.keyword, fontWeight = FontWeight.Medium), boolGroup.range.first, boolGroup.range.last + 1)
-            }
-            match.groups[4]?.let { numGroup ->
-                addStyle(SpanStyle(color = colors.number), numGroup.range.first, numGroup.range.last + 1)
-            }
+        JSON_REGEX.findAll(code).forEach { m ->
+            m.groups[1]?.let { addStyle(SpanStyle(color = colors.property), it.range.first, it.range.last + 1) }
+            m.groups[2]?.let { addStyle(SpanStyle(color = colors.string), it.range.first, it.range.last + 1) }
+            m.groups[3]?.let { addStyle(SpanStyle(color = colors.keyword, fontWeight = FontWeight.Medium), it.range.first, it.range.last + 1) }
+            m.groups[4]?.let { addStyle(SpanStyle(color = colors.number), it.range.first, it.range.last + 1) }
+        }
+    }
+
+    private fun highlightYaml(code: String, colors: SyntaxColors): AnnotatedString = buildAnnotatedString {
+        append(code)
+        YAML_REGEX.findAll(code).forEach { m ->
+            m.groups[1]?.let { addStyle(SpanStyle(color = colors.comment, fontStyle = FontStyle.Italic), it.range.first, it.range.last + 1) }
+            m.groups[2]?.let { addStyle(SpanStyle(color = colors.property), it.range.first, it.range.last + 1) }
+            m.groups[3]?.let { addStyle(SpanStyle(color = colors.string), it.range.first, it.range.last + 1) }
+            m.groups[4]?.let { addStyle(SpanStyle(color = colors.keyword, fontWeight = FontWeight.Medium), it.range.first, it.range.last + 1) }
+            m.groups[5]?.let { addStyle(SpanStyle(color = colors.number), it.range.first, it.range.last + 1) }
+        }
+    }
+
+    private fun highlightMarkup(code: String, colors: SyntaxColors): AnnotatedString = buildAnnotatedString {
+        append(code)
+        MARKUP_REGEX.findAll(code).forEach { m ->
+            m.groups[1]?.let { addStyle(SpanStyle(color = colors.comment, fontStyle = FontStyle.Italic), it.range.first, it.range.last + 1) }
+            m.groups[2]?.let { addStyle(SpanStyle(color = colors.keyword, fontWeight = FontWeight.Medium), it.range.first, it.range.last + 1) }
+            m.groups[3]?.let { addStyle(SpanStyle(color = colors.property), it.range.first, it.range.last + 1) }
+            m.groups[4]?.let { addStyle(SpanStyle(color = colors.string), it.range.first, it.range.last + 1) }
         }
     }
 }

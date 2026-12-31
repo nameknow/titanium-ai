@@ -51,7 +51,7 @@ object ChatExporter {
     fun toJson(sessions: List<Pair<ChatSession, List<ChatMessage>>>): String {
         val root = buildJsonObject {
             put("app", "Titanium AI")
-            put("version", "3.0.0")
+            put("version", "3.1.0")
             put("exportedAt", System.currentTimeMillis())
             put("sessions", buildJsonArray {
                 sessions.forEach { (session, messages) ->
@@ -72,6 +72,7 @@ object ChatExporter {
                                     put("createdAt", msg.createdAt)
                                     put("isError", msg.isError)
                                     put("isInterrupted", msg.isInterrupted)
+                                    if (msg.isTruncated) put("isTruncated", true)
                                     if (msg.errorMessage.isNotBlank()) put("errorMessage", msg.errorMessage)
                                     if (msg.inputTokens > 0) put("inputTokens", msg.inputTokens)
                                     if (msg.outputTokens > 0) put("outputTokens", msg.outputTokens)

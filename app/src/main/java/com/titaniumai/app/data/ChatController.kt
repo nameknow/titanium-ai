@@ -89,15 +89,10 @@ class ChatController(
     fun allModels(): List<ModelSpec> = catalog.allModels()
     fun activeModel(): ModelSpec = DefaultCatalog.resolveModel(allModels(), settingsStore.settings.value.activeModelId)
 
-    fun startNewChat() {
-        stopGeneration()
-        _activeSessionId.value = null
-        _messages.value = emptyList()
-    }
+    fun startNewChat() { stopGeneration(); _activeSessionId.value = null; _messages.value = emptyList() }
 
     fun selectSession(sessionId: String) {
-        stopGeneration()
-        _activeSessionId.value = sessionId
+        stopGeneration(); _activeSessionId.value = sessionId
         scope.launch { _messages.value = withContext(ioDispatcher) { db.listMessages(sessionId) } }
     }
 
