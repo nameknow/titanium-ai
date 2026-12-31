@@ -3,6 +3,7 @@ package com.titaniumai.app
 import android.content.Context
 import com.titaniumai.app.ai.AiClient
 import com.titaniumai.app.ai.GitHubRepoInspector
+import com.titaniumai.app.ai.McpJsonRpcClient
 import com.titaniumai.app.ai.WebSearcher
 import com.titaniumai.app.data.ChatController
 import com.titaniumai.app.data.ChatDatabase
@@ -18,13 +19,16 @@ class AppContainer(context: Context) {
     val aiClient: AiClient by lazy { AiClient(vault) }
     val webSearcher: WebSearcher by lazy { WebSearcher() }
     val repoInspector: GitHubRepoInspector by lazy { GitHubRepoInspector(vault) }
+    val mcpClient: McpJsonRpcClient by lazy { McpJsonRpcClient() }
     val chatController: ChatController by lazy {
         ChatController(
             db = database,
+            vault = vault,
             settingsStore = settingsStore,
             aiClient = aiClient,
             webSearcher = webSearcher,
-            repoInspector = repoInspector
+            repoInspector = repoInspector,
+            mcpClient = mcpClient
         )
     }
 }

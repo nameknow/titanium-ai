@@ -2,6 +2,8 @@ package com.titaniumai.app.data
 
 import com.titaniumai.app.ai.AiClient
 import com.titaniumai.app.ai.GitHubRepoInspector
+import com.titaniumai.app.ai.McpDiscoveryResult
+import com.titaniumai.app.ai.McpJsonRpcClient
 import com.titaniumai.app.ai.WebSearcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -15,13 +17,15 @@ import kotlinx.coroutines.withContext
 
 class ChatController(
     private val db: ChatDatabase,
+    private val vault: KeystoreVault,
     private val settingsStore: SettingsStore,
     private val aiClient: AiClient,
     private val webSearcher: WebSearcher,
-    private val repoInspector: GitHubRepoInspector
+    private val repoInspector: GitHubRepoInspector,
+    private val mcpClient: McpJsonRpcClient
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
-    private val turnExecutor = ChatTurnExecutor(db, aiClient, webSearcher, repoInspector)
+    private val turnExecutor = ChatTurnExecutor(db, vault, aiClient, webSearcher, repoInspector, mcpClient)
 
     private val _sessions = MutableStateFlow<List<ChatSession>>(emptyList())
     val sessions: StateFlow<List<ChatSession>> = _sessions.asStateFlow()
@@ -149,7 +153,8 @@ class ChatController(
             attachments = attachments.mapNotNull { it.toStored() }
         )
         val detectedRepo = repoInspector.detectRepoRef(cleanText)
-        val needsResearch = settings.webSearchEnabled || detectedRepo != null
+        val activeMcps = if (settings.mcpSkillsEnabled) _mcpServers.value.filter { it.enabled } else emptyList()
+        val needsResearch = settings.webSearchEnabled || detectedRepo != null || activeMcps.isNotEmpty()
         val assistantMsg = ChatMessage(
             sessionId = sessionId,
             role = MessageRole.ASSISTANT,
@@ -176,14 +181,15 @@ class ChatController(
                     model = model,
                     settings = settings,
                     activeSkills = _skills.value.filter { it.enabled },
+                    activeMcpServers = activeMcps,
                     historyForModel = historyForModel,
                     targetAssistant = assistantMsg,
                     preloadedAttachments = mapOf(userMsg.id to attachments),
                     detectedRepo = detectedRepo,
-                    cleanPrompt = cleanText,
                     isContinuation = false,
                     onUpdate = { snap -> scope.launch { updateMessageInList(snap) } }
                 )
+                _mcpServers.value = withContext(Dispatchers.IO) { db.listMcpServers() }
             } finally {
                 _isGenerating.value = false
                 activeJob = null
@@ -222,11 +228,11 @@ class ChatController(
                     model = model,
                     settings = settings,
                     activeSkills = _skills.value.filter { it.enabled },
+                    activeMcpServers = emptyList(),
                     historyForModel = historyForModel,
                     targetAssistant = resuming,
                     preloadedAttachments = emptyMap(),
                     detectedRepo = null,
-                    cleanPrompt = "",
                     isContinuation = true,
                     onUpdate = { snap -> scope.launch { updateMessageInList(snap) } }
                 )
@@ -234,6 +240,29 @@ class ChatController(
                 _isGenerating.value = false
                 activeJob = null
             }
+        }
+    }
+
+    fun editAndResend(messageId: String, updatedText: String) {
+        val clean = updatedText.trim()
+        if (clean.isEmpty() || _isGenerating.value) return
+        val list = _messages.value
+        val idx = list.indexOfFirst { it.id == messageId && it.role == MessageRole.USER }
+        if (idx < 0) return
+        val target = list[idx]
+        val hydrated = target.attachments.mapNotNull { AttachmentProcessor.hydrate(it) }
+        _messages.value = list.take(idx)
+        scope.launch(Dispatchers.IO) { db.deleteMessagesFrom(target.sessionId, target.createdAt) }
+        sendMessage(clean, hydrated)
+    }
+
+    fun deleteMessage(messageId: String) {
+        if (_isGenerating.value) return
+        val target = _messages.value.firstOrNull { it.id == messageId } ?: return
+        _messages.value = _messages.value.filterNot { it.id == messageId }
+        scope.launch(Dispatchers.IO) {
+            AttachmentProcessor.deleteFiles(target.attachments.map { it.filePath })
+            db.deleteMessage(messageId)
         }
     }
 
@@ -256,22 +285,12 @@ class ChatController(
         sendMessage(lastUser.content, hydrated)
     }
 
-    fun addCustomModel(model: ModelSpec) {
-        scope.launch {
-            withContext(Dispatchers.IO) { db.upsertCustomModel(model) }
-            _customModels.value = withContext(Dispatchers.IO) { db.listCustomModels() }
-        }
-    }
+    fun addCustomModel(model: ModelSpec) = launchRefreshModels { db.upsertCustomModel(model) }
+    fun deleteCustomModel(id: String) = launchRefreshModels { db.deleteCustomModel(id) }
 
-    fun deleteCustomModel(id: String) {
+    fun upsertMcpServer(server: McpServerConfig, bearerToken: String? = null) {
         scope.launch {
-            withContext(Dispatchers.IO) { db.deleteCustomModel(id) }
-            _customModels.value = withContext(Dispatchers.IO) { db.listCustomModels() }
-        }
-    }
-
-    fun upsertMcpServer(server: McpServerConfig) {
-        scope.launch {
+            if (bearerToken != null) vault.saveMcpToken(server.id, bearerToken)
             withContext(Dispatchers.IO) { db.upsertMcpServer(server) }
             _mcpServers.value = withContext(Dispatchers.IO) { db.listMcpServers() }
         }
@@ -279,21 +298,40 @@ class ChatController(
 
     fun deleteMcpServer(id: String) {
         scope.launch {
+            vault.deleteMcpToken(id)
             withContext(Dispatchers.IO) { db.deleteMcpServer(id) }
             _mcpServers.value = withContext(Dispatchers.IO) { db.listMcpServers() }
         }
     }
 
-    fun upsertSkill(skill: SkillItem) {
+    fun getMcpToken(serverId: String): String = vault.getMcpToken(serverId)
+    fun hasMcpToken(serverId: String): Boolean = vault.hasMcpToken(serverId)
+    fun saveMcpToken(serverId: String, token: String) = vault.saveMcpToken(serverId, token)
+
+    suspend fun discoverMcpServer(server: McpServerConfig, tokenOverride: String? = null): McpDiscoveryResult {
+        val token = tokenOverride ?: vault.getMcpToken(server.id)
+        if (tokenOverride != null) vault.saveMcpToken(server.id, tokenOverride)
+        val result = mcpClient.discoverTools(server.endpointUrl, token)
+        if (result.success) {
+            withContext(Dispatchers.IO) { db.upsertMcpServer(server.copy(discoveredToolCount = result.tools.size)) }
+            _mcpServers.value = withContext(Dispatchers.IO) { db.listMcpServers() }
+        }
+        return result
+    }
+
+    fun upsertSkill(skill: SkillItem) = launchRefreshSkills { db.upsertSkill(skill) }
+    fun deleteSkill(id: String) = launchRefreshSkills { db.deleteSkill(id) }
+
+    private fun launchRefreshModels(action: () -> Unit) {
         scope.launch {
-            withContext(Dispatchers.IO) { db.upsertSkill(skill) }
-            _skills.value = withContext(Dispatchers.IO) { db.listSkills() }
+            withContext(Dispatchers.IO) { action() }
+            _customModels.value = withContext(Dispatchers.IO) { db.listCustomModels() }
         }
     }
 
-    fun deleteSkill(id: String) {
+    private fun launchRefreshSkills(action: () -> Unit) {
         scope.launch {
-            withContext(Dispatchers.IO) { db.deleteSkill(id) }
+            withContext(Dispatchers.IO) { action() }
             _skills.value = withContext(Dispatchers.IO) { db.listSkills() }
         }
     }

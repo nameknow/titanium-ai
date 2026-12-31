@@ -2,56 +2,103 @@ package com.titaniumai.app.ai
 
 import com.titaniumai.app.ai.JsonSafe.arr
 import com.titaniumai.app.ai.JsonSafe.asObj
+import com.titaniumai.app.ai.JsonSafe.bool
 import com.titaniumai.app.ai.JsonSafe.str
 import com.titaniumai.app.data.KeystoreVault
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.JsonObject
 import java.net.HttpURLConnection
 import java.net.URL
+import java.net.URLEncoder
 
-data class RepoInspectionResult(
-    val repoFullName: String,
-    val contextBlock: String,
-    val traceSummary: String,
-    val filesReadCount: Int
-)
+class GitHubRepoInspector(private val tokenProvider: () -> String) {
 
-class GitHubRepoInspector(private val vault: KeystoreVault) {
+    constructor(vault: KeystoreVault) : this({ vault.getGitHubToken() })
 
     fun detectRepoRef(prompt: String): Pair<String, String>? {
         val urlMatch = GITHUB_URL_REGEX.find(prompt) ?: return null
         val owner = urlMatch.groupValues[1].trim()
-        val repo = urlMatch.groupValues[2].trim().removeSuffix(".git")
+        val repo = urlMatch.groupValues[2].trim().removeSuffix(".git").trimEnd('/', '.', ',', ')', ']')
         if (owner.isBlank() || repo.isBlank()) return null
         return owner to repo
     }
 
-    suspend fun inspect(owner: String, repo: String): RepoInspectionResult = withContext(Dispatchers.IO) {
-        val token = vault.getGitHubToken()
-        val fullName = "$owner/$repo"
-        val traceLines = mutableListOf<String>()
-        val context = StringBuilder()
-
-        val metaRaw = fetchApi("https://api.github.com/repos/$owner/$repo", token, raw = false)
-        if (metaRaw == null) {
-            return@withContext RepoInspectionResult(
-                repoFullName = fullName,
-                contextBlock = "GitHub deposu ($fullName) okunamadı. Depo özel (private) ise API ekranından GitHub Token ekleyin.",
-                traceSummary = "GitHub: $fullName erişilemedi (private veya geçersiz adres).",
-                filesReadCount = 0
+    fun createTools(maxTotalChars: Int = TOTAL_CHAR_BUDGET): List<AppTool> {
+        var remainingBudget = maxTotalChars
+        val treeTool = object : AppTool {
+            override val definition = ToolDefinition(
+                name = "github_repo_tree",
+                description = "Bir GitHub deposunun meta bilgilerini ve tam dosya ağacını getirir. Hangi dosyaları okuyacağınıza karar vermek için önce bunu çağırın.",
+                inputSchemaJson = """{"type":"object","properties":{"owner":{"type":"string","description":"GitHub kullanıcı veya organizasyon adı"},"repo":{"type":"string","description":"Depo adı"}},"required":["owner","repo"]}"""
             )
+
+            override suspend fun execute(args: JsonObject): ToolExecutionResult {
+                val owner = args.str("owner")?.trim().orEmpty()
+                val repo = args.str("repo")?.trim().orEmpty()
+                if (owner.isBlank() || repo.isBlank()) {
+                    return ToolExecutionResult(
+                        content = "Hata: 'owner' ve 'repo' parametreleri zorunludur.",
+                        summary = "Eksik depo bilgisi",
+                        isError = true
+                    )
+                }
+                return fetchRepoTree(owner, repo)
+            }
         }
+
+        val readFileTool = object : AppTool {
+            override val definition = ToolDefinition(
+                name = "github_read_file",
+                description = "Bir GitHub deposundaki belirli bir dosyanın ham içeriğini okur (ör. README.md, app/build.gradle.kts, ChatController.kt).",
+                inputSchemaJson = """{"type":"object","properties":{"owner":{"type":"string","description":"GitHub kullanıcı veya organizasyon adı"},"repo":{"type":"string","description":"Depo adı"},"path":{"type":"string","description":"Depo içi dosya yolu"}},"required":["owner","repo","path"]}"""
+            )
+
+            override suspend fun execute(args: JsonObject): ToolExecutionResult {
+                val owner = args.str("owner")?.trim().orEmpty()
+                val repo = args.str("repo")?.trim().orEmpty()
+                val path = args.str("path")?.trim()?.trimStart('/').orEmpty()
+                if (owner.isBlank() || repo.isBlank() || path.isBlank()) {
+                    return ToolExecutionResult(
+                        content = "Hata: 'owner', 'repo' ve 'path' parametreleri zorunludur.",
+                        summary = "Eksik dosya yolu",
+                        isError = true
+                    )
+                }
+                if (remainingBudget <= 0) {
+                    return ToolExecutionResult(
+                        content = "Okuma bütçesi ($maxTotalChars karakter) doldu. Mevcut okunan dosyalarla analizi tamamlayın.",
+                        summary = "GitHub okuma bütçesi doldu",
+                        isError = true
+                    )
+                }
+                val result = fetchRepoFile(owner, repo, path, remainingBudget)
+                if (!result.isError) {
+                    remainingBudget = (remainingBudget - result.content.length).coerceAtLeast(0)
+                }
+                return result
+            }
+        }
+
+        return listOf(treeTool, readFileTool)
+    }
+
+    private suspend fun fetchRepoTree(owner: String, repo: String): ToolExecutionResult = withContext(Dispatchers.IO) {
+        val token = tokenProvider()
+        val fullName = "$owner/$repo"
+        val repoUrl = "https://github.com/$fullName"
+        val metaRaw = fetchApi("https://api.github.com/repos/$owner/$repo", token, raw = false)
+            ?: return@withContext ToolExecutionResult(
+                content = "GitHub deposu ($fullName) okunamadı. Depo özel (private) ise API ekranından GitHub PAT ekleyin.",
+                summary = "$fullName erişilemedi",
+                isError = true
+            )
 
         val meta = JsonSafe.parse(metaRaw).asObj()
         val defaultBranch = meta.str("default_branch") ?: "main"
         val description = meta.str("description").orEmpty()
         val language = meta.str("language").orEmpty()
-        val visibility = meta.str("visibility") ?: if (meta?.get("private")?.toString() == "true") "private" else "public"
-
-        context.append("=== GITHUB DEPO ANALİZ BAĞLAMI: $fullName ===\n")
-        context.append("Dil: $language | Dal: $defaultBranch | Görünürlük: $visibility\n")
-        if (description.isNotBlank()) context.append("Açıklama: $description\n")
-        traceLines.add("Meta veri okundu: $fullName ($defaultBranch, $language)")
+        val visibility = meta.str("visibility") ?: if (meta.bool("private") == true) "private" else "public"
 
         val treeRaw = fetchApi(
             "https://api.github.com/repos/$owner/$repo/git/trees/$defaultBranch?recursive=1",
@@ -60,73 +107,58 @@ class GitHubRepoInspector(private val vault: KeystoreVault) {
         )
         val paths = mutableListOf<String>()
         if (treeRaw != null) {
-            val treeArr = JsonSafe.parse(treeRaw).asObj().arr("tree")
-            treeArr?.forEach { el ->
+            JsonSafe.parse(treeRaw).asObj().arr("tree")?.forEach { el ->
                 val item = el.asObj() ?: return@forEach
                 if (item.str("type") == "blob") {
                     item.str("path")?.let { paths.add(it) }
                 }
             }
-            context.append("\nDosya Ağacı (${paths.size} dosya, ilk 80 gösteriliyor):\n")
-            paths.take(80).forEach { context.append("- $it\n") }
-            traceLines.add("Dosya ağacı tarandı: ${paths.size} dosya")
         }
 
-        var filesRead = 0
-
-        val readme = fetchApi("https://api.github.com/repos/$owner/$repo/readme", token, raw = true)
-        if (!readme.isNullOrBlank()) {
-            context.append("\n--- README.md ---\n")
-            context.append(readme.take(4500))
-            context.append("\n")
-            filesRead++
-            traceLines.add("Okundu: README.md")
-        }
-
-        val keyFiles = pickKeyFiles(paths).take(4)
-        keyFiles.forEach { path ->
-            val encodedPath = path.split("/").joinToString("/") {
-                java.net.URLEncoder.encode(it, "UTF-8").replace("+", "%20")
+        val content = buildString {
+            appendLine("Depo: $fullName ($repoUrl)")
+            appendLine("Dil: ${language.ifBlank { "Belirtilmemiş" }} | Dal: $defaultBranch | Görünürlük: $visibility")
+            if (description.isNotBlank()) appendLine("Açıklama: $description")
+            appendLine("\nDosya Ağacı (${paths.size} dosya):")
+            paths.take(MAX_TREE_PATHS).forEach { appendLine("- $it") }
+            if (paths.size > MAX_TREE_PATHS) {
+                appendLine("... (+${paths.size - MAX_TREE_PATHS} dosya daha)")
             }
-            val content = fetchApi("https://api.github.com/repos/$owner/$repo/contents/$encodedPath", token, raw = true)
-            if (!content.isNullOrBlank()) {
-                context.append("\n--- $path ---\n")
-                context.append(content.take(3500))
-                context.append("\n")
-                filesRead++
-                traceLines.add("Okundu: $path")
-            }
-        }
+        }.trim()
 
-        RepoInspectionResult(
-            repoFullName = fullName,
-            contextBlock = context.toString(),
-            traceSummary = traceLines.joinToString("\n"),
-            filesReadCount = filesRead
+        ToolExecutionResult(
+            content = content,
+            summary = "$fullName dosya ağacı okundu (${paths.size} dosya, dal: $defaultBranch)",
+            sources = listOf("[$fullName]($repoUrl)")
         )
     }
 
-    private fun pickKeyFiles(paths: List<String>): List<String> {
-        val priorityNames = listOf(
-            "AGENTS.md", "package.json", "pyproject.toml", "Cargo.toml",
-            "build.gradle.kts", "app/build.gradle.kts", "settings.gradle.kts",
-            "MainActivity.kt", "AppContainer.kt", "main.py", "app.py", "index.ts", "src/main.rs"
+    private suspend fun fetchRepoFile(
+        owner: String,
+        repo: String,
+        path: String,
+        budgetChars: Int
+    ): ToolExecutionResult = withContext(Dispatchers.IO) {
+        val token = tokenProvider()
+        val encodedPath = encodeGitHubPath(path)
+        val fileUrl = "https://github.com/$owner/$repo/blob/HEAD/$encodedPath"
+        val raw = fetchApi("https://api.github.com/repos/$owner/$repo/contents/$encodedPath", token, raw = true)
+            ?: return@withContext ToolExecutionResult(
+                content = "Dosya okunamadı: $owner/$repo/$path (bulunamadı veya erişim izni yok).",
+                summary = "$path okunamadı",
+                isError = true
+            )
+
+        val clipped = if (raw.length > budgetChars) {
+            raw.take(budgetChars) + "\n\n... [40.000 karakter bütçesi nedeniyle kısaltıldı]"
+        } else {
+            raw
+        }
+        ToolExecutionResult(
+            content = "=== $owner/$repo/$path ===\n$clipped",
+            summary = "$path okundu (${clipped.length} karakter)",
+            sources = listOf("[$path]($fileUrl)")
         )
-        val picked = mutableListOf<String>()
-        for (target in priorityNames) {
-            val match = paths.firstOrNull {
-                it.equals(target, ignoreCase = true) || it.endsWith("/$target", ignoreCase = true)
-            }
-            if (match != null && match !in picked) picked.add(match)
-        }
-        if (picked.size < 4) {
-            paths.filter { path ->
-                CODE_EXTENSIONS.any { ext -> path.endsWith(ext, ignoreCase = true) } &&
-                    !path.contains("/test/", ignoreCase = true) &&
-                    path !in picked
-            }.take(4 - picked.size).forEach { picked.add(it) }
-        }
-        return picked
     }
 
     private fun fetchApi(url: String, token: String, raw: Boolean): String? = runCatching {
@@ -136,7 +168,7 @@ class GitHubRepoInspector(private val vault: KeystoreVault) {
             readTimeout = 20_000
             setRequestProperty("Accept", if (raw) "application/vnd.github.raw+json" else "application/vnd.github+json")
             setRequestProperty("X-GitHub-Api-Version", "2022-11-28")
-            setRequestProperty("User-Agent", "TitaniumAI-Android/2.0")
+            setRequestProperty("User-Agent", "TitaniumAI-Android/3.0")
             if (token.isNotBlank()) {
                 setRequestProperty("Authorization", "Bearer $token")
             }
@@ -150,10 +182,17 @@ class GitHubRepoInspector(private val vault: KeystoreVault) {
     }.getOrNull()
 
     companion object {
+        const val TOTAL_CHAR_BUDGET = 40_000
+        private const val MAX_TREE_PATHS = 300
+
         private val GITHUB_URL_REGEX = Regex(
             pattern = """https?://(?:www\.)?github\.com/([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+)""",
             option = RegexOption.IGNORE_CASE
         )
-        private val CODE_EXTENSIONS = listOf(".kt", ".ts", ".tsx", ".py", ".rs", ".go", ".java")
+
+        fun encodeGitHubPath(path: String): String =
+            path.trimStart('/').split("/").joinToString("/") { segment ->
+                URLEncoder.encode(segment, "UTF-8").replace("+", "%20")
+            }
     }
 }

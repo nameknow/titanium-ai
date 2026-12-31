@@ -1,10 +1,13 @@
 package com.titaniumai.app.data
 
 import android.os.SystemClock
+import com.titaniumai.app.ai.AgentLoop
 import com.titaniumai.app.ai.AiClient
 import com.titaniumai.app.ai.AiError
+import com.titaniumai.app.ai.AppTool
 import com.titaniumai.app.ai.ContextWindowManager
 import com.titaniumai.app.ai.GitHubRepoInspector
+import com.titaniumai.app.ai.McpJsonRpcClient
 import com.titaniumai.app.ai.TokenUsage
 import com.titaniumai.app.ai.WebSearcher
 import kotlinx.coroutines.CancellationException
@@ -13,64 +16,73 @@ import kotlinx.coroutines.withContext
 
 internal class ChatTurnExecutor(
     private val db: ChatDatabase,
+    private val vault: KeystoreVault,
     private val aiClient: AiClient,
     private val webSearcher: WebSearcher,
-    private val repoInspector: GitHubRepoInspector
+    private val repoInspector: GitHubRepoInspector,
+    private val mcpClient: McpJsonRpcClient
 ) {
+    private val agentLoop = AgentLoop(maxSteps = AgentLoop.DEFAULT_MAX_STEPS)
+
     suspend fun executeTurn(
         model: ModelSpec,
         settings: AppSettings,
         activeSkills: List<SkillItem>,
+        activeMcpServers: List<McpServerConfig>,
         historyForModel: List<ChatMessage>,
         targetAssistant: ChatMessage,
         preloadedAttachments: Map<String, List<AttachmentItem>>,
         detectedRepo: Pair<String, String>?,
-        cleanPrompt: String,
         isContinuation: Boolean,
         onUpdate: (ChatMessage) -> Unit
     ) {
         var current = targetAssistant
         val startMs = SystemClock.uptimeMillis()
-        val researchContext = StringBuilder()
-        val traceParts = mutableListOf<String>()
-        var totalSources = current.searchSourceCount
         val textBuf = StringBuilder(if (isContinuation) targetAssistant.content else "")
         val thinkBuf = StringBuilder(if (isContinuation) targetAssistant.thinking else "")
         var thinkingStartedMs = 0L
         var thinkingDoneSec = targetAssistant.thinkingSeconds
         var totalUsage = TokenUsage(targetAssistant.inputTokens, targetAssistant.outputTokens)
+        val initTraceLines = mutableListOf<String>()
 
         try {
+            val tools = mutableListOf<AppTool>()
             if (!isContinuation) {
+                if (settings.webSearchEnabled) {
+                    tools.add(webSearcher.asAppTool())
+                }
                 if (detectedRepo != null) {
-                    val repoResult = repoInspector.inspect(detectedRepo.first, detectedRepo.second)
-                    researchContext.append(repoResult.contextBlock).append("\n")
-                    traceParts.add(repoResult.traceSummary)
-                    totalSources += repoResult.filesReadCount.coerceAtLeast(1)
+                    tools.addAll(repoInspector.createTools())
                 }
-                if (settings.webSearchEnabled && cleanPrompt.isNotBlank()) {
-                    val result = webSearcher.search(cleanPrompt)
-                    if (result.snippets.isNotEmpty()) {
-                        researchContext.append("Güncel Web Araması Sonuçları:\n")
-                        researchContext.append(result.snippets.joinToString("\n"))
-                    }
-                    traceParts.add(result.traceSummary)
-                    totalSources += result.snippets.size
-                }
-                if (traceParts.isNotEmpty()) {
-                    current = current.copy(
-                        searchTrace = traceParts.joinToString("\n\n"),
-                        searchSourceCount = totalSources,
-                        activePhase = ProcessPhase.THINKING
-                    )
+                if (settings.mcpSkillsEnabled && activeMcpServers.isNotEmpty()) {
+                    current = current.copy(activePhase = ProcessPhase.SEARCHING)
                     onUpdate(current)
+                    activeMcpServers.forEach { server ->
+                        val token = vault.getMcpToken(server.id)
+                        val (mcpTools, err) = mcpClient.buildAppTools(server, token)
+                        if (err != null) {
+                            initTraceLines.add(err)
+                        } else {
+                            tools.addAll(mcpTools)
+                            if (mcpTools.size != server.discoveredToolCount) {
+                                withContext(Dispatchers.IO) {
+                                    db.upsertMcpServer(server.copy(discoveredToolCount = mcpTools.size))
+                                }
+                            }
+                        }
+                    }
                 }
             }
 
             val hydratedMap = withContext(Dispatchers.IO) {
                 hydrateHistoryAttachments(historyForModel, preloadedAttachments)
             }
-            val rawSystem = buildSystemPrompt(settings, activeSkills, researchContext.toString())
+            val rawSystem = buildSystemPrompt(
+                settings = settings,
+                activeSkills = activeSkills,
+                detectedRepo = detectedRepo,
+                hasWebTool = !isContinuation && settings.webSearchEnabled
+            )
             val contextPlan = ContextWindowManager.fitToWindow(
                 history = historyForModel,
                 systemPrompt = rawSystem,
@@ -83,52 +95,76 @@ internal class ChatTurnExecutor(
             }
 
             var lastFlushMs = 0L
-            val result = aiClient.streamReply(
-                model = model,
-                history = contextPlan.messages,
-                systemPrompt = contextPlan.systemPrompt,
-                effort = settings.reasoningEffort,
-                attachmentsByMessageId = hydratedMap
-            ) { chunk ->
-                if (chunk.thinkingDelta.isNotEmpty()) {
-                    if (thinkingStartedMs == 0L) thinkingStartedMs = SystemClock.uptimeMillis()
-                    thinkBuf.append(chunk.thinkingDelta)
-                }
-                if (chunk.textDelta.isNotEmpty()) {
-                    if (thinkingStartedMs > 0L && thinkingDoneSec == 0) {
-                        thinkingDoneSec = ((SystemClock.uptimeMillis() - thinkingStartedMs) / 1000L)
-                            .toInt().coerceAtLeast(1)
+            val loopResult = agentLoop.run(
+                tools = tools,
+                initialTraceLines = initTraceLines,
+                initialSourceCount = current.searchSourceCount,
+                onChunk = { chunk ->
+                    if (chunk.thinkingDelta.isNotEmpty()) {
+                        if (thinkingStartedMs == 0L) thinkingStartedMs = SystemClock.uptimeMillis()
+                        thinkBuf.append(chunk.thinkingDelta)
                     }
-                    textBuf.append(chunk.textDelta)
-                }
-                if (chunk.usage != null) {
-                    totalUsage = totalUsage.merge(chunk.usage)
-                }
-                val now = SystemClock.uptimeMillis()
-                if (lastFlushMs == 0L || now - lastFlushMs >= 40L) {
-                    lastFlushMs = now
-                    val phase = if (textBuf.isNotEmpty()) ProcessPhase.IDLE else ProcessPhase.THINKING
+                    if (chunk.textDelta.isNotEmpty()) {
+                        if (thinkingStartedMs > 0L && thinkingDoneSec == 0) {
+                            thinkingDoneSec = ((SystemClock.uptimeMillis() - thinkingStartedMs) / 1000L)
+                                .toInt().coerceAtLeast(1)
+                        }
+                        textBuf.append(chunk.textDelta)
+                    }
+                    if (chunk.usage != null) {
+                        totalUsage = totalUsage.merge(chunk.usage)
+                    }
+                    val now = SystemClock.uptimeMillis()
+                    if (lastFlushMs == 0L || now - lastFlushMs >= 40L) {
+                        lastFlushMs = now
+                        val phase = if (textBuf.isNotEmpty()) ProcessPhase.IDLE else ProcessPhase.THINKING
+                        val snap = current.copy(
+                            content = textBuf.toString(),
+                            thinking = thinkBuf.toString(),
+                            thinkingSeconds = thinkingDoneSec,
+                            activePhase = phase,
+                            inputTokens = totalUsage.inputTokens,
+                            outputTokens = totalUsage.outputTokens
+                        )
+                        current = snap
+                        onUpdate(snap)
+                    }
+                },
+                onTraceUpdate = { update ->
+                    val nextPhase = if (update.isRunningTool) ProcessPhase.SEARCHING else ProcessPhase.THINKING
                     val snap = current.copy(
-                        content = textBuf.toString(),
-                        thinking = thinkBuf.toString(),
-                        thinkingSeconds = thinkingDoneSec,
-                        activePhase = phase,
-                        inputTokens = totalUsage.inputTokens,
-                        outputTokens = totalUsage.outputTokens
+                        searchTrace = update.traceMarkdown,
+                        searchSourceCount = update.sourceCount,
+                        activePhase = nextPhase
                     )
                     current = snap
                     onUpdate(snap)
+                },
+                runStep = { stepTools, toolTurns, stepChunk ->
+                    aiClient.streamReply(
+                        model = model,
+                        history = contextPlan.messages,
+                        systemPrompt = contextPlan.systemPrompt,
+                        effort = settings.reasoningEffort,
+                        attachmentsByMessageId = hydratedMap,
+                        tools = stepTools,
+                        toolTurns = toolTurns,
+                        onChunk = stepChunk
+                    )
                 }
-            }
+            )
 
-            totalUsage = totalUsage.merge(result.usage)
+            totalUsage = totalUsage.merge(loopResult.totalUsage)
             val elapsedSec = if (thinkingDoneSec > 0) thinkingDoneSec
             else if (thinkBuf.isNotEmpty()) ((SystemClock.uptimeMillis() - startMs) / 1000L).toInt().coerceAtLeast(1)
             else 0
 
+            val finalContent = textBuf.toString().ifBlank { loopResult.finalText }.ifBlank { "Yanıt alınamadı." }
             val finalMsg = current.copy(
-                content = textBuf.toString().ifBlank { "Yanıt alınamadı." },
-                thinking = thinkBuf.toString(),
+                content = finalContent,
+                thinking = thinkBuf.toString().ifBlank { loopResult.combinedThinking },
+                searchTrace = loopResult.traceMarkdown.ifBlank { current.searchTrace },
+                searchSourceCount = loopResult.sourceCount.coerceAtLeast(current.searchSourceCount),
                 thinkingSeconds = elapsedSec,
                 activePhase = ProcessPhase.IDLE,
                 isInterrupted = false,
@@ -203,16 +239,19 @@ internal class ChatTurnExecutor(
     private fun buildSystemPrompt(
         settings: AppSettings,
         activeSkills: List<SkillItem>,
-        researchContext: String
+        detectedRepo: Pair<String, String>?,
+        hasWebTool: Boolean
     ): String = buildString {
         append(settings.systemPrompt.trim())
         if (settings.mcpSkillsEnabled && activeSkills.isNotEmpty()) {
             append("\n\nAktif Beceriler:")
             activeSkills.forEach { append("\n- ${it.name}: ${it.instruction}") }
         }
-        if (researchContext.isNotBlank()) {
-            append("\n\n")
-            append(researchContext.trim())
+        if (hasWebTool) {
+            append("\n\nWeb Araması Kuralı: Güncel bilgi gerektiğinde web_search aracını çağır ve yanıtında yararlandığın her kaynağa mutlaka tıklanabilir Markdown bağlantısı ([Kaynak Başlığı](https://...)) ile atıf yap.")
+        }
+        if (detectedRepo != null) {
+            append("\n\nGitHub İnceleme Kuralı: Kullanıcı ${detectedRepo.first}/${detectedRepo.second} deposunu paylaştı. Önce github_repo_tree ile dosya ağacını gör, ardından incelemek istediğin önemli kaynak dosyalarını github_read_file ile seçip okuyarak somut dosya adlarıyla analiz yap.")
         }
     }
 }

@@ -83,7 +83,7 @@ fun McpSkillsScreen(
                 .fillMaxWidth()
                 .padding(horizontal = 8.dp, vertical = 6.dp)
         ) {
-            IconButton(onClick = onOpenDrawer) {
+            IconButton(onClick = onOpenDrawer, modifier = Modifier.size(48.dp)) {
                 Icon(Icons.Rounded.Menu, contentDescription = "Menü", tint = palette.onBackground)
             }
             Text(
@@ -97,13 +97,13 @@ fun McpSkillsScreen(
             IconButton(
                 onClick = {
                     if (activeTab == McpTab.SKILLS) showAddSkill = true else showAddMcp = true
-                }
+                },
+                modifier = Modifier.size(48.dp)
             ) {
                 Icon(Icons.Rounded.Add, contentDescription = "Özel Ekle", tint = palette.onBackground)
             }
         }
 
-        // 3-tab segmented switcher: MCP Katalog | Ekli MCP | Skills
         Row(
             horizontalArrangement = Arrangement.spacedBy(4.dp),
             modifier = Modifier
@@ -128,7 +128,7 @@ fun McpSkillsScreen(
                         .clip(RoundedCornerShape(10.dp))
                         .background(if (selected) palette.primaryAction else palette.surfaceContainer)
                         .clickable { activeTab = tab }
-                        .padding(vertical = 9.dp)
+                        .padding(vertical = 10.dp)
                 ) {
                     Text(
                         text = label,
@@ -157,6 +157,7 @@ fun McpSkillsScreen(
             )
             McpTab.INSTALLED -> InstalledMcpList(
                 servers = servers,
+                controller = controller,
                 onToggle = { server, enabled -> controller.upsertMcpServer(server.copy(enabled = enabled)) },
                 onDelete = { controller.deleteMcpServer(it) }
             )
@@ -171,8 +172,11 @@ fun McpSkillsScreen(
     if (showAddMcp) {
         AddMcpDialog(
             onDismiss = { showAddMcp = false },
-            onSave = { name, url ->
-                controller.upsertMcpServer(McpServerConfig(name = name, endpointUrl = url))
+            onSave = { name, url, token ->
+                controller.upsertMcpServer(
+                    server = McpServerConfig(name = name, endpointUrl = url),
+                    bearerToken = token.ifBlank { null }
+                )
                 activeTab = McpTab.INSTALLED
                 showAddMcp = false
             }
@@ -233,7 +237,7 @@ private fun McpCatalogList(
                         .clip(RoundedCornerShape(10.dp))
                         .background(if (installed) palette.surfaceContainerHigh else palette.primaryAction)
                         .clickable(enabled = !installed) { onInstall(entry) }
-                        .padding(horizontal = 12.dp, vertical = 7.dp)
+                        .padding(horizontal = 12.dp, vertical = 9.dp)
                 ) {
                     if (installed) {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -242,59 +246,6 @@ private fun McpCatalogList(
                         }
                     } else {
                         Text("Ekle", style = MaterialTheme.typography.labelMedium, color = palette.onPrimaryAction)
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun InstalledMcpList(
-    servers: List<McpServerConfig>,
-    onToggle: (McpServerConfig, Boolean) -> Unit,
-    onDelete: (String) -> Unit
-) {
-    val palette = LocalTitaniumPalette.current
-    LazyColumn(
-        contentPadding = PaddingValues(horizontal = 18.dp, vertical = 10.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
-        modifier = Modifier.fillMaxSize()
-    ) {
-        if (servers.isEmpty()) {
-            item {
-                Text(
-                    text = "Henüz ekli MCP sunucusu yok. MCP Katalog sekmesinden tek dokunuşla ekleyebilir veya sağ üstteki + ile özel sunucu tanımlayabilirsiniz.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = palette.onSurfaceVariant,
-                    modifier = Modifier.padding(top = 8.dp)
-                )
-            }
-        } else {
-            items(servers, key = { it.id }) { server ->
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(palette.surfaceContainer)
-                        .padding(horizontal = 14.dp, vertical = 10.dp)
-                ) {
-                    BrandIcon(brand = resolveMcpBrand(server.name, server.endpointUrl), size = 22.dp)
-                    Spacer(modifier = Modifier.width(12.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(server.name, style = MaterialTheme.typography.bodyLarge, color = palette.onBackground)
-                        Text(
-                            text = server.endpointUrl,
-                            style = MaterialTheme.typography.labelMedium,
-                            color = palette.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                    Switch(checked = server.enabled, onCheckedChange = { onToggle(server, it) })
-                    IconButton(onClick = { onDelete(server.id) }, modifier = Modifier.size(32.dp)) {
-                        Icon(Icons.Outlined.DeleteOutline, contentDescription = "Sil", tint = palette.onSurfaceVariant, modifier = Modifier.size(18.dp))
                     }
                 }
             }
@@ -328,8 +279,8 @@ private fun SkillsList(
                     Text(skill.instruction, style = MaterialTheme.typography.labelMedium, color = palette.onSurfaceVariant)
                 }
                 Switch(checked = skill.enabled, onCheckedChange = { onToggle(skill, it) })
-                IconButton(onClick = { onDelete(skill.id) }, modifier = Modifier.size(32.dp)) {
-                    Icon(Icons.Outlined.DeleteOutline, contentDescription = "Sil", tint = palette.onSurfaceVariant, modifier = Modifier.size(18.dp))
+                IconButton(onClick = { onDelete(skill.id) }, modifier = Modifier.size(48.dp)) {
+                    Icon(Icons.Outlined.DeleteOutline, contentDescription = "Sil", tint = palette.onSurfaceVariant, modifier = Modifier.size(20.dp))
                 }
             }
         }

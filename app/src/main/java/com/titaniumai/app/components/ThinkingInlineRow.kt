@@ -149,11 +149,7 @@ fun ThinkingInlineRow(
                 Spacer(modifier = Modifier.width(12.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     if (searchTrace.isNotBlank()) {
-                        Text(
-                            text = searchTrace.trim(),
-                            style = MaterialTheme.typography.bodyMedium.copy(lineHeight = 20.sp),
-                            color = palette.onSurfaceVariant.copy(alpha = 0.88f)
-                        )
+                        MarkdownText(markdown = searchTrace.trim())
                     }
                     if (searchTrace.isNotBlank() && thinking.isNotBlank()) {
                         Spacer(modifier = Modifier.height(8.dp))

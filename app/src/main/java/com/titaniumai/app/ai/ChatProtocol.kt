@@ -29,12 +29,6 @@ data class TokenUsage(
     )
 }
 
-data class ToolDefinition(
-    val name: String,
-    val description: String,
-    val inputSchemaJson: String
-)
-
 data class ToolCallRequest(
     val id: String,
     val name: String,

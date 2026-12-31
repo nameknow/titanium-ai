@@ -11,12 +11,17 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 
 @Composable
-internal fun AddMcpDialog(onDismiss: () -> Unit, onSave: (String, String) -> Unit) {
+internal fun AddMcpDialog(
+    onDismiss: () -> Unit,
+    onSave: (name: String, url: String, bearerToken: String) -> Unit
+) {
     var name by remember { mutableStateOf("") }
     var url by remember { mutableStateOf("") }
+    var token by remember { mutableStateOf("") }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Özel MCP Sunucusu Ekle") },
@@ -24,12 +29,20 @@ internal fun AddMcpDialog(onDismiss: () -> Unit, onSave: (String, String) -> Uni
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Ad") }, singleLine = true)
                 OutlinedTextField(value = url, onValueChange = { url = it }, label = { Text("Sunucu URL (https://...)") }, singleLine = true)
+                OutlinedTextField(
+                    value = token,
+                    onValueChange = { token = it },
+                    label = { Text("Bearer Token (isteğe bağlı)") },
+                    visualTransformation = PasswordVisualTransformation(),
+                    singleLine = true
+                )
             }
         },
         confirmButton = {
-            TextButton(enabled = name.isNotBlank() && url.isNotBlank(), onClick = { onSave(name.trim(), url.trim()) }) {
-                Text("Ekle")
-            }
+            TextButton(
+                enabled = name.isNotBlank() && url.isNotBlank(),
+                onClick = { onSave(name.trim(), url.trim(), token.trim()) }
+            ) { Text("Ekle") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("İptal") } }
     )
