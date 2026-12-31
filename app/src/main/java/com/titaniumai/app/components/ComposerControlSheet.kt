@@ -50,10 +50,12 @@ import com.titaniumai.app.ui.LocalTitaniumPalette
 fun ComposerControlSheet(
     settings: AppSettings,
     models: List<ModelSpec>,
+    initialPickingModel: Boolean = false,
     onDismiss: () -> Unit,
     onPickImage: () -> Unit,
     onTakePhoto: () -> Unit,
     onPickFile: () -> Unit,
+    onVisionUnsupported: (String) -> Unit,
     onSelectModel: (ModelSpec) -> Unit,
     onSelectEffort: (ReasoningEffort) -> Unit,
     onToggleWebSearch: (Boolean) -> Unit,
@@ -61,7 +63,7 @@ fun ComposerControlSheet(
 ) {
     val palette = LocalTitaniumPalette.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    var pickingModel by remember { mutableStateOf(false) }
+    var pickingModel by remember(initialPickingModel) { mutableStateOf(initialPickingModel) }
 
     val activeModel = remember(models, settings.activeModelId) {
         models.firstOrNull { it.id == settings.activeModelId } ?: models.first()
@@ -78,10 +80,12 @@ fun ComposerControlSheet(
             ModelPickerInsideSheet(
                 models = models,
                 activeModelId = activeModel.id,
-                onBack = { pickingModel = false },
+                onBack = {
+                    if (initialPickingModel) onDismiss() else pickingModel = false
+                },
                 onSelect = {
                     onSelectModel(it)
-                    pickingModel = false
+                    if (initialPickingModel) onDismiss() else pickingModel = false
                 }
             )
         } else {
@@ -96,18 +100,53 @@ fun ComposerControlSheet(
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    AttachmentTile("Görsel", Icons.Outlined.Image, Modifier.weight(1f)) {
-                        onDismiss(); onPickImage()
+                    AttachmentTile(
+                        label = "Görsel",
+                        icon = Icons.Outlined.Image,
+                        enabledVisual = activeModel.supportsVision,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        onDismiss()
+                        if (activeModel.supportsVision) {
+                            onPickImage()
+                        } else {
+                            onVisionUnsupported("${activeModel.displayName} görsel desteklemiyor. Vision destekli bir model seçin.")
+                        }
                     }
-                    AttachmentTile("Kamera", Icons.Outlined.PhotoCamera, Modifier.weight(1f)) {
-                        onDismiss(); onTakePhoto()
+                    AttachmentTile(
+                        label = "Kamera",
+                        icon = Icons.Outlined.PhotoCamera,
+                        enabledVisual = activeModel.supportsVision,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        onDismiss()
+                        if (activeModel.supportsVision) {
+                            onTakePhoto()
+                        } else {
+                            onVisionUnsupported("${activeModel.displayName} görsel desteklemiyor. Vision destekli bir model seçin.")
+                        }
                     }
-                    AttachmentTile("Dosya", Icons.Outlined.Description, Modifier.weight(1f)) {
-                        onDismiss(); onPickFile()
+                    AttachmentTile(
+                        label = "Dosya",
+                        icon = Icons.Outlined.Description,
+                        enabledVisual = true,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        onDismiss()
+                        onPickFile()
                     }
                 }
 
-                Spacer(modifier = Modifier.height(16.dp))
+                if (!activeModel.supportsVision) {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Text(
+                        text = "${activeModel.displayName} yalnızca metin destekler (görsel kapalı).",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = palette.onSurfaceVariant
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(14.dp))
                 HorizontalDivider(color = palette.outlineVariant)
 
                 Row(

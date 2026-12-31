@@ -21,6 +21,7 @@ import com.titaniumai.app.screens.ChatScreen
 import com.titaniumai.app.screens.DocsScreen
 import com.titaniumai.app.screens.McpSkillsScreen
 import com.titaniumai.app.screens.ModelsScreen
+import com.titaniumai.app.screens.OnboardingSheet
 import com.titaniumai.app.screens.SettingsScreen
 import com.titaniumai.app.ui.TitaniumTheme
 import kotlinx.coroutines.launch
@@ -44,6 +45,9 @@ private fun TitaniumApp(container: AppContainer) {
     val activeSessionId by container.chatController.activeSessionId.collectAsState()
 
     var currentScreen by remember { mutableStateOf(AppScreen.CHAT) }
+    var showOnboarding by remember {
+        mutableStateOf(!container.vault.hasAnyApiKey() && !settings.onboardingDismissed)
+    }
     val drawerState = rememberDrawerState(DrawerValue.Closed)
     val scope = rememberCoroutineScope()
 
@@ -110,6 +114,14 @@ private fun TitaniumApp(container: AppContainer) {
                     onOpenDrawer = openDrawer
                 )
             }
+        }
+
+        if (showOnboarding) {
+            OnboardingSheet(
+                vault = container.vault,
+                settingsStore = container.settingsStore,
+                onDismiss = { showOnboarding = false }
+            )
         }
     }
 }

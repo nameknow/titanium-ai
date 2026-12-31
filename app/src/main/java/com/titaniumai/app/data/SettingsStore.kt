@@ -21,6 +21,7 @@ class SettingsStore(context: Context) {
             reasoningEffort = ReasoningEffort.entries.firstOrNull { it.name == effortName } ?: defaults.reasoningEffort,
             webSearchEnabled = prefs.getBoolean(KEY_WEB_SEARCH, defaults.webSearchEnabled),
             mcpSkillsEnabled = prefs.getBoolean(KEY_MCP_SKILLS, defaults.mcpSkillsEnabled),
+            onboardingDismissed = prefs.getBoolean(KEY_ONBOARDING_DISMISSED, defaults.onboardingDismissed),
             systemPrompt = prefs.getString(KEY_SYSTEM_PROMPT, defaults.systemPrompt) ?: defaults.systemPrompt
         )
     }
@@ -35,6 +36,7 @@ class SettingsStore(context: Context) {
             .putString(KEY_EFFORT, next.reasoningEffort.name)
             .putBoolean(KEY_WEB_SEARCH, next.webSearchEnabled)
             .putBoolean(KEY_MCP_SKILLS, next.mcpSkillsEnabled)
+            .putBoolean(KEY_ONBOARDING_DISMISSED, next.onboardingDismissed)
             .putString(KEY_SYSTEM_PROMPT, next.systemPrompt)
             .apply()
     }
@@ -47,6 +49,7 @@ class SettingsStore(context: Context) {
         private const val KEY_EFFORT = "reasoning_effort"
         private const val KEY_WEB_SEARCH = "web_search"
         private const val KEY_MCP_SKILLS = "mcp_skills"
+        private const val KEY_ONBOARDING_DISMISSED = "onboarding_dismissed"
         private const val KEY_SYSTEM_PROMPT = "system_prompt"
     }
 }

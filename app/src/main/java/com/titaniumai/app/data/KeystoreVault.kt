@@ -21,6 +21,10 @@ class KeystoreVault(context: Context) {
 
     fun hasApiKey(provider: ProviderId): Boolean = getApiKey(provider).isNotBlank()
 
+    fun hasAnyApiKey(): Boolean =
+        ProviderId.entries.any { it.requiresApiKey && hasApiKey(it) } ||
+            getBaseUrl(ProviderId.OLLAMA).isNotBlank()
+
     fun saveGitHubToken(token: String) {
         saveSecret(KEY_GITHUB_PAT, token)
     }
@@ -28,6 +32,18 @@ class KeystoreVault(context: Context) {
     fun getGitHubToken(): String = getSecret(KEY_GITHUB_PAT)
 
     fun hasGitHubToken(): Boolean = getGitHubToken().isNotBlank()
+
+    fun saveMcpToken(serverId: String, token: String) {
+        saveSecret(mcpTokenPref(serverId), token)
+    }
+
+    fun getMcpToken(serverId: String): String = getSecret(mcpTokenPref(serverId))
+
+    fun hasMcpToken(serverId: String): Boolean = getMcpToken(serverId).isNotBlank()
+
+    fun deleteMcpToken(serverId: String) {
+        prefs.edit().remove(mcpTokenPref(serverId)).apply()
+    }
 
     fun saveBaseUrl(provider: ProviderId, baseUrl: String) {
         val clean = baseUrl.trim().trimEnd('/')
@@ -99,6 +115,7 @@ class KeystoreVault(context: Context) {
 
     private fun keyPref(provider: ProviderId) = "api_key_${provider.name}"
     private fun urlPref(provider: ProviderId) = "base_url_${provider.name}"
+    private fun mcpTokenPref(serverId: String) = "mcp_token_$serverId"
 
     companion object {
         private const val PREFS_NAME = "titanium_keystore_vault"

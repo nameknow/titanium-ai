@@ -39,10 +39,12 @@ import com.titaniumai.app.ui.LocalTitaniumPalette
 internal fun AttachmentTile(
     label: String,
     icon: ImageVector,
+    enabledVisual: Boolean = true,
     modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
     val palette = LocalTitaniumPalette.current
+    val contentTint = if (enabledVisual) palette.onBackground else palette.onSurfaceVariant.copy(alpha = 0.55f)
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
@@ -55,14 +57,14 @@ internal fun AttachmentTile(
         Icon(
             imageVector = icon,
             contentDescription = label,
-            tint = palette.onBackground,
+            tint = contentTint,
             modifier = Modifier.size(22.dp)
         )
         Spacer(modifier = Modifier.height(6.dp))
         Text(
             text = label,
             style = MaterialTheme.typography.bodyMedium,
-            color = palette.onBackground
+            color = contentTint
         )
     }
 }

@@ -1,5 +1,6 @@
 package com.titaniumai.app.data
 
+import kotlinx.serialization.Serializable
 import java.util.UUID
 
 enum class ThemeMode(val label: String) {
@@ -96,7 +97,7 @@ enum class ProviderId(
     ),
     OLLAMA(
         displayName = "Ollama (Yerel)",
-        defaultBaseUrl = "http://10.0.2.2:11434/v1",
+        defaultBaseUrl = "",
         format = ApiFormat.OPENAI_COMPAT,
         keyHint = "İsteğe bağlı (yerel)",
         requiresApiKey = false
@@ -116,7 +117,8 @@ data class ModelSpec(
     val supportsReasoning: Boolean = true,
     val supportsVision: Boolean = true,
     val isCustom: Boolean = false,
-    val badge: String = ""
+    val badge: String = "",
+    val contextWindow: Int = 128_000
 )
 
 enum class MessageRole {
@@ -134,7 +136,21 @@ data class AttachmentItem(
     val name: String,
     val mimeType: String,
     val base64Data: String? = null,
-    val textContent: String? = null
+    val textContent: String? = null,
+    val filePath: String? = null
+) {
+    val isImage: Boolean get() = mimeType.startsWith("image/", ignoreCase = true)
+
+    fun toStored(): StoredAttachment? = filePath?.takeIf { it.isNotBlank() }?.let {
+        StoredAttachment(name = name, mimeType = mimeType, filePath = it)
+    }
+}
+
+@Serializable
+data class StoredAttachment(
+    val name: String,
+    val mimeType: String,
+    val filePath: String
 )
 
 data class ChatMessage(
@@ -148,9 +164,15 @@ data class ChatMessage(
     val searchSourceCount: Int = 0,
     val activePhase: ProcessPhase = ProcessPhase.IDLE,
     val attachmentNames: List<String> = emptyList(),
+    val attachments: List<StoredAttachment> = emptyList(),
     val modelName: String = "",
     val createdAt: Long = System.currentTimeMillis(),
-    val isError: Boolean = false
+    val isError: Boolean = false,
+    val isInterrupted: Boolean = false,
+    val errorMessage: String = "",
+    val inputTokens: Int = 0,
+    val outputTokens: Int = 0,
+    val contextOptimized: Boolean = false
 )
 
 data class ChatSession(
@@ -164,7 +186,8 @@ data class McpServerConfig(
     val id: String = UUID.randomUUID().toString(),
     val name: String,
     val endpointUrl: String,
-    val enabled: Boolean = true
+    val enabled: Boolean = true,
+    val discoveredToolCount: Int = 0
 )
 
 data class SkillItem(
@@ -181,6 +204,7 @@ data class AppSettings(
     val reasoningEffort: ReasoningEffort = ReasoningEffort.MEDIUM,
     val webSearchEnabled: Boolean = false,
     val mcpSkillsEnabled: Boolean = true,
+    val onboardingDismissed: Boolean = false,
     val systemPrompt: String = "Sen Titanium AI adında keskin mantıklı, doğrudan ve yardımcı bir asistansın. Gereksiz dolgu cümlelerinden kaçın, temiz Markdown kullan."
 )
 
@@ -196,54 +220,57 @@ enum class AppScreen(val title: String) {
 object DefaultCatalog {
     val models: List<ModelSpec> = listOf(
         // OpenRouter — Aralık 2026 Amiral Gemisi, Dengeli, F/P ve Ücretsiz
-        ModelSpec("anthropic/claude-opus-5.6", "Claude Opus 5.6", ProviderId.OPENROUTER, true, true, badge = "Amiral"),
-        ModelSpec("anthropic/claude-sonnet-5.6", "Claude Sonnet 5.6", ProviderId.OPENROUTER, true, true, badge = "Dengeli"),
-        ModelSpec("anthropic/claude-haiku-5.5", "Claude Haiku 5.5", ProviderId.OPENROUTER, true, true, badge = "Hızlı F/P"),
-        ModelSpec("google/gemini-4-neon", "Gemini 4 Neon", ProviderId.OPENROUTER, true, true, badge = "Amiral"),
-        ModelSpec("google/gemini-helium", "Gemini Helium", ProviderId.OPENROUTER, true, true, badge = "1M"),
-        ModelSpec("google/gemini-3.8-flash", "Gemini 3.8 Flash", ProviderId.OPENROUTER, true, true, badge = "F/P"),
-        ModelSpec("openai/gpt-6.3-astra", "GPT-6.3 Astra", ProviderId.OPENROUTER, true, true, badge = "Amiral"),
-        ModelSpec("openai/gpt-6.2-sol", "GPT-6.2 Sol", ProviderId.OPENROUTER, true, true, badge = "Kod"),
-        ModelSpec("openai/gpt-6.1-terra", "GPT-6.1 Terra", ProviderId.OPENROUTER, true, true, badge = "F/P"),
-        ModelSpec("deepseek/deepseek-v4.1-flash", "DeepSeek V4.1 Flash", ProviderId.OPENROUTER, true, true, badge = "En İyi F/P"),
-        ModelSpec("x-ai/grok-4.7", "Grok 4.7", ProviderId.OPENROUTER, true, true, badge = "Amiral"),
-        ModelSpec("mistralai/mistral-5-flash", "Mistral 5 Flash", ProviderId.OPENROUTER, true, true, badge = "F/P"),
-        ModelSpec("moonshotai/kimi-k3.2-flash", "Kimi K3.2 Flash", ProviderId.OPENROUTER, true, true, badge = "1M"),
-        ModelSpec("z-ai/glm-5.4", "GLM 5.4", ProviderId.OPENROUTER, true, true, badge = "F/P"),
-        ModelSpec("qwen/qwen4-max", "Qwen4 Max", ProviderId.OPENROUTER, true, true, badge = "Amiral"),
-        ModelSpec("minimax/minimax-m4", "MiniMax M4", ProviderId.OPENROUTER, true, true, badge = "1M"),
-        ModelSpec("openai/gpt-oss-120b", "GPT-OSS 120B", ProviderId.OPENROUTER, true, false, badge = "Çok Hızlı"),
-        ModelSpec("nvidia/nemotron-3.5-super-vl:free", "Nemotron 3.5 Super VL", ProviderId.OPENROUTER, true, true, badge = "Ücretsiz"),
-        ModelSpec("z-ai/glm-5.3:free", "GLM 5.3", ProviderId.OPENROUTER, true, false, badge = "Ücretsiz"),
+        ModelSpec("anthropic/claude-opus-5.6", "Claude Opus 5.6", ProviderId.OPENROUTER, true, true, badge = "Amiral", contextWindow = 200_000),
+        ModelSpec("anthropic/claude-sonnet-5.6", "Claude Sonnet 5.6", ProviderId.OPENROUTER, true, true, badge = "Dengeli", contextWindow = 200_000),
+        ModelSpec("anthropic/claude-haiku-5.5", "Claude Haiku 5.5", ProviderId.OPENROUTER, true, true, badge = "Hızlı F/P", contextWindow = 200_000),
+        ModelSpec("google/gemini-4-neon", "Gemini 4 Neon", ProviderId.OPENROUTER, true, true, badge = "Amiral", contextWindow = 1_000_000),
+        ModelSpec("google/gemini-helium", "Gemini Helium", ProviderId.OPENROUTER, true, true, badge = "1M", contextWindow = 1_000_000),
+        ModelSpec("google/gemini-3.8-flash", "Gemini 3.8 Flash", ProviderId.OPENROUTER, true, true, badge = "F/P", contextWindow = 1_000_000),
+        ModelSpec("openai/gpt-6.3-astra", "GPT-6.3 Astra", ProviderId.OPENROUTER, true, true, badge = "Amiral", contextWindow = 256_000),
+        ModelSpec("openai/gpt-6.2-sol", "GPT-6.2 Sol", ProviderId.OPENROUTER, true, true, badge = "Kod", contextWindow = 256_000),
+        ModelSpec("openai/gpt-6.1-terra", "GPT-6.1 Terra", ProviderId.OPENROUTER, true, true, badge = "F/P", contextWindow = 128_000),
+        ModelSpec("deepseek/deepseek-v4.1-flash", "DeepSeek V4.1 Flash", ProviderId.OPENROUTER, true, true, badge = "En İyi F/P", contextWindow = 128_000),
+        ModelSpec("x-ai/grok-4.7", "Grok 4.7", ProviderId.OPENROUTER, true, true, badge = "Amiral", contextWindow = 256_000),
+        ModelSpec("mistralai/mistral-5-flash", "Mistral 5 Flash", ProviderId.OPENROUTER, true, true, badge = "F/P", contextWindow = 128_000),
+        ModelSpec("moonshotai/kimi-k3.2-flash", "Kimi K3.2 Flash", ProviderId.OPENROUTER, true, true, badge = "1M", contextWindow = 1_000_000),
+        ModelSpec("z-ai/glm-5.4", "GLM 5.4", ProviderId.OPENROUTER, true, true, badge = "F/P", contextWindow = 128_000),
+        ModelSpec("qwen/qwen4-max", "Qwen4 Max", ProviderId.OPENROUTER, true, true, badge = "Amiral", contextWindow = 256_000),
+        ModelSpec("minimax/minimax-m4", "MiniMax M4", ProviderId.OPENROUTER, true, true, badge = "1M", contextWindow = 1_000_000),
+        ModelSpec("openai/gpt-oss-120b", "GPT-OSS 120B", ProviderId.OPENROUTER, true, false, badge = "Çok Hızlı", contextWindow = 128_000),
+        ModelSpec("nvidia/nemotron-3.5-super-vl:free", "Nemotron 3.5 Super VL", ProviderId.OPENROUTER, true, true, badge = "Ücretsiz", contextWindow = 128_000),
+        ModelSpec("z-ai/glm-5.3:free", "GLM 5.3", ProviderId.OPENROUTER, true, false, badge = "Ücretsiz", contextWindow = 128_000),
 
         // Google Gemini (Direct)
-        ModelSpec("gemini-4-neon", "Gemini 4 Neon", ProviderId.GEMINI, true, true, badge = "Amiral"),
-        ModelSpec("gemini-4-carbon", "Gemini 4 Carbon", ProviderId.GEMINI, true, true, badge = "Amiral"),
-        ModelSpec("gemini-helium", "Gemini Helium", ProviderId.GEMINI, true, true, badge = "1M"),
-        ModelSpec("gemini-3.8-flash", "Gemini 3.8 Flash", ProviderId.GEMINI, true, true, badge = "F/P"),
-        ModelSpec("gemini-3.5-flash-lite", "Gemini 3.5 Flash-Lite", ProviderId.GEMINI, false, true, badge = "Ultra F/P"),
+        ModelSpec("gemini-4-neon", "Gemini 4 Neon", ProviderId.GEMINI, true, true, badge = "Amiral", contextWindow = 1_000_000),
+        ModelSpec("gemini-4-carbon", "Gemini 4 Carbon", ProviderId.GEMINI, true, true, badge = "Amiral", contextWindow = 1_000_000),
+        ModelSpec("gemini-helium", "Gemini Helium", ProviderId.GEMINI, true, true, badge = "1M", contextWindow = 1_000_000),
+        ModelSpec("gemini-3.8-flash", "Gemini 3.8 Flash", ProviderId.GEMINI, true, true, badge = "F/P", contextWindow = 1_000_000),
+        ModelSpec("gemini-3.5-flash-lite", "Gemini 3.5 Flash-Lite", ProviderId.GEMINI, false, true, badge = "Ultra F/P", contextWindow = 1_000_000),
 
         // Anthropic (Direct)
-        ModelSpec("claude-fable-5-2", "Claude Fable 5.2", ProviderId.ANTHROPIC, true, true, badge = "Derin"),
-        ModelSpec("claude-opus-5-6", "Claude Opus 5.6", ProviderId.ANTHROPIC, true, true, badge = "Amiral"),
-        ModelSpec("claude-sonnet-5-6", "Claude Sonnet 5.6", ProviderId.ANTHROPIC, true, true, badge = "Dengeli"),
-        ModelSpec("claude-haiku-5-5", "Claude Haiku 5.5", ProviderId.ANTHROPIC, true, true, badge = "Hızlı F/P"),
+        ModelSpec("claude-fable-5-2", "Claude Fable 5.2", ProviderId.ANTHROPIC, true, true, badge = "Derin", contextWindow = 200_000),
+        ModelSpec("claude-opus-5-6", "Claude Opus 5.6", ProviderId.ANTHROPIC, true, true, badge = "Amiral", contextWindow = 200_000),
+        ModelSpec("claude-sonnet-5-6", "Claude Sonnet 5.6", ProviderId.ANTHROPIC, true, true, badge = "Dengeli", contextWindow = 200_000),
+        ModelSpec("claude-haiku-5-5", "Claude Haiku 5.5", ProviderId.ANTHROPIC, true, true, badge = "Hızlı F/P", contextWindow = 200_000),
 
         // OpenAI (Direct)
-        ModelSpec("gpt-6.3-astra", "GPT-6.3 Astra", ProviderId.OPENAI, true, true, badge = "Amiral"),
-        ModelSpec("gpt-6.2-sol", "GPT-6.2 Sol", ProviderId.OPENAI, true, true, badge = "Kod"),
-        ModelSpec("gpt-6.1-terra", "GPT-6.1 Terra", ProviderId.OPENAI, true, true, badge = "F/P"),
+        ModelSpec("gpt-6.3-astra", "GPT-6.3 Astra", ProviderId.OPENAI, true, true, badge = "Amiral", contextWindow = 256_000),
+        ModelSpec("gpt-6.2-sol", "GPT-6.2 Sol", ProviderId.OPENAI, true, true, badge = "Kod", contextWindow = 256_000),
+        ModelSpec("gpt-6.1-terra", "GPT-6.1 Terra", ProviderId.OPENAI, true, true, badge = "F/P", contextWindow = 128_000),
 
         // DeepSeek (Direct)
-        ModelSpec("deepseek-flash", "DeepSeek V4.1 Flash", ProviderId.DEEPSEEK, true, true, badge = "En İyi F/P"),
-        ModelSpec("deepseek-v4-pro", "DeepSeek V4 Pro", ProviderId.DEEPSEEK, true, true, badge = "Amiral"),
+        ModelSpec("deepseek-flash", "DeepSeek V4.1 Flash", ProviderId.DEEPSEEK, true, true, badge = "En İyi F/P", contextWindow = 128_000),
+        ModelSpec("deepseek-v4-pro", "DeepSeek V4 Pro", ProviderId.DEEPSEEK, true, true, badge = "Amiral", contextWindow = 128_000),
 
         // xAI (Direct)
-        ModelSpec("grok-4.7", "Grok 4.7", ProviderId.XAI, true, true, badge = "Amiral"),
+        ModelSpec("grok-4.7", "Grok 4.7", ProviderId.XAI, true, true, badge = "Amiral", contextWindow = 256_000),
 
         // Groq / Mistral / Ollama
-        ModelSpec("openai/gpt-oss-120b", "GPT-OSS 120B (Groq)", ProviderId.GROQ, true, false, badge = "Hızlı"),
-        ModelSpec("mistral-5-flash", "Mistral 5 Flash", ProviderId.MISTRAL, true, true, badge = "F/P"),
-        ModelSpec("qwen3.8:27b", "Qwen 3.8 27B (Yerel)", ProviderId.OLLAMA, true, false, badge = "Yerel")
+        ModelSpec("openai/gpt-oss-120b", "GPT-OSS 120B (Groq)", ProviderId.GROQ, true, false, badge = "Hızlı", contextWindow = 128_000),
+        ModelSpec("mistral-5-flash", "Mistral 5 Flash", ProviderId.MISTRAL, true, true, badge = "F/P", contextWindow = 128_000),
+        ModelSpec("qwen3.8:27b", "Qwen 3.8 27B (Yerel)", ProviderId.OLLAMA, true, false, badge = "Yerel", contextWindow = 64_000)
     )
+
+    fun defaultModelForProvider(provider: ProviderId): ModelSpec =
+        models.firstOrNull { it.provider == provider } ?: models.first()
 }

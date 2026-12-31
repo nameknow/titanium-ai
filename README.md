@@ -2,19 +2,26 @@
 
 Sade, hızlı ve çoklu-model destekli Android AI uygulaması (**Kotlin + Jetpack Compose**).
 
-## Özellikler
+## v3.0.0 Özellikleri
 
-- **Çift Tema:** Sıcak kömür koyu (`#141413`), sıcak kâğıt açık (`#FAF8F5`) ve sistem modu.
-- **Çerçevesiz Markdown Sohbet:** Başlıklar, listeler, alıntılar, tablolar ve tek tıkla kopyalanabilir kod blokları.
-- **Kutusuz `Düşünüyor... >` / `Araştırılıyor... >`:** Doğrudan yanıtın üstünde satır içi açılır-kapanır akıl yürütme ve web arama izi.
-- **Yarıya Bölünmüş Sol Menü (`≡`):** Üstte sayfalar (`Modeller`, `API`, `MCP & Skills`, `Ayarlar`), altta aranabilir sohbet geçmişi.
-- **Tek `+` Kontrol Paneli:** Görsel/Kamera/Dosya ekleme, model seçimi, düşünme eforu (`Kapalı / Düşük / Orta / Yüksek`), Web Araması ve MCP & Skills anahtarları.
-- **Şifreli BYOK API Kasası:** Android Keystore (`AES-256-GCM`) ile OpenRouter, Google Gemini, OpenAI, Anthropic, DeepSeek, Groq ve özel sağlayıcı desteği.
+- **Çift Tema:** Sıcak kömür koyu (`#141413`), sıcak kâğıt açık (`#FAF8F5`) ve sistem modu; çerçevesiz (borderless) Markdown akışı.
+- **Kutusuz `Düşünüyor... >` / `Araştırılıyor... >`:** Akıl yürütme, web araması, GitHub inceleme ve MCP araç adımlarını doğrudan yanıtın üstünde satır içi gösterir.
+- **Streaming Kısmi Yanıt Koruması:** Bağlantı kesildiğinde veya durdurulduğunda biriken metin silinmez; doğrudan **Devam et** veya **Yeniden dene** aksiyonları sunulur.
+- **Güvenli Ek İşleme ve Vision Kontrolü:** Görseller belleği şişirmeden en uzun kenar `1536 px` ve `%85` JPEG olarak küçültülür, `> 5 MB` ve ikili (PDF/ZIP/binary) dosyalar açık uyarı ile reddedilir, ekler takip turlarında da modele aktarılır ve `supportsVision == false` modellerde görsel engellenir.
+- **Gerçek Tool-Calling ve Streamable HTTP MCP:** OpenAI, Gemini ve Anthropic protokolleri üzerinden çok adımlı (`maxSteps = 6`) araç çağrısı, gerçek JSON-RPC 2.0 MCP istemcisi (`initialize`, `tools/list`, `tools/call`, şifreli Bearer Token) ve dahili `web_search`, `github_repo_tree`, `github_read_file` araçları.
+- **Bağlam Penceresi ve Token Takibi:** Model bağlam sınırının `%80`'i aşıldığında otomatik bağlam optimizasyonu ve yanıt altı giriş/çıkış token gösterimi.
+- **Şifreli BYOK Kasası ve Bağlantı Testi:** Android Keystore (`AES-256-GCM`) ile tüm sağlayıcı anahtarları, GitHub PAT ve MCP token'ları cihazda şifrelenir; her sağlayıcı kartında canlı bağlantı testi ve ilk açılış kurulum rehberi bulunur.
+- **Tam Metin Arama (FTS5) ve Dışa Aktarma:** Sol çekmecedeki arama çubuğu hem sohbet başlıklarında hem mesaj içeriklerinde arama yapar; sohbetler Markdown veya JSON olarak paylaşılabilir.
+- **Ağ ve Yedekleme Güvenliği:** `android:allowBackup="false"` ve genel internette HTTPS zorunlu kılan `network_security_config.xml` (yalnızca yerel ağ / mDNS cleartext izni).
 
-## GitHub Actions ile APK Derleme
+## Derleme ve Doğrulama
 
-GitHub MCP token'ı güvenlik gereği `.github/workflows/` klasörüne doğrudan yazamadığı için hazır iş akışı [`docs/build-apk.yml`](docs/build-apk.yml) konumuna eklendi.
+```bash
+gradle testDebugUnitTest lintDebug assembleDebug --no-daemon
+```
 
-1. GitHub arayüzünde `docs/build-apk.yml` dosyasını açıp **Edit** butonuna basın ve dosya yolunu `.github/workflows/build-apk.yml` olarak değiştirip commit edin.
-2. **Actions** sekmesinden `Build Titanium AI APK` otomatik başlar (veya **Run workflow** ile manuel tetikleyebilirsiniz).
-3. Derleme bitince **Releases** sayfasından doğrudan `titanium-ai-debug.apk` dosyasını telefonunuza indirip kurabilirsiniz.
+GitHub Actions iş akışı [`.github/workflows/build-apk.yml`](.github/workflows/build-apk.yml) üzerinde çalışır; birim testleri (`testDebugUnitTest`) ve lint (`lintDebug`) geçmeden APK üretmez.
+
+## Lisans
+
+Bu proje [MIT Lisansı](LICENSE) altında lisanslanmıştır.

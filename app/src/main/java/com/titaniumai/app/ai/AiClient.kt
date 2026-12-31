@@ -38,7 +38,7 @@ class AiClient(private val vault: KeystoreVault) {
         history: List<ChatMessage>,
         systemPrompt: String,
         effort: ReasoningEffort,
-        attachments: List<AttachmentItem>,
+        attachmentsByMessageId: Map<String, List<AttachmentItem>>,
         onChunk: (StreamChunk) -> Unit
     ) = withContext(Dispatchers.IO) {
         val apiKey = vault.getApiKey(model.provider)
@@ -48,11 +48,16 @@ class AiClient(private val vault: KeystoreVault) {
             )
         }
         val baseUrl = vault.getBaseUrl(model.provider).trimEnd('/')
+        if (baseUrl.isBlank()) {
+            throw IllegalStateException(
+                "${model.provider.displayName} için Base URL ayarlanmamış. API ekranından yerel sunucu adresinizi girin."
+            )
+        }
 
         when (model.provider.format) {
-            ApiFormat.OPENAI_COMPAT -> streamOpenAiCompat(baseUrl, apiKey, model, history, systemPrompt, effort, attachments, onChunk)
-            ApiFormat.GEMINI -> streamGemini(baseUrl, apiKey, model, history, systemPrompt, effort, attachments, onChunk)
-            ApiFormat.ANTHROPIC -> streamAnthropic(baseUrl, apiKey, model, history, systemPrompt, effort, attachments, onChunk)
+            ApiFormat.OPENAI_COMPAT -> streamOpenAiCompat(baseUrl, apiKey, model, history, systemPrompt, effort, attachmentsByMessageId, onChunk)
+            ApiFormat.GEMINI -> streamGemini(baseUrl, apiKey, model, history, systemPrompt, effort, attachmentsByMessageId, onChunk)
+            ApiFormat.ANTHROPIC -> streamAnthropic(baseUrl, apiKey, model, history, systemPrompt, effort, attachmentsByMessageId, onChunk)
         }
     }
 
@@ -66,7 +71,7 @@ class AiClient(private val vault: KeystoreVault) {
         history: List<ChatMessage>,
         systemPrompt: String,
         effort: ReasoningEffort,
-        attachments: List<AttachmentItem>,
+        attachmentsByMessageId: Map<String, List<AttachmentItem>>,
         onChunk: (StreamChunk) -> Unit
     ) {
         val endpoint = if (baseUrl.endsWith("/chat/completions")) baseUrl else "$baseUrl/chat/completions"
@@ -76,7 +81,7 @@ class AiClient(private val vault: KeystoreVault) {
             if (model.supportsReasoning && effort.apiValue != null && model.provider != ProviderId.GROQ) {
                 put("reasoning_effort", effort.apiValue)
             }
-            put("messages", buildOpenAiMessages(history, systemPrompt, attachments))
+            put("messages", buildOpenAiMessages(model, history, systemPrompt, attachmentsByMessageId))
         }.toString()
 
         val conn = openPost(endpoint, body) {
@@ -98,9 +103,10 @@ class AiClient(private val vault: KeystoreVault) {
     }
 
     private fun buildOpenAiMessages(
+        model: ModelSpec,
         history: List<ChatMessage>,
         systemPrompt: String,
-        attachments: List<AttachmentItem>
+        attachmentsByMessageId: Map<String, List<AttachmentItem>>
     ): JsonArray = buildJsonArray {
         if (systemPrompt.isNotBlank()) {
             add(buildJsonObject {
@@ -108,13 +114,19 @@ class AiClient(private val vault: KeystoreVault) {
                 put("content", systemPrompt)
             })
         }
-        history.forEachIndexed { idx, msg ->
+        history.forEach { msg ->
             val role = if (msg.role == MessageRole.USER) "user" else "assistant"
-            val isLastUser = idx == history.lastIndex && msg.role == MessageRole.USER && attachments.isNotEmpty()
-            if (!isLastUser) {
+            val msgAttachments = attachmentsByMessageId[msg.id].orEmpty()
+            val images = if (model.supportsVision) {
+                msgAttachments.filter { it.isImage && !it.base64Data.isNullOrBlank() }
+            } else {
+                emptyList()
+            }
+            val textWithFiles = appendTextAttachments(msg.content, msgAttachments)
+            if (images.isEmpty()) {
                 add(buildJsonObject {
                     put("role", role)
-                    put("content", msg.content)
+                    put("content", textWithFiles)
                 })
             } else {
                 add(buildJsonObject {
@@ -122,9 +134,9 @@ class AiClient(private val vault: KeystoreVault) {
                     put("content", buildJsonArray {
                         add(buildJsonObject {
                             put("type", "text")
-                            put("text", appendTextAttachments(msg.content, attachments))
+                            put("text", textWithFiles)
                         })
-                        attachments.filter { it.mimeType.startsWith("image/") && it.base64Data != null }.forEach { img ->
+                        images.forEach { img ->
                             add(buildJsonObject {
                                 put("type", "image_url")
                                 put("image_url", buildJsonObject {
@@ -145,7 +157,7 @@ class AiClient(private val vault: KeystoreVault) {
         history: List<ChatMessage>,
         systemPrompt: String,
         effort: ReasoningEffort,
-        attachments: List<AttachmentItem>,
+        attachmentsByMessageId: Map<String, List<AttachmentItem>>,
         onChunk: (StreamChunk) -> Unit
     ) {
         val modelPath = if (model.id.startsWith("models/")) model.id else "models/${model.id}"
@@ -173,16 +185,15 @@ class AiClient(private val vault: KeystoreVault) {
                 })
             }
             put("contents", buildJsonArray {
-                history.forEachIndexed { idx, msg ->
+                history.forEach { msg ->
                     val role = if (msg.role == MessageRole.USER) "user" else "model"
-                    val isLastUser = idx == history.lastIndex && msg.role == MessageRole.USER
+                    val msgAttachments = attachmentsByMessageId[msg.id].orEmpty()
                     add(buildJsonObject {
                         put("role", role)
                         put("parts", buildJsonArray {
-                            val text = if (isLastUser) appendTextAttachments(msg.content, attachments) else msg.content
-                            add(buildJsonObject { put("text", text) })
-                            if (isLastUser) {
-                                attachments.filter { it.mimeType.startsWith("image/") && it.base64Data != null }.forEach { img ->
+                            add(buildJsonObject { put("text", appendTextAttachments(msg.content, msgAttachments)) })
+                            if (model.supportsVision) {
+                                msgAttachments.filter { it.isImage && !it.base64Data.isNullOrBlank() }.forEach { img ->
                                     add(buildJsonObject {
                                         put("inlineData", buildJsonObject {
                                             put("mimeType", img.mimeType)
@@ -219,7 +230,7 @@ class AiClient(private val vault: KeystoreVault) {
         history: List<ChatMessage>,
         systemPrompt: String,
         effort: ReasoningEffort,
-        attachments: List<AttachmentItem>,
+        attachmentsByMessageId: Map<String, List<AttachmentItem>>,
         onChunk: (StreamChunk) -> Unit
     ) {
         val endpoint = "$baseUrl/messages"
@@ -241,13 +252,25 @@ class AiClient(private val vault: KeystoreVault) {
                 })
             }
             put("messages", buildJsonArray {
-                history.forEachIndexed { idx, msg ->
+                history.forEach { msg ->
                     val role = if (msg.role == MessageRole.USER) "user" else "assistant"
-                    val isLastUser = idx == history.lastIndex && msg.role == MessageRole.USER
-                    val text = if (isLastUser) appendTextAttachments(msg.content, attachments) else msg.content
+                    val msgAtt = attachmentsByMessageId[msg.id].orEmpty()
+                    val text = appendTextAttachments(msg.content, msgAtt)
+                    val imgs = if (model.supportsVision) msgAtt.filter { it.isImage && !it.base64Data.isNullOrBlank() } else emptyList()
                     add(buildJsonObject {
                         put("role", role)
-                        put("content", text)
+                        if (imgs.isEmpty()) put("content", text)
+                        else put("content", buildJsonArray {
+                            imgs.forEach { img ->
+                                add(buildJsonObject {
+                                    put("type", "image")
+                                    put("source", buildJsonObject {
+                                        put("type", "base64"); put("media_type", img.mimeType); put("data", img.base64Data ?: "")
+                                    })
+                                })
+                            }
+                            add(buildJsonObject { put("type", "text"); put("text", text) })
+                        })
                     })
                 }
             })
@@ -280,11 +303,7 @@ class AiClient(private val vault: KeystoreVault) {
         }
     }
 
-    private fun openPost(
-        endpoint: String,
-        body: String,
-        configure: HttpURLConnection.() -> Unit
-    ): HttpURLConnection {
+    private fun openPost(endpoint: String, body: String, configure: HttpURLConnection.() -> Unit): HttpURLConnection {
         val conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
             requestMethod = "POST"
             doOutput = true
@@ -296,9 +315,7 @@ class AiClient(private val vault: KeystoreVault) {
         }
         conn.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
         if (conn.responseCode !in 200..299) {
-            val err = runCatching {
-                conn.errorStream?.bufferedReader(Charsets.UTF_8)?.readText()
-            }.getOrNull().orEmpty()
+            val err = runCatching { conn.errorStream?.bufferedReader(Charsets.UTF_8)?.readText() }.getOrNull().orEmpty()
             conn.disconnect()
             val message = parseErrorMessage(err).ifBlank { "HTTP ${conn.responseCode} hatası alındı." }
             throw IllegalStateException(message)

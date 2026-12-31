@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
@@ -20,27 +21,34 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Menu
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
+import com.titaniumai.app.ai.ConnectionTestResult
+import com.titaniumai.app.ai.ModelDiscoveryClient
 import com.titaniumai.app.components.BrandIcon
 import com.titaniumai.app.components.BrandKey
 import com.titaniumai.app.components.resolveProviderBrand
 import com.titaniumai.app.data.KeystoreVault
 import com.titaniumai.app.data.ProviderId
 import com.titaniumai.app.ui.LocalTitaniumPalette
+import kotlinx.coroutines.launch
 
 @Composable
 fun ApiScreen(
@@ -62,7 +70,7 @@ fun ApiScreen(
                 .fillMaxWidth()
                 .padding(horizontal = 8.dp, vertical = 6.dp)
         ) {
-            IconButton(onClick = onOpenDrawer) {
+            IconButton(onClick = onOpenDrawer, modifier = Modifier.size(48.dp)) {
                 Icon(Icons.Rounded.Menu, contentDescription = "Menü", tint = palette.onBackground)
             }
             Text(
@@ -158,17 +166,22 @@ private fun GitHubTokenCard(vault: KeystoreVault) {
 @Composable
 private fun ProviderKeyCard(provider: ProviderId, vault: KeystoreVault) {
     val palette = LocalTitaniumPalette.current
+    val scope = rememberCoroutineScope()
     var apiKey by remember(provider) { mutableStateOf(vault.getApiKey(provider)) }
     var baseUrl by remember(provider) { mutableStateOf(vault.getBaseUrl(provider)) }
     var savedNote by remember(provider) {
         mutableStateOf(
             when {
-                !provider.requiresApiKey -> "Yerel"
+                !provider.requiresApiKey -> if (baseUrl.isNotBlank()) "Yerel" else "URL gerekli"
                 vault.hasApiKey(provider) -> "Kayıtlı"
                 else -> "Boş"
             }
         )
     }
+    var testing by remember(provider) { mutableStateOf(false) }
+    var testResult by remember(provider) { mutableStateOf<ConnectionTestResult?>(null) }
+
+    val successColor = if (palette.isDark) Color(0xFF81C784) else Color(0xFF2E7D32)
 
     Column(
         modifier = Modifier
@@ -215,26 +228,83 @@ private fun ProviderKeyCard(provider: ProviderId, vault: KeystoreVault) {
             value = baseUrl,
             onValueChange = { baseUrl = it },
             label = { Text("Base URL") },
+            placeholder = {
+                if (provider == ProviderId.OLLAMA) {
+                    Text("http://192.168.1.x:11434/v1")
+                }
+            },
+            supportingText = if (provider == ProviderId.OLLAMA) {
+                {
+                    Text(
+                        text = "Yerel ağda http://bilgisayar.local:11434/v1 veya LAN adresinizi girin.",
+                        style = MaterialTheme.typography.labelMedium
+                    )
+                }
+            } else {
+                null
+            },
             singleLine = true,
             modifier = Modifier.fillMaxWidth()
         )
 
+        testResult?.let { res ->
+            Spacer(modifier = Modifier.height(8.dp))
+            Text(
+                text = res.message,
+                style = MaterialTheme.typography.labelMedium,
+                color = if (res.success) successColor else palette.errorText
+            )
+        }
+
         Spacer(modifier = Modifier.height(12.dp))
 
-        Button(
-            onClick = {
-                vault.saveApiKey(provider, apiKey)
-                vault.saveBaseUrl(provider, baseUrl)
-                savedNote = if (apiKey.isNotBlank()) "Kaydedildi" else if (!provider.requiresApiKey) "Yerel" else "Temizlendi"
-            },
-            colors = ButtonDefaults.buttonColors(
-                containerColor = palette.primaryAction,
-                contentColor = palette.onPrimaryAction
-            ),
-            shape = RoundedCornerShape(12.dp),
-            modifier = Modifier.align(Alignment.End)
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.End),
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.fillMaxWidth()
         ) {
-            Text("Kaydet")
+            OutlinedButton(
+                enabled = !testing,
+                onClick = {
+                    testing = true
+                    testResult = null
+                    scope.launch {
+                        testResult = ModelDiscoveryClient.testConnection(
+                            vault = vault,
+                            provider = provider,
+                            apiKeyOverride = apiKey,
+                            baseUrlOverride = baseUrl
+                        )
+                        testing = false
+                    }
+                },
+                shape = RoundedCornerShape(12.dp)
+            ) {
+                if (testing) {
+                    CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                    Spacer(modifier = Modifier.width(8.dp))
+                }
+                Text("Bağlantıyı Test Et", color = palette.onBackground)
+            }
+
+            Button(
+                onClick = {
+                    vault.saveApiKey(provider, apiKey)
+                    vault.saveBaseUrl(provider, baseUrl)
+                    savedNote = when {
+                        !provider.requiresApiKey -> if (baseUrl.isNotBlank()) "Kaydedildi" else "URL gerekli"
+                        apiKey.isNotBlank() -> "Kaydedildi"
+                        else -> "Temizlendi"
+                    }
+                },
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = palette.primaryAction,
+                    contentColor = palette.onPrimaryAction
+                ),
+                shape = RoundedCornerShape(12.dp)
+            ) {
+                Text("Kaydet")
+            }
         }
     }
 }
