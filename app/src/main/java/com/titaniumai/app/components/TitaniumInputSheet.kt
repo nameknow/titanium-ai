@@ -1,6 +1,7 @@
 package com.titaniumai.app.components
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -10,12 +11,14 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
@@ -41,11 +44,16 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.titaniumai.app.ui.LocalTitaniumPalette
+import com.titaniumai.app.ui.titaniumCardBorder
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -111,6 +119,7 @@ fun TitaniumTextField(
 ) {
     val palette = LocalTitaniumPalette.current
     var revealSecret by remember { mutableStateOf(false) }
+    val fieldShape = RoundedCornerShape(14.dp)
 
     Column(verticalArrangement = Arrangement.spacedBy(6.dp), modifier = modifier.fillMaxWidth()) {
         Text(
@@ -122,13 +131,18 @@ fun TitaniumTextField(
             verticalAlignment = if (singleLine) Alignment.CenterVertically else Alignment.Top,
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(14.dp))
+                .heightIn(min = 48.dp)
+                .clip(fieldShape)
                 .background(palette.surfaceContainerHigh)
+                .then(
+                    if (isError) Modifier.border(1.dp, palette.errorText, fieldShape)
+                    else Modifier.titaniumCardBorder(palette, fieldShape)
+                )
                 .padding(
                     start = 14.dp,
-                    end = if (isSecret) 4.dp else 14.dp,
-                    top = if (isSecret && singleLine) 2.dp else 13.dp,
-                    bottom = if (isSecret && singleLine) 2.dp else 13.dp
+                    end = if (isSecret) 0.dp else 14.dp,
+                    top = if (isSecret && singleLine) 0.dp else 12.dp,
+                    bottom = if (isSecret && singleLine) 0.dp else 12.dp
                 )
         ) {
             Box(modifier = Modifier.weight(1f)) {
@@ -145,7 +159,9 @@ fun TitaniumTextField(
                     } else {
                         VisualTransformation.None
                     },
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .semantics { contentDescription = label },
                     decorationBox = { inner ->
                         if (value.isEmpty() && placeholder.isNotBlank()) {
                             Text(
@@ -163,7 +179,7 @@ fun TitaniumTextField(
             if (isSecret) {
                 IconButton(
                     onClick = { revealSecret = !revealSecret },
-                    modifier = Modifier.size(44.dp)
+                    modifier = Modifier.size(48.dp)
                 ) {
                     Icon(
                         imageVector = if (revealSecret) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
@@ -193,13 +209,17 @@ fun TitaniumTonalButton(
     leading: (@Composable () -> Unit)? = null
 ) {
     val palette = LocalTitaniumPalette.current
+    val shape = RoundedCornerShape(14.dp)
     Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.Center,
         modifier = modifier
-            .clip(RoundedCornerShape(14.dp))
+            .heightIn(min = 48.dp)
+            .clip(shape)
             .background(palette.surfaceContainerHigh.copy(alpha = if (enabled) 1f else 0.55f))
-            .clickable(enabled = enabled, onClick = onClick)
+            .titaniumCardBorder(palette, shape)
+            .semantics { }
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
             .padding(horizontal = 14.dp, vertical = 11.dp)
     ) {
         if (leading != null) {
@@ -230,7 +250,10 @@ fun TitaniumSheetActions(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier.fillMaxWidth()
     ) {
-        TextButton(onClick = onCancel) {
+        TextButton(
+            onClick = onCancel,
+            modifier = Modifier.heightIn(min = 48.dp)
+        ) {
             Text("İptal", color = palette.onSurfaceVariant)
         }
         Button(
@@ -240,7 +263,8 @@ fun TitaniumSheetActions(
                 containerColor = palette.primaryAction,
                 contentColor = palette.onPrimaryAction
             ),
-            shape = RoundedCornerShape(14.dp)
+            shape = RoundedCornerShape(14.dp),
+            modifier = Modifier.heightIn(min = 48.dp)
         ) {
             Text(confirmLabel)
         }
@@ -256,28 +280,38 @@ fun <T> TitaniumSegmentedRow(
     modifier: Modifier = Modifier
 ) {
     val palette = LocalTitaniumPalette.current
+    val containerShape = RoundedCornerShape(12.dp)
     Row(
         horizontalArrangement = Arrangement.spacedBy(4.dp),
         modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
+            .clip(containerShape)
             .background(palette.surfaceContainerHigh)
+            .titaniumCardBorder(palette, containerShape)
             .padding(4.dp)
     ) {
         options.forEach { option ->
             val active = option == selected
+            val itemShape = RoundedCornerShape(9.dp)
             Box(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
                     .weight(1f)
-                    .clip(RoundedCornerShape(9.dp))
+                    .heightIn(min = 48.dp)
+                    .clip(itemShape)
                     .background(if (active) palette.primaryAction else palette.surfaceContainerHigh)
-                    .clickable { onSelect(option) }
-                    .padding(vertical = 8.dp, horizontal = 6.dp)
+                    .then(
+                        if (active) Modifier.border(1.dp, palette.primaryAction, itemShape)
+                        else Modifier
+                    )
+                    .selectable(selected = active, role = Role.Tab) { onSelect(option) }
+                    .padding(vertical = 8.dp, horizontal = 4.dp)
             ) {
                 Text(
                     text = labelOf(option),
-                    style = MaterialTheme.typography.labelMedium,
+                    style = MaterialTheme.typography.labelMedium.copy(
+                        fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal
+                    ),
                     color = if (active) palette.onPrimaryAction else palette.onSurfaceVariant,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis

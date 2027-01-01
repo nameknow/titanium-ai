@@ -1,7 +1,6 @@
 package com.titaniumai.app.components
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -39,6 +38,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.titaniumai.app.ui.LocalTitaniumPalette
+import com.titaniumai.app.ui.titaniumCardBorder
 
 private data class StarterPrompt(
     val title: String,
@@ -131,10 +131,7 @@ fun ChatEmptyState(
                             .heightIn(min = 48.dp)
                             .clip(shape)
                             .background(palette.surfaceContainer)
-                            .then(
-                                if (!palette.isDark) Modifier.border(1.dp, palette.outlineVariant, shape)
-                                else Modifier
-                            )
+                            .titaniumCardBorder(palette, shape)
                             .semantics { role = Role.Button }
                             .clickable { onSelectPrompt(starter.prompt) }
                             .padding(horizontal = 14.dp, vertical = 12.dp)

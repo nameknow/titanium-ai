@@ -1,7 +1,6 @@
 package com.titaniumai.app.screens
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -40,6 +39,7 @@ import com.titaniumai.app.components.LocalTitaniumFeedback
 import com.titaniumai.app.components.TitaniumSheetSurface
 import com.titaniumai.app.data.SkillItem
 import com.titaniumai.app.ui.LocalTitaniumPalette
+import com.titaniumai.app.ui.titaniumCardBorder
 
 @Composable
 internal fun SkillsList(
@@ -76,10 +76,7 @@ internal fun SkillsList(
                         .heightIn(min = 48.dp)
                         .clip(shape)
                         .background(palette.surfaceContainer)
-                        .then(
-                            if (!palette.isDark) Modifier.border(1.dp, palette.outlineVariant, shape)
-                            else Modifier
-                        )
+                        .titaniumCardBorder(palette, shape)
                         .clickable { inspectingSkill = skill }
                         .padding(horizontal = 14.dp, vertical = 10.dp)
                 ) {

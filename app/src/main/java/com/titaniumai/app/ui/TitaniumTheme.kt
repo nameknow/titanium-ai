@@ -1,6 +1,7 @@
 package com.titaniumai.app.ui
 
 import android.app.Activity
+import androidx.compose.foundation.border
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Typography
@@ -11,11 +12,14 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
 import com.titaniumai.app.data.ThemeMode
@@ -67,6 +71,9 @@ private val LightPalette = TitaniumPalette(
 )
 
 val LocalTitaniumPalette = staticCompositionLocalOf { DarkPalette }
+
+fun Modifier.titaniumCardBorder(palette: TitaniumPalette, shape: Shape): Modifier =
+    if (!palette.isDark) border(1.dp, palette.outlineVariant, shape) else this
 
 @Composable
 fun TitaniumTheme(
@@ -148,11 +155,23 @@ fun TitaniumTheme(
             fontSize = 14.sp,
             lineHeight = 20.sp
         ),
+        bodySmall = TextStyle(
+            fontFamily = FontFamily.SansSerif,
+            fontWeight = FontWeight.Normal,
+            fontSize = 12.sp,
+            lineHeight = 16.sp
+        ),
         labelMedium = TextStyle(
             fontFamily = FontFamily.SansSerif,
             fontWeight = FontWeight.Medium,
             fontSize = 12.sp,
             lineHeight = 16.sp
+        ),
+        labelSmall = TextStyle(
+            fontFamily = FontFamily.SansSerif,
+            fontWeight = FontWeight.Medium,
+            fontSize = 11.sp,
+            lineHeight = 14.sp
         )
     )
 

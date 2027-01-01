@@ -1,7 +1,6 @@
 package com.titaniumai.app.components
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -44,6 +43,7 @@ import androidx.compose.ui.unit.sp
 import com.titaniumai.app.ai.ToolApprovalDecision
 import com.titaniumai.app.ai.ToolApprovalRequest
 import com.titaniumai.app.ui.LocalTitaniumPalette
+import com.titaniumai.app.ui.titaniumCardBorder
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -97,10 +97,7 @@ fun ToolApprovalSheet(
                     .fillMaxWidth()
                     .clip(summaryShape)
                     .background(palette.surfaceContainerHigh)
-                    .then(
-                        if (!palette.isDark) Modifier.border(1.dp, palette.outlineVariant, summaryShape)
-                        else Modifier
-                    )
+                    .titaniumCardBorder(palette, summaryShape)
                     .padding(12.dp)
             ) {
                 Text(

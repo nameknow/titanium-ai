@@ -1,7 +1,6 @@
 package com.titaniumai.app.screens
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -47,6 +46,7 @@ import com.titaniumai.app.components.TitaniumTonalButton
 import com.titaniumai.app.data.KeystoreVault
 import com.titaniumai.app.data.ProviderId
 import com.titaniumai.app.ui.LocalTitaniumPalette
+import com.titaniumai.app.ui.titaniumCardBorder
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -83,10 +83,7 @@ internal fun ConnectedApiRow(
             .heightIn(min = 48.dp)
             .clip(shape)
             .background(palette.surfaceContainer)
-            .then(
-                if (!palette.isDark) Modifier.border(1.dp, palette.outlineVariant, shape)
-                else Modifier
-            )
+            .titaniumCardBorder(palette, shape)
             .clickable(onClick = onClick)
             .padding(horizontal = 14.dp, vertical = 12.dp)
     ) {

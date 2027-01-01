@@ -1,7 +1,6 @@
 package com.titaniumai.app.screens
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -44,6 +43,7 @@ import com.titaniumai.app.data.KeystoreVault
 import com.titaniumai.app.data.ProviderId
 import com.titaniumai.app.data.SecretReadStatus
 import com.titaniumai.app.ui.LocalTitaniumPalette
+import com.titaniumai.app.ui.titaniumCardBorder
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -216,10 +216,7 @@ fun ApiScreen(
                                 .padding(top = 8.dp)
                                 .clip(cardShape)
                                 .background(palette.surfaceContainer)
-                                .then(
-                                    if (!palette.isDark) Modifier.border(1.dp, palette.outlineVariant, cardShape)
-                                    else Modifier
-                                )
+                                .titaniumCardBorder(palette, cardShape)
                                 .padding(18.dp)
                         ) {
                             Text("Henüz bağlı API yok", style = MaterialTheme.typography.titleMedium, color = palette.onBackground)

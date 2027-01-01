@@ -1,7 +1,6 @@
 package com.titaniumai.app.components
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -35,6 +34,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.titaniumai.app.ui.LocalTitaniumPalette
+import com.titaniumai.app.ui.titaniumCardBorder
 
 @Composable
 internal fun InterruptedActionRow(
@@ -100,10 +100,7 @@ fun ChatComposerBar(
             .padding(horizontal = 14.dp, vertical = 10.dp)
             .clip(shape)
             .background(palette.surfaceContainer)
-            .then(
-                if (!palette.isDark) Modifier.border(1.dp, palette.outlineVariant, shape)
-                else Modifier
-            )
+            .titaniumCardBorder(palette, shape)
             .padding(horizontal = 6.dp, vertical = 4.dp)
     ) {
         IconButton(onClick = onOpenControls, modifier = Modifier.size(48.dp)) {

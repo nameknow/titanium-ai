@@ -1,7 +1,6 @@
 package com.titaniumai.app.screens
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -30,6 +29,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.unit.dp
 import com.titaniumai.app.BuildConfig
 import com.titaniumai.app.ui.LocalTitaniumPalette
+import com.titaniumai.app.ui.titaniumCardBorder
 
 private data class DocSection(
     val title: String,
@@ -140,10 +140,7 @@ fun DocsScreen(onOpenDrawer: () -> Unit) {
                         .fillMaxWidth()
                         .clip(shape)
                         .background(palette.surfaceContainer)
-                        .then(
-                            if (!palette.isDark) Modifier.border(1.dp, palette.outlineVariant, shape)
-                            else Modifier
-                        )
+                        .titaniumCardBorder(palette, shape)
                         .padding(16.dp)
                 ) {
                     Text(section.title, style = MaterialTheme.typography.titleMedium, color = palette.onBackground)

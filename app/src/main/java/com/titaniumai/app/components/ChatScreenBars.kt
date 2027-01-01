@@ -45,6 +45,7 @@ import com.titaniumai.app.data.ModelSpec
 import com.titaniumai.app.data.NoticeTone
 import com.titaniumai.app.data.UiNotice
 import com.titaniumai.app.ui.LocalTitaniumPalette
+import com.titaniumai.app.ui.titaniumCardBorder
 
 @Composable
 internal fun ChatTopHeaderBar(
@@ -123,10 +124,7 @@ internal fun ChatNoticeBanner(
             .padding(horizontal = 16.dp, vertical = 4.dp)
             .clip(shape)
             .background(palette.surfaceContainerHigh)
-            .then(
-                if (!palette.isDark) Modifier.border(1.dp, palette.outlineVariant, shape)
-                else Modifier
-            )
+            .titaniumCardBorder(palette, shape)
             .padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp)
     ) {
         Icon(
@@ -168,10 +166,7 @@ internal fun DraftAttachmentsStrip(
                 modifier = Modifier
                     .clip(shape)
                     .background(palette.surfaceContainerHigh)
-                    .then(
-                        if (!palette.isDark) Modifier.border(1.dp, palette.outlineVariant, shape)
-                        else Modifier
-                    )
+                    .titaniumCardBorder(palette, shape)
                     .padding(start = 10.dp, end = 2.dp)
             ) {
                 Column(modifier = Modifier.padding(vertical = 4.dp)) {

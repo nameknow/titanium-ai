@@ -1,7 +1,6 @@
 package com.titaniumai.app.screens
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -52,6 +51,7 @@ import com.titaniumai.app.data.DefaultCatalog
 import com.titaniumai.app.data.ModelSpec
 import com.titaniumai.app.data.SettingsStore
 import com.titaniumai.app.ui.LocalTitaniumPalette
+import com.titaniumai.app.ui.titaniumCardBorder
 
 @Composable
 fun ModelsScreen(
@@ -169,10 +169,7 @@ fun ModelsScreen(
                             .heightIn(min = 48.dp)
                             .clip(shape)
                             .background(if (isSelected) palette.surfaceContainerHigh else palette.surfaceContainer)
-                            .then(
-                                if (!palette.isDark) Modifier.border(1.dp, palette.outlineVariant, shape)
-                                else Modifier
-                            )
+                            .titaniumCardBorder(palette, shape)
                             .clickable { settingsStore.update { it.copy(activeModelId = model.uniqueKey) } }
                             .padding(horizontal = 14.dp, vertical = 12.dp)
                     ) {

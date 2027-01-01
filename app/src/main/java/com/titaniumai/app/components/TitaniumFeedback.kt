@@ -3,7 +3,6 @@ package com.titaniumai.app.components
 import android.app.Activity
 import android.view.Window
 import android.view.WindowManager
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
@@ -29,6 +28,7 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.titaniumai.app.ui.LocalTitaniumPalette
+import com.titaniumai.app.ui.titaniumCardBorder
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -192,17 +192,12 @@ fun TitaniumSnackbarHost(
     val shape = RoundedCornerShape(14.dp)
     SnackbarHost(hostState = hostState, modifier = modifier) { data ->
         val isError = (data.visuals as? TitaniumSnackbarVisuals)?.isError == true
-        val borderModifier = if (!palette.isDark) {
-            Modifier.border(1.dp, palette.outlineVariant, shape)
-        } else {
-            Modifier
-        }
         Snackbar(
             shape = shape,
             containerColor = palette.surfaceContainerHigh,
             contentColor = if (isError) palette.errorText else palette.onBackground,
             actionContentColor = palette.onBackground,
-            modifier = borderModifier,
+            modifier = Modifier.titaniumCardBorder(palette, shape),
             action = data.visuals.actionLabel?.let { label ->
                 {
                     TextButton(

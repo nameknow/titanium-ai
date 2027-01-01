@@ -51,6 +51,7 @@ import com.titaniumai.app.data.McpCatalogEntry
 import com.titaniumai.app.data.McpServerConfig
 import com.titaniumai.app.data.SkillItem
 import com.titaniumai.app.ui.LocalTitaniumPalette
+import com.titaniumai.app.ui.titaniumCardBorder
 
 private enum class McpTab(val label: String) {
     CATALOG("MCP Katalog"),
@@ -230,10 +231,7 @@ private fun McpCatalogList(
                     .fillMaxWidth()
                     .clip(shape)
                     .background(palette.surfaceContainer)
-                    .then(
-                        if (!palette.isDark) Modifier.border(1.dp, palette.outlineVariant, shape)
-                        else Modifier
-                    )
+                    .titaniumCardBorder(palette, shape)
                     .padding(horizontal = 14.dp, vertical = 12.dp)
             ) {
                 BrandIcon(brand = resolveMcpBrand(entry.name, entry.endpointUrl), size = 22.dp)
