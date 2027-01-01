@@ -247,8 +247,13 @@ fun AssistantFlowItem(
 
         if (!streamingNow && (msg.inputTokens > 0 || msg.outputTokens > 0)) {
             val fmt = NumberFormat.getIntegerInstance(Locale.forLanguageTag("tr-TR"))
+            val tokenLine = if (msg.cachedInputTokens > 0) {
+                "${fmt.format(msg.inputTokens)} giriş (${fmt.format(msg.cachedInputTokens)} önbellek) · ${fmt.format(msg.outputTokens)} çıkış token"
+            } else {
+                "${fmt.format(msg.inputTokens)} giriş · ${fmt.format(msg.outputTokens)} çıkış token"
+            }
             Text(
-                text = "${fmt.format(msg.inputTokens)} giriş · ${fmt.format(msg.outputTokens)} çıkış token",
+                text = tokenLine,
                 style = MaterialTheme.typography.labelMedium,
                 color = palette.onSurfaceVariant.copy(alpha = 0.78f),
                 modifier = Modifier.padding(top = 6.dp)

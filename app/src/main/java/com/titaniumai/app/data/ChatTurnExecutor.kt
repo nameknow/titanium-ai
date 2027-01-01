@@ -8,10 +8,16 @@ import com.titaniumai.app.ai.AppTool
 import com.titaniumai.app.ai.ContextWindowManager
 import com.titaniumai.app.ai.GitHubRepoInspector
 import com.titaniumai.app.ai.McpSessionManager
+import com.titaniumai.app.ai.StreamOptions
 import com.titaniumai.app.ai.TokenUsage
 import com.titaniumai.app.ai.ToolApprovalDecision
 import com.titaniumai.app.ai.ToolApprovalRequest
 import com.titaniumai.app.ai.WebSearcher
+import com.titaniumai.app.ai.prompt.DynamicTurnContextBuilder
+import com.titaniumai.app.ai.prompt.StaticPromptBuilder
+import com.titaniumai.app.ai.tools.McpToolSelector
+import com.titaniumai.app.ai.tools.SkillResolver
+import com.titaniumai.app.ai.tools.SlashCommandParser
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
@@ -56,23 +62,25 @@ internal class ChatTurnExecutor(
         var thinkingForced = targetAssistant.thinkingForcedByModel
         val turn = AgentTurn(
             maxSteps = AgentLoop.DEFAULT_MAX_STEPS,
-            baseUsage = TokenUsage(targetAssistant.inputTokens, targetAssistant.outputTokens),
+            baseUsage = TokenUsage(
+                inputTokens = targetAssistant.inputTokens,
+                outputTokens = targetAssistant.outputTokens,
+                cachedInputTokens = targetAssistant.cachedInputTokens
+            ),
             initialSourceCount = current.searchSourceCount
         )
 
         try {
             val latestUserText = historyForModel.lastOrNull { it.role == MessageRole.USER }?.content.orEmpty()
-            val parsedSlash = com.titaniumai.app.ai.tools.SlashCommandParser.parseInlineCommands(
-                latestUserText, activeMcpServers, activeSkills
-            )
+            val parsedSlash = SlashCommandParser.parseInlineCommands(latestUserText, activeMcpServers, activeSkills)
             val resolvedMcpIds = (explicitMcpIds + parsedSlash.matchedMcpIds).distinct()
             val resolvedSkillIds = (explicitSkillIds + parsedSlash.matchedSkillIds).distinct()
-            val resolvedSkills = com.titaniumai.app.ai.tools.SkillResolver.resolveForTurn(
+            val resolvedSkills = SkillResolver.resolveForTurn(
                 prompt = parsedSlash.cleanedPrompt,
                 enabledSkills = activeSkills,
                 explicitSkillIds = resolvedSkillIds
             )
-            val tools = assembleTools(
+            val (tools, preloadedMcpNames) = assembleTools(
                 prompt = parsedSlash.cleanedPrompt,
                 settings = settings,
                 activeMcpServers = activeMcpServers,
@@ -92,12 +100,14 @@ internal class ChatTurnExecutor(
                     imageLimit = settings.historyImageLimit
                 )
             }
-            val rawSystem = buildSystemPrompt(
-                settings = settings,
+            val rawSystem = StaticPromptBuilder.build(settings.systemPrompt, activeMcpServers)
+            val dynamicCtx = DynamicTurnContextBuilder.build(
                 detectedRepo = detectedRepo,
-                hasWebTool = !isContinuation && settings.webSearchEnabled
+                resolvedSkills = resolvedSkills,
+                hasWebTool = !isContinuation && settings.webSearchEnabled,
+                preloadedMcpNames = preloadedMcpNames
             )
-            val effectiveHistory = appendSkillContextToLastUser(historyForModel, resolvedSkills.dynamicContextBlock)
+            val dynamicTokens = ContextWindowManager.estimateTokens(dynamicCtx)
 
             var lastFlushMs = 0L
             var truncationNotified = false
@@ -133,7 +143,8 @@ internal class ChatTurnExecutor(
                             thinkingForcedByModel = thinkingForced,
                             activePhase = phase,
                             inputTokens = usageNow.inputTokens,
-                            outputTokens = usageNow.outputTokens
+                            outputTokens = usageNow.outputTokens,
+                            cachedInputTokens = usageNow.cachedInputTokens
                         )
                         current = snap
                         onUpdate(snap)
@@ -150,12 +161,13 @@ internal class ChatTurnExecutor(
                 },
                 runStep = { stepTools, toolTurns, stepChunk ->
                     val plan = ContextWindowManager.fitToWindow(
-                        history = effectiveHistory,
+                        history = historyForModel,
                         systemPrompt = rawSystem,
                         contextWindow = model.contextWindow,
                         attachmentsByMessageId = hydratedMap,
                         tools = stepTools,
-                        toolTurns = toolTurns
+                        toolTurns = toolTurns,
+                        extraContextTokens = dynamicTokens
                     )
                     if (plan.wasTrimmed && (!current.contextOptimized || plan.droppedMessageCount > current.contextDroppedCount)) {
                         current = current.copy(
@@ -176,7 +188,8 @@ internal class ChatTurnExecutor(
                         attachmentsByMessageId = plan.attachmentsByMessageId,
                         tools = stepTools,
                         toolTurns = toolTurns,
-                        options = com.titaniumai.app.ai.StreamOptions(
+                        options = StreamOptions(
+                            dynamicTurnContext = dynamicCtx,
                             sessionId = targetAssistant.sessionId,
                             onFallbackNotice = onNotice
                         ),
@@ -203,7 +216,8 @@ internal class ChatTurnExecutor(
                 isTruncated = loopResult.isTruncated,
                 errorMessage = "",
                 inputTokens = finalUsage.inputTokens,
-                outputTokens = finalUsage.outputTokens
+                outputTokens = finalUsage.outputTokens,
+                cachedInputTokens = finalUsage.cachedInputTokens
             )
             onUpdate(finalMsg)
             withContext(ioDispatcher) { db.upsertMessage(finalMsg) }
@@ -222,7 +236,8 @@ internal class ChatTurnExecutor(
                 isTruncated = false,
                 errorMessage = if (hasText) "Kullanıcı tarafından durduruldu" else "",
                 inputTokens = usageNow.inputTokens,
-                outputTokens = usageNow.outputTokens
+                outputTokens = usageNow.outputTokens,
+                cachedInputTokens = usageNow.cachedInputTokens
             )
             onUpdate(stopped)
             withContext(NonCancellable + ioDispatcher) { db.upsertMessage(stopped) }
@@ -239,19 +254,11 @@ internal class ChatTurnExecutor(
                 isTruncated = false,
                 errorMessage = reason,
                 inputTokens = usageNow.inputTokens,
-                outputTokens = usageNow.outputTokens
+                outputTokens = usageNow.outputTokens,
+                cachedInputTokens = usageNow.cachedInputTokens
             )
             onUpdate(failed)
             withContext(ioDispatcher) { db.upsertMessage(failed) }
-        }
-    }
-
-    private fun appendSkillContextToLastUser(history: List<ChatMessage>, skillBlock: String): List<ChatMessage> {
-        if (skillBlock.isBlank()) return history
-        val lastUserIdx = history.indexOfLast { it.role == MessageRole.USER }
-        if (lastUserIdx < 0) return history
-        return history.mapIndexed { idx, msg ->
-            if (idx == lastUserIdx) msg.copy(content = "${msg.content}\n\n$skillBlock") else msg
         }
     }
 
@@ -264,9 +271,10 @@ internal class ChatTurnExecutor(
         isContinuation: Boolean,
         turn: AgentTurn,
         onSearching: () -> Unit
-    ): List<AppTool> {
+    ): Pair<List<AppTool>, List<String>> {
         val tools = mutableListOf<AppTool>()
-        val usedNames = mutableSetOf<String>()
+        val usedNames = java.util.Collections.synchronizedSet(mutableSetOf<String>())
+        val preloadedNames = mutableListOf<String>()
         if (!isContinuation && settings.webSearchEnabled) {
             val webTool = webSearcher.asAppTool(settings.webSearchProvider)
             tools.add(webTool)
@@ -281,18 +289,21 @@ internal class ChatTurnExecutor(
             val preloadTargets = if (isContinuation) {
                 activeMcpServers.filter { mcpSessionManager.isCached(it.id) }
             } else {
-                com.titaniumai.app.ai.tools.McpToolSelector.selectPreloadServers(prompt, activeMcpServers, explicitMcpIds)
+                McpToolSelector.selectPreloadServers(prompt, activeMcpServers, explicitMcpIds)
             }
             val preloadIds = preloadTargets.map { it.id }.toSet()
             if (preloadTargets.isNotEmpty() && !isContinuation) onSearching()
             preloadTargets.forEach { server ->
                 val (mcpTools, err) = loadMcpServerTools(server, usedNames)
-                if (err != null) turn.addTraceLine(err) else tools.addAll(mcpTools)
+                if (err != null) turn.addTraceLine(err) else {
+                    tools.addAll(mcpTools)
+                    preloadedNames.add(server.name)
+                }
             }
             val unloaded = activeMcpServers.filterNot { it.id in preloadIds }
             if (!isContinuation && unloaded.isNotEmpty()) {
                 tools.add(
-                    com.titaniumai.app.ai.tools.McpToolSelector.createActivateServerTool(
+                    McpToolSelector.createActivateServerTool(
                         unloadedServers = unloaded,
                         usedToolNames = usedNames,
                         loadServerTools = { srv, names -> loadMcpServerTools(srv, names) }
@@ -300,7 +311,7 @@ internal class ChatTurnExecutor(
                 )
             }
         }
-        return tools
+        return tools to preloadedNames
     }
 
     private suspend fun loadMcpServerTools(
@@ -315,19 +326,5 @@ internal class ChatTurnExecutor(
             }
         }
         return mcpTools to err
-    }
-
-    private fun buildSystemPrompt(
-        settings: AppSettings,
-        detectedRepo: Pair<String, String>?,
-        hasWebTool: Boolean
-    ): String = buildString {
-        append(settings.systemPrompt.trim())
-        if (hasWebTool) {
-            append("\n\nWeb Araması Kuralı: Güncel bilgi gerektiğinde web_search aracını çağır ve yanıtında yararlandığın her kaynağa mutlaka tıklanabilir Markdown bağlantısı ([Kaynak Başlığı](https://...)) ile atıf yap.")
-        }
-        if (detectedRepo != null) {
-            append("\n\nGitHub İnceleme Kuralı: Kullanıcı ${detectedRepo.first}/${detectedRepo.second} deposunu paylaştı. Önce github_repo_tree ile dosya ağacını gör, ardından incelemek istediğin önemli kaynak dosyalarını github_read_file ile seçip okuyarak somut dosya adlarıyla analiz yap.")
-        }
     }
 }

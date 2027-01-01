@@ -68,14 +68,16 @@ object ContextWindowManager {
         attachmentsByMessageId: Map<String, List<AttachmentItem>> = emptyMap(),
         tools: List<ToolDefinition> = emptyList(),
         toolTurns: List<ToolTurnRecord> = emptyList(),
-        extraToolOutputTokens: Int = 0
+        extraToolOutputTokens: Int = 0,
+        extraContextTokens: Int = 0
     ): ContextWindowPlan {
         val safeWindow = contextWindow.coerceAtLeast(1024)
         val budget = (safeWindow * BUDGET_RATIO).toInt().coerceAtLeast(512)
         val sysTokens = estimateTokens(systemPrompt)
         val toolOverheadTokens = estimateToolsTokens(tools) +
             estimateToolTurnsTokens(toolTurns) +
-            extraToolOutputTokens.coerceAtLeast(0)
+            extraToolOutputTokens.coerceAtLeast(0) +
+            extraContextTokens.coerceAtLeast(0)
 
         val normalizedHistory = alignLeadingUser(history)
         val leadingDropped = history.size - normalizedHistory.size

@@ -1,0 +1,69 @@
+package com.titaniumai.app.ai.agent
+
+import com.titaniumai.app.ai.ToolExecutionResult
+
+data class AgentBudgetConfig(
+    val maxSteps: Int = 6,
+    val maxTotalToolCalls: Int = 10,
+    val maxCallsPerServer: Int = 4,
+    val maxConsecutiveErrorsPerTool: Int = 2,
+    val maxSingleOutputChars: Int = 16_000,
+    val maxTotalOutputChars: Int = 48_000,
+    val maxParallelReadOnly: Int = 3
+)
+
+/**
+ * Thread-safe per-turn guard enforcing total tool call limits, per-server call
+ * limits, repeated error circuit breakers, and single/total output size caps.
+ */
+class AgentBudgetTracker(val config: AgentBudgetConfig = AgentBudgetConfig()) {
+    private val lock = Any()
+    private var totalCalls: Int = 0
+    private var totalOutputChars: Int = 0
+    private val callsPerServer = mutableMapOf<String, Int>()
+    private val consecutiveErrorsByTool = mutableMapOf<String, Int>()
+
+    fun tryAcquireCall(toolName: String, serverId: String?): String? = synchronized(lock) {
+        val errCount = consecutiveErrorsByTool[toolName] ?: 0
+        if (errCount >= config.maxConsecutiveErrorsPerTool) {
+            return "'$toolName' aracı art arda $errCount kez hata verdiği için bu turda durduruldu. Farklı bir yaklaşım dene."
+        }
+        if (totalCalls >= config.maxTotalToolCalls) {
+            return "Tur başına maksimum araç çağrısı (${config.maxTotalToolCalls}) sınırına ulaşıldı; mevcut verilerle yanıtla."
+        }
+        if (!serverId.isNullOrBlank()) {
+            val srvCount = callsPerServer[serverId] ?: 0
+            if (srvCount >= config.maxCallsPerServer) {
+                return "Bu MCP sunucusu için tur başına çağrı sınırına (${config.maxCallsPerServer}) ulaşıldı."
+            }
+            callsPerServer[serverId] = srvCount + 1
+        }
+        totalCalls++
+        null
+    }
+
+    fun recordAndClip(toolName: String, rawResult: ToolExecutionResult): ToolExecutionResult = synchronized(lock) {
+        if (rawResult.isError) {
+            consecutiveErrorsByTool[toolName] = (consecutiveErrorsByTool[toolName] ?: 0) + 1
+        } else {
+            consecutiveErrorsByTool[toolName] = 0
+        }
+
+        val remainingBudget = (config.maxTotalOutputChars - totalOutputChars).coerceAtLeast(0)
+        val allowedChars = minOf(config.maxSingleOutputChars, remainingBudget)
+        val clippedContent = when {
+            allowedChars <= 0 -> "[Araç çıktısı tur toplam boyut sınırına (${config.maxTotalOutputChars} karakter) ulaştığı için kırpıldı.]"
+            rawResult.content.length > allowedChars -> {
+                val marker = "\n... [çıktı $allowedChars karakter sınırında kırpıldı]"
+                val takeLen = (allowedChars - marker.length).coerceAtLeast(0)
+                rawResult.content.take(takeLen) + marker
+            }
+            else -> rawResult.content
+        }
+        totalOutputChars += clippedContent.length
+        rawResult.copy(content = clippedContent)
+    }
+
+    fun totalCallsExecuted(): Int = synchronized(lock) { totalCalls }
+    fun totalCharsAccumulated(): Int = synchronized(lock) { totalOutputChars }
+}

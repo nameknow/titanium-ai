@@ -37,7 +37,9 @@ internal object ChatDatabaseSchema {
                 input_tokens INTEGER NOT NULL DEFAULT 0,
                 output_tokens INTEGER NOT NULL DEFAULT 0,
                 context_optimized INTEGER NOT NULL DEFAULT 0,
-                context_dropped_count INTEGER NOT NULL DEFAULT 0
+                context_dropped_count INTEGER NOT NULL DEFAULT 0,
+                cached_input_tokens INTEGER NOT NULL DEFAULT 0,
+                thinking_forced INTEGER NOT NULL DEFAULT 0
             )
             """.trimIndent()
         )
@@ -72,6 +74,7 @@ internal object ChatDatabaseSchema {
                 supports_reasoning INTEGER NOT NULL DEFAULT 1,
                 supports_vision INTEGER NOT NULL DEFAULT 1,
                 context_window INTEGER NOT NULL DEFAULT 128000,
+                reasoning_mode TEXT NOT NULL DEFAULT '',
                 PRIMARY KEY (provider, model_id)
             )
             """.trimIndent()
@@ -103,6 +106,11 @@ internal object ChatDatabaseSchema {
             migrateCustomModelsToCompositeKey(db)
             createV3IndexesAndFts(db)
             rebuildFtsIndex(db)
+        }
+        if (oldVersion < 5) {
+            addColumnIfMissing(db, "messages", "cached_input_tokens", "INTEGER NOT NULL DEFAULT 0")
+            addColumnIfMissing(db, "messages", "thinking_forced", "INTEGER NOT NULL DEFAULT 0")
+            addColumnIfMissing(db, "custom_models", "reasoning_mode", "TEXT NOT NULL DEFAULT ''")
         }
     }
 

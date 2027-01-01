@@ -140,7 +140,9 @@ class AiClient(
                 tools = tools,
                 toolTurns = toolTurns,
                 reasoningFallback = reasoningOverride,
-                cacheFallback = cacheOverride
+                cacheFallback = cacheOverride,
+                dynamicTurnContext = options.dynamicTurnContext,
+                sessionId = options.sessionId
             )
             try {
                 return@withContext AiError.withRetry(

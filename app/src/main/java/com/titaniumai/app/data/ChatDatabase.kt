@@ -102,7 +102,7 @@ class ChatDatabase(
                    thinking_seconds, search_sources, attachments, attachment_paths,
                    model_name, created_at, is_error, is_interrupted, is_truncated,
                    error_message, input_tokens, output_tokens, context_optimized,
-                   context_dropped_count
+                   context_dropped_count, cached_input_tokens, thinking_forced
             FROM messages WHERE session_id = ? ORDER BY created_at ASC
             """.trimIndent(),
             arrayOf(sessionId)
@@ -208,7 +208,7 @@ class ChatDatabase(
     override fun listCustomModels(): List<ModelSpec> {
         val list = mutableListOf<ModelSpec>()
         readableDatabase.rawQuery(
-            "SELECT provider, model_id, display_name, supports_reasoning, supports_vision, context_window FROM custom_models",
+            "SELECT provider, model_id, display_name, supports_reasoning, supports_vision, context_window, reasoning_mode FROM custom_models",
             null
         ).use { c ->
             while (c.moveToNext()) list.add(ChatDatabaseMappers.customModelFromCursor(c))
@@ -277,6 +277,6 @@ class ChatDatabase(
 
     companion object {
         private const val DB_NAME = "titanium_ai.db"
-        const val DB_VERSION = 4
+        const val DB_VERSION = 5
     }
 }

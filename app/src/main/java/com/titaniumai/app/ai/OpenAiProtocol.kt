@@ -54,10 +54,8 @@ class OpenAiProtocol : ChatProtocol {
             val root = JsonSafe.parse(data).asObj() ?: return@readSse
 
             root.obj("usage")?.let { u ->
-                val inp = u.int("prompt_tokens") ?: u.int("input_tokens") ?: 0
-                val out = u.int("completion_tokens") ?: u.int("output_tokens") ?: 0
-                if (inp > 0 || out > 0) {
-                    val deltaUsage = TokenUsage(inp, out)
+                val deltaUsage = com.titaniumai.app.ai.prompt.PromptCachePolicy.parseOpenAiUsage(u)
+                if (deltaUsage.inputTokens > 0 || deltaUsage.outputTokens > 0 || deltaUsage.cachedInputTokens > 0) {
                     usage = usage.merge(deltaUsage)
                     onChunk(StreamChunk(usage = deltaUsage))
                 }
@@ -119,6 +117,9 @@ class OpenAiProtocol : ChatProtocol {
         if (request.model.provider != ProviderId.PERPLEXITY) {
             put("stream_options", buildJsonObject { put("include_usage", true) })
         }
+        com.titaniumai.app.ai.prompt.PromptCachePolicy.openAiPromptCacheKey(request)?.let {
+            put("prompt_cache_key", it)
+        }
         ReasoningRequestMapper.mapOpenAiCompatFields(
             model = request.model,
             requestedEffort = request.effort,
@@ -126,7 +127,7 @@ class OpenAiProtocol : ChatProtocol {
         ).forEach { (key, value) -> put(key, value) }
         if (request.tools.isNotEmpty()) {
             put("tools", buildJsonArray {
-                request.tools.forEach { tool ->
+                request.tools.sortedBy { it.name }.forEach { tool ->
                     val params = JsonSafe.parse(tool.inputSchemaJson).asObj()
                         ?: buildJsonObject { put("type", "object") }
                     add(buildJsonObject {
@@ -144,13 +145,27 @@ class OpenAiProtocol : ChatProtocol {
     }
 
     private fun buildMessages(request: ProtocolRequest): JsonArray = buildJsonArray {
+        val useOrCache = com.titaniumai.app.ai.prompt.PromptCachePolicy.shouldUseOpenRouterEphemeralCache(
+            request.model, request.cacheFallback
+        )
         if (request.systemPrompt.isNotBlank()) {
             add(buildJsonObject {
                 put("role", "system")
-                put("content", request.systemPrompt)
+                if (useOrCache) {
+                    put("content", buildJsonArray {
+                        add(buildJsonObject {
+                            put("type", "text")
+                            put("text", request.systemPrompt)
+                            put("cache_control", com.titaniumai.app.ai.prompt.PromptCachePolicy.ephemeralCacheControl())
+                        })
+                    })
+                } else {
+                    put("content", request.systemPrompt)
+                }
             })
         }
-        request.history.forEach { msg ->
+        val lastUserIdx = request.history.indexOfLast { it.role == MessageRole.USER }
+        request.history.forEachIndexed { idx, msg ->
             val role = if (msg.role == MessageRole.USER) "user" else "assistant"
             val msgAtt = request.attachmentsByMessageId[msg.id].orEmpty()
             val imgs = if (request.model.supportsVision) {
@@ -158,7 +173,12 @@ class OpenAiProtocol : ChatProtocol {
             } else {
                 emptyList()
             }
-            val text = ProtocolHttp.appendTextAttachments(msg.content, msgAtt)
+            val baseText = ProtocolHttp.appendTextAttachments(msg.content, msgAtt)
+            val text = if (idx == lastUserIdx) {
+                ProtocolHttp.appendDynamicTurnContext(baseText, request.dynamicTurnContext)
+            } else {
+                baseText
+            }
             if (imgs.isEmpty()) {
                 add(buildJsonObject {
                     put("role", role)

@@ -101,7 +101,9 @@ class McpJsonRpcClient(
                 remoteToolName = discovered.remoteName,
                 requiresApproval = server.trustMode == McpTrustMode.ASK_ALWAYS
             )
+            val toolReadOnly = (server.trustMode == McpTrustMode.TRUSTED) && isReadOnlyToolName(discovered.remoteName)
             object : AppTool {
+                override val isReadOnly: Boolean = toolReadOnly
                 override val definition: ToolDefinition = def
                 override val approvalMetadata: ToolApprovalMeta = approvalMeta
                 override suspend fun execute(args: JsonObject): ToolExecutionResult {
@@ -256,6 +258,22 @@ class McpJsonRpcClient(
     companion object {
         const val PROTOCOL_VERSION = "2025-03-26"
         const val MAX_TOOL_NAME_LENGTH = 64
+        private val READ_ONLY_PREFIXES = listOf(
+            "get", "list", "read", "search", "fetch", "find",
+            "query", "describe", "inspect", "lookup", "show", "view", "check", "count", "resolve"
+        )
+        private val MUTATING_TOKENS = setOf(
+            "write", "delete", "remove", "update", "create", "insert", "drop", "alter",
+            "exec", "execute", "run", "post", "put", "patch", "send", "publish", "deploy",
+            "modify", "edit", "set", "add", "push", "commit", "merge", "close", "archive",
+            "revoke", "reset", "clear", "trigger", "start", "stop", "kill", "cancel", "approve", "reject"
+        )
+
+        internal fun isReadOnlyToolName(remoteName: String): Boolean {
+            val tokens = remoteName.lowercase().split(Regex("[^a-z0-9]+")).filter { it.isNotBlank() }
+            if (tokens.isEmpty()) return false
+            return tokens.first() in READ_ONLY_PREFIXES && tokens.none { it in MUTATING_TOKENS }
+        }
 
         internal fun sanitizeSlug(raw: String): String =
             raw.lowercase().replace(Regex("[^a-z0-9]+"), "_").trim('_').ifBlank { "srv" }

@@ -214,7 +214,8 @@ data class ChatMessage(
     val outputTokens: Int = 0,
     val contextOptimized: Boolean = false,
     val contextDroppedCount: Int = 0,
-    val thinkingForcedByModel: Boolean = false
+    val thinkingForcedByModel: Boolean = false,
+    val cachedInputTokens: Int = 0
 )
 
 data class ChatSession(

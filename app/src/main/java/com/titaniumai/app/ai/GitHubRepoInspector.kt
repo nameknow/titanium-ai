@@ -25,8 +25,9 @@ class GitHubRepoInspector(private val tokenProvider: () -> String) {
     }
 
     fun createTools(maxTotalChars: Int = TOTAL_CHAR_BUDGET): List<AppTool> {
-        var remainingBudget = maxTotalChars
+        val remainingBudget = java.util.concurrent.atomic.AtomicInteger(maxTotalChars)
         val treeTool = object : AppTool {
+            override val isReadOnly: Boolean = true
             override val definition = ToolDefinition(
                 name = "github_repo_tree",
                 description = "Bir GitHub deposunun meta bilgilerini ve tam dosya ağacını getirir. Hangi dosyaları okuyacağınıza karar vermek için önce bunu çağırın.",
@@ -48,6 +49,7 @@ class GitHubRepoInspector(private val tokenProvider: () -> String) {
         }
 
         val readFileTool = object : AppTool {
+            override val isReadOnly: Boolean = true
             override val definition = ToolDefinition(
                 name = "github_read_file",
                 description = "Bir GitHub deposundaki belirli bir dosyanın ham içeriğini okur (ör. README.md, app/build.gradle.kts, ChatController.kt).",
@@ -65,16 +67,18 @@ class GitHubRepoInspector(private val tokenProvider: () -> String) {
                         isError = true
                     )
                 }
-                if (remainingBudget <= 0) {
+                val budgetNow = remainingBudget.get()
+                if (budgetNow <= 0) {
                     return ToolExecutionResult(
                         content = "Okuma bütçesi ($maxTotalChars karakter) doldu. Mevcut okunan dosyalarla analizi tamamlayın.",
                         summary = "GitHub okuma bütçesi doldu",
                         isError = true
                     )
                 }
-                val result = fetchRepoFile(owner, repo, path, remainingBudget)
+                val result = fetchRepoFile(owner, repo, path, budgetNow)
                 if (!result.isError) {
-                    remainingBudget = (remainingBudget - result.content.length).coerceAtLeast(0)
+                    val used = result.content.length
+                    remainingBudget.updateAndGet { cur -> (cur - used).coerceAtLeast(0) }
                 }
                 return result
             }

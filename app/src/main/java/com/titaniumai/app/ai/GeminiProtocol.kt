@@ -45,10 +45,8 @@ class GeminiProtocol : ChatProtocol {
             val root = JsonSafe.parse(data).asObj() ?: return@readSse
 
             root.obj("usageMetadata")?.let { meta ->
-                val inp = meta.int("promptTokenCount") ?: 0
-                val out = (meta.int("candidatesTokenCount") ?: 0) + (meta.int("thoughtsTokenCount") ?: 0)
-                if (inp > 0 || out > 0) {
-                    val deltaUsage = TokenUsage(inp, out)
+                val deltaUsage = com.titaniumai.app.ai.prompt.PromptCachePolicy.parseGeminiUsage(meta)
+                if (deltaUsage.inputTokens > 0 || deltaUsage.outputTokens > 0 || deltaUsage.cachedInputTokens > 0) {
                     usage = usage.merge(deltaUsage)
                     onChunk(StreamChunk(usage = deltaUsage))
                 }
@@ -118,7 +116,7 @@ class GeminiProtocol : ChatProtocol {
             put("tools", buildJsonArray {
                 add(buildJsonObject {
                     put("functionDeclarations", buildJsonArray {
-                        request.tools.forEach { tool ->
+                        request.tools.sortedBy { it.name }.forEach { tool ->
                             val schema = sanitizeSchemaForGemini(JsonSafe.parse(tool.inputSchemaJson).asObj())
                             add(buildJsonObject {
                                 put("name", tool.name)
@@ -134,7 +132,9 @@ class GeminiProtocol : ChatProtocol {
     }
 
     private fun buildContents(request: ProtocolRequest): JsonArray = buildJsonArray {
-        val grouped = groupAdjacentByRole(AgentTurn.ensureLeadingUserRole(request.history))
+        val safeHistory = AgentTurn.ensureLeadingUserRole(request.history)
+        val lastUserId = safeHistory.lastOrNull { it.role == MessageRole.USER }?.id
+        val grouped = groupAdjacentByRole(safeHistory)
         grouped.forEach { (role, group) ->
             val apiRole = if (role == MessageRole.USER) "user" else "model"
             add(buildJsonObject {
@@ -142,7 +142,13 @@ class GeminiProtocol : ChatProtocol {
                 put("parts", buildJsonArray {
                     group.forEach { msg ->
                         val msgAtt = request.attachmentsByMessageId[msg.id].orEmpty()
-                        add(buildJsonObject { put("text", ProtocolHttp.appendTextAttachments(msg.content, msgAtt)) })
+                        val baseText = ProtocolHttp.appendTextAttachments(msg.content, msgAtt)
+                        val text = if (msg.id == lastUserId) {
+                            ProtocolHttp.appendDynamicTurnContext(baseText, request.dynamicTurnContext)
+                        } else {
+                            baseText
+                        }
+                        add(buildJsonObject { put("text", text) })
                         if (request.model.supportsVision) {
                             msgAtt.filter { it.isImage && !it.base64Data.isNullOrBlank() }.forEach { img ->
                                 add(buildJsonObject {

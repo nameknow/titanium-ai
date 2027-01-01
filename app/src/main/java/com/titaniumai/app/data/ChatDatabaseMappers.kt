@@ -30,7 +30,9 @@ internal object ChatDatabaseMappers {
             inputTokens = c.getInt(16),
             outputTokens = c.getInt(17),
             contextOptimized = c.getInt(18) == 1,
-            contextDroppedCount = c.getInt(19)
+            contextDroppedCount = c.getInt(19),
+            cachedInputTokens = c.getInt(20),
+            thinkingForcedByModel = c.getInt(21) == 1
         )
     }
 
@@ -55,6 +57,8 @@ internal object ChatDatabaseMappers {
         put("output_tokens", msg.outputTokens)
         put("context_optimized", if (msg.contextOptimized) 1 else 0)
         put("context_dropped_count", msg.contextDroppedCount)
+        put("cached_input_tokens", msg.cachedInputTokens)
+        put("thinking_forced", if (msg.thinkingForcedByModel) 1 else 0)
     }
 
     fun sessionToValues(session: ChatSession): ContentValues = ContentValues().apply {
@@ -66,14 +70,21 @@ internal object ChatDatabaseMappers {
 
     fun customModelFromCursor(c: Cursor): ModelSpec {
         val prov = runCatching { ProviderId.valueOf(c.getString(0)) }.getOrDefault(ProviderId.CUSTOM)
+        val supportsReasoning = c.getInt(3) == 1
+        val rawMode = if (c.columnCount > 6) c.getString(6).orEmpty() else ""
+        val mode = rawMode.takeIf { it.isNotBlank() }?.let {
+            runCatching { com.titaniumai.app.ai.capabilities.ReasoningMode.valueOf(it) }.getOrNull()
+        } ?: if (supportsReasoning) com.titaniumai.app.ai.capabilities.ReasoningMode.OPTIONAL
+        else com.titaniumai.app.ai.capabilities.ReasoningMode.NONE
         return ModelSpec(
             id = c.getString(1),
             displayName = c.getString(2),
             provider = prov,
-            supportsReasoning = c.getInt(3) == 1,
+            supportsReasoning = mode != com.titaniumai.app.ai.capabilities.ReasoningMode.NONE,
             supportsVision = c.getInt(4) == 1,
             isCustom = true,
-            contextWindow = c.getInt(5).takeIf { it > 0 } ?: 128_000
+            contextWindow = c.getInt(5).takeIf { it > 0 } ?: 128_000,
+            reasoningMode = mode
         )
     }
 
@@ -84,6 +95,7 @@ internal object ChatDatabaseMappers {
         put("supports_reasoning", if (model.supportsReasoning) 1 else 0)
         put("supports_vision", if (model.supportsVision) 1 else 0)
         put("context_window", model.contextWindow)
+        put("reasoning_mode", model.reasoningMode.name)
     }
 
     private fun encodeStoredAttachments(list: List<StoredAttachment>): String =

@@ -4,6 +4,8 @@ import com.titaniumai.app.ai.JsonSafe.asObj
 import com.titaniumai.app.ai.JsonSafe.int
 import com.titaniumai.app.ai.JsonSafe.obj
 import com.titaniumai.app.ai.JsonSafe.str
+import com.titaniumai.app.ai.capabilities.ReasoningRequestMapper
+import com.titaniumai.app.ai.prompt.PromptCachePolicy
 import com.titaniumai.app.data.ChatMessage
 import com.titaniumai.app.data.MessageRole
 import kotlinx.serialization.json.JsonArray
@@ -57,10 +59,10 @@ class AnthropicProtocol : ChatProtocol {
             val root = JsonSafe.parse(data).asObj() ?: return@readSse
             when (root.str("type")) {
                 "message_start" -> {
-                    val u = root.obj("message").obj("usage")
-                    val inp = u.int("input_tokens") ?: 0
-                    if (inp > 0) {
-                        val deltaUsage = TokenUsage(inputTokens = inp)
+                    val deltaUsage = com.titaniumai.app.ai.prompt.PromptCachePolicy.parseAnthropicStartUsage(
+                        root.obj("message").obj("usage")
+                    )
+                    if (deltaUsage.inputTokens > 0 || deltaUsage.cachedInputTokens > 0) {
                         usage = usage.merge(deltaUsage)
                         onChunk(StreamChunk(usage = deltaUsage))
                     }
@@ -171,21 +173,38 @@ class AnthropicProtocol : ChatProtocol {
         put("model", request.model.id)
         put("max_tokens", 8192)
         put("stream", true)
-        if (request.systemPrompt.isNotBlank()) put("system", request.systemPrompt)
-        com.titaniumai.app.ai.capabilities.ReasoningRequestMapper.mapAnthropicFields(
+        val useCache = PromptCachePolicy.shouldUseAnthropicCacheControl(request)
+        if (request.systemPrompt.isNotBlank()) {
+            if (useCache) {
+                put("system", buildJsonArray {
+                    add(buildJsonObject {
+                        put("type", "text")
+                        put("text", request.systemPrompt)
+                        put("cache_control", PromptCachePolicy.ephemeralCacheControl())
+                    })
+                })
+            } else {
+                put("system", request.systemPrompt)
+            }
+        }
+        ReasoningRequestMapper.mapAnthropicFields(
             model = request.model,
             requestedEffort = request.effort,
             fallback = request.reasoningFallback
         ).forEach { (key, value) -> put(key, value) }
         if (request.tools.isNotEmpty()) {
+            val sortedTools = request.tools.sortedBy { it.name }
             put("tools", buildJsonArray {
-                request.tools.forEach { tool ->
+                sortedTools.forEachIndexed { idx, tool ->
                     val schema = JsonSafe.parse(tool.inputSchemaJson).asObj()
                         ?: buildJsonObject { put("type", "object") }
                     add(buildJsonObject {
                         put("name", tool.name)
                         put("description", tool.description)
                         put("input_schema", schema)
+                        if (useCache && idx == sortedTools.lastIndex) {
+                            put("cache_control", PromptCachePolicy.ephemeralCacheControl())
+                        }
                     })
                 }
             })
@@ -196,12 +215,18 @@ class AnthropicProtocol : ChatProtocol {
     private fun buildMessages(request: ProtocolRequest): JsonArray = buildJsonArray {
         val safeHistory = AgentTurn.ensureLeadingUserRole(request.history)
         val grouped = groupAdjacentByRole(safeHistory)
-        grouped.forEach { (role, group) ->
+        val lastUserGroupIdx = grouped.indexOfLast { it.first == MessageRole.USER }
+        grouped.forEachIndexed { groupIdx, (role, group) ->
             val apiRole = if (role == MessageRole.USER) "user" else "assistant"
             val blocks = mutableListOf<JsonObject>()
-            group.forEach { msg ->
+            group.forEachIndexed { msgIdx, msg ->
                 val msgAtt = request.attachmentsByMessageId[msg.id].orEmpty()
-                val text = ProtocolHttp.appendTextAttachments(msg.content, msgAtt)
+                val baseText = ProtocolHttp.appendTextAttachments(msg.content, msgAtt)
+                val text = if (groupIdx == lastUserGroupIdx && msgIdx == group.lastIndex) {
+                    ProtocolHttp.appendDynamicTurnContext(baseText, request.dynamicTurnContext)
+                } else {
+                    baseText
+                }
                 val imgs = if (request.model.supportsVision) {
                     msgAtt.filter { it.isImage && !it.base64Data.isNullOrBlank() }
                 } else {

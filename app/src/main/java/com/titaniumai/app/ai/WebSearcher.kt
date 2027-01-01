@@ -50,6 +50,7 @@ class WebSearcher(
 ) {
 
     fun asAppTool(providerOverride: WebSearchProvider? = null): AppTool = object : AppTool {
+        override val isReadOnly: Boolean = true
         override val definition = ToolDefinition(
             name = "web_search",
             description = "Güncel web kaynaklarında arama yapar ve başlık, özet ile gerçek kaynak URL'lerini döndürür.",

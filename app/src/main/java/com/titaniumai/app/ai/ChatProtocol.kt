@@ -17,19 +17,25 @@ import kotlin.coroutines.resumeWithException
 
 data class TokenUsage(
     val inputTokens: Int = 0,
-    val outputTokens: Int = 0
+    val outputTokens: Int = 0,
+    val cachedInputTokens: Int = 0,
+    val cacheWriteTokens: Int = 0
 ) {
     fun merge(other: TokenUsage?): TokenUsage {
         if (other == null) return this
         return TokenUsage(
             inputTokens = if (other.inputTokens > 0) other.inputTokens else inputTokens,
-            outputTokens = if (other.outputTokens > 0) other.outputTokens else outputTokens
+            outputTokens = if (other.outputTokens > 0) other.outputTokens else outputTokens,
+            cachedInputTokens = if (other.cachedInputTokens > 0) other.cachedInputTokens else cachedInputTokens,
+            cacheWriteTokens = if (other.cacheWriteTokens > 0) other.cacheWriteTokens else cacheWriteTokens
         )
     }
 
     operator fun plus(other: TokenUsage): TokenUsage = TokenUsage(
         inputTokens = inputTokens + other.inputTokens,
-        outputTokens = outputTokens + other.outputTokens
+        outputTokens = outputTokens + other.outputTokens,
+        cachedInputTokens = cachedInputTokens + other.cachedInputTokens,
+        cacheWriteTokens = cacheWriteTokens + other.cacheWriteTokens
     )
 }
 
@@ -86,7 +92,9 @@ data class ProtocolRequest(
     val tools: List<ToolDefinition> = emptyList(),
     val toolTurns: List<ToolTurnRecord> = emptyList(),
     val reasoningFallback: ReasoningFallbackOverride = ReasoningFallbackOverride.NONE,
-    val cacheFallback: CacheFallbackOverride = CacheFallbackOverride.NONE
+    val cacheFallback: CacheFallbackOverride = CacheFallbackOverride.NONE,
+    val dynamicTurnContext: String = "",
+    val sessionId: String? = null
 )
 
 interface ChatProtocol {
@@ -111,6 +119,12 @@ internal object ProtocolHttp {
                 append(doc.textContent)
             }
         }
+    }
+
+    fun appendDynamicTurnContext(baseText: String, dynamicTurnContext: String): String {
+        val clean = dynamicTurnContext.trim()
+        if (clean.isEmpty()) return baseText
+        return if (baseText.isBlank()) clean else "$baseText\n\n$clean"
     }
 
     suspend fun openSsePost(

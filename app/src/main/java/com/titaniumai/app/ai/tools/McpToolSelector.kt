@@ -65,7 +65,7 @@ object McpToolSelector {
             inputSchemaJson = """{"type":"object","properties":{"server_id":{"type":"string","description":"Yüklenecek MCP sunucusunun ID veya adı"}},"required":["server_id"]}"""
         )
 
-        val activatedIds = mutableSetOf<String>()
+        val activatedIds: MutableSet<String> = java.util.Collections.synchronizedSet(mutableSetOf())
         return object : AppTool {
             override val definition: ToolDefinition = def
             override val isReadOnly: Boolean = true
