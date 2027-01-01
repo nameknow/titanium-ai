@@ -16,7 +16,7 @@ import com.titaniumai.app.ui.LocalTitaniumPalette
 
 enum class BrandKey {
     OPENAI, ANTHROPIC, GEMINI, DEEPSEEK, XAI, MISTRAL, GROQ,
-    OPENROUTER, PERPLEXITY, FIREWORKS, OLLAMA, KIMI, GLM, QWEN,
+    OPENROUTER, PERPLEXITY, FIREWORKS, TOGETHER, OLLAMA, KIMI, GLM, QWEN,
     MINIMAX, NVIDIA, META, GITHUB, CONTEXT7, DEEPWIKI, FIRECRAWL,
     TAVILY, BRAVE, EXA, SUPABASE, CLOUDFLARE, SENTRY, NOTION,
     LINEAR, STRIPE, HUGGINGFACE, CANVA, GENERIC
@@ -33,6 +33,7 @@ fun resolveProviderBrand(provider: ProviderId): BrandKey = when (provider) {
     ProviderId.MISTRAL -> BrandKey.MISTRAL
     ProviderId.PERPLEXITY -> BrandKey.PERPLEXITY
     ProviderId.FIREWORKS -> BrandKey.FIREWORKS
+    ProviderId.TOGETHER -> BrandKey.TOGETHER
     ProviderId.OLLAMA -> BrandKey.OLLAMA
     ProviderId.CUSTOM -> BrandKey.GENERIC
 }
