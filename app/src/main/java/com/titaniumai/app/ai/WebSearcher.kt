@@ -13,6 +13,8 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.add
+import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import java.net.HttpURLConnection
@@ -22,7 +24,8 @@ import java.net.URLEncoder
 data class WebSearchHit(
     val title: String,
     val url: String,
-    val snippet: String
+    val snippet: String,
+    val publishedDate: String = ""
 )
 
 data class WebSearchResult(
@@ -57,8 +60,8 @@ class WebSearcher(
         override val traceType: TraceStepType = TraceStepType.WEB_SEARCH
         override val definition = ToolDefinition(
             name = "web_search",
-            description = "Güncel web kaynaklarında arama yapar ve başlık, kısa özet ile kaynak URL'lerini döndürür.",
-            inputSchemaJson = """{"type":"object","properties":{"query":{"type":"string","description":"Arama sorgusu"}},"required":["query"]}"""
+            description = WebSearchOptions.TOOL_DESCRIPTION,
+            inputSchemaJson = WebSearchOptions.TOOL_INPUT_SCHEMA
         )
 
         override suspend fun execute(args: JsonObject): ToolExecutionResult {
@@ -71,7 +74,8 @@ class WebSearcher(
                     traceType = TraceStepType.WEB_SEARCH
                 )
             }
-            val result = search(query, providerOverride ?: providerSelector())
+            val options = WebSearchOptions.fromArgs(args)
+            val result = search(query, providerOverride ?: providerSelector(), options)
             if (!result.errorMessage.isNullOrBlank()) {
                 return ToolExecutionResult(
                     content = "Web araması başarısız ('$query'): ${result.errorMessage}",
@@ -90,7 +94,8 @@ class WebSearcher(
             }
             val formatted = buildString {
                 result.hits.forEachIndexed { idx, hit ->
-                    append("[${idx + 1}] ${hit.title} | ${hit.url}\n")
+                    val datePart = if (hit.publishedDate.isNotBlank()) " (${hit.publishedDate})" else ""
+                    append("[${idx + 1}] ${hit.title}$datePart | ${hit.url}\n")
                     if (hit.snippet.isNotBlank()) append("${hit.snippet}\n")
                 }
             }.trim()
@@ -112,16 +117,30 @@ class WebSearcher(
 
     suspend fun search(
         query: String,
-        preferredProvider: WebSearchProvider = providerSelector()
+        preferredProvider: WebSearchProvider = providerSelector(),
+        options: WebSearchOptions = WebSearchOptions()
     ): WebSearchResult = withContext(Dispatchers.IO) {
         val braveKey = secretStore?.getBraveApiKey().orEmpty().trim()
         val tavilyKey = secretStore?.getTavilyApiKey().orEmpty().trim()
         val resolved = resolveProvider(preferredProvider, braveKey, tavilyKey)
-        when (resolved) {
-            WebSearchProvider.BRAVE -> searchBrave(query, braveKey)
-            WebSearchProvider.TAVILY -> searchTavily(query, tavilyKey)
-            else -> searchDuckDuckGo(query)
+        val primary = executeProviderSearch(resolved, query, options, braveKey, tavilyKey)
+        if (options.includeDomains.isNotEmpty() && primary.errorMessage.isNullOrBlank() && primary.hits.isEmpty()) {
+            executeProviderSearch(resolved, query, options.copy(includeDomains = emptyList()), braveKey, tavilyKey)
+        } else {
+            primary
         }
+    }
+
+    private suspend fun executeProviderSearch(
+        provider: WebSearchProvider,
+        query: String,
+        options: WebSearchOptions,
+        braveKey: String,
+        tavilyKey: String
+    ): WebSearchResult = when (provider) {
+        WebSearchProvider.BRAVE -> searchBrave(query, braveKey, options)
+        WebSearchProvider.TAVILY -> searchTavily(query, tavilyKey, options)
+        else -> searchDuckDuckGo(query, options)
     }
 
     internal fun resolveProvider(
@@ -152,14 +171,17 @@ class WebSearcher(
             val compactSnippet = hit.snippet.replace(Regex("\\s+"), " ").trim().let { s ->
                 if (s.length > maxSnippet) s.take((maxSnippet - 3).coerceAtLeast(0)).trimEnd() + "..." else s
             }
-            WebSearchHit(cleanTitle, cleanUrl, compactSnippet)
+            val cleanDate = WebSearchOptions.normalizePublishedDate(hit.publishedDate)
+            WebSearchHit(cleanTitle, cleanUrl, compactSnippet, cleanDate)
         }.take(maxHits)
     }
 
-    private suspend fun searchBrave(query: String, apiKey: String): WebSearchResult {
+    private suspend fun searchBrave(query: String, apiKey: String, options: WebSearchOptions): WebSearchResult {
         val fetchCount = (budgetConfig.maxWebResults * 2).coerceAtLeast(4)
-        val encoded = URLEncoder.encode(query.trim(), "UTF-8")
-        val endpoint = "https://api.search.brave.com/res/v1/web/search?q=$encoded&count=$fetchCount"
+        val effectiveQuery = options.applySiteOperators(query)
+        val encoded = URLEncoder.encode(effectiveQuery, "UTF-8")
+        val freshnessParam = options.toBraveFreshness()?.let { "&freshness=$it" }.orEmpty()
+        val endpoint = "https://api.search.brave.com/res/v1/web/search?q=$encoded&count=$fetchCount$freshnessParam"
         val headers = mapOf("Accept" to "application/json", "X-Subscription-Token" to apiKey)
         val (err, http) = executeHttp("GET", endpoint, headers, null)
         if (err != null || http == null) return errorResult(query, err ?: "Brave Search bağlantısı kurulamadı.", WebSearchProvider.BRAVE)
@@ -171,12 +193,13 @@ class WebSearcher(
             ?: return errorResult(query, "Brave Search JSON yanıtı ayrıştırılamadı.", WebSearchProvider.BRAVE)
         val rawHits = (root.obj("web").arr("results") ?: emptyList()).mapNotNull { el ->
             val item = el.asObj() ?: return@mapNotNull null
-            WebSearchHit(item.str("title").orEmpty(), item.str("url").orEmpty(), item.str("description").orEmpty())
+            val age = item.str("age").orEmpty().ifBlank { item.str("page_age").orEmpty() }
+            WebSearchHit(item.str("title").orEmpty(), item.str("url").orEmpty(), item.str("description").orEmpty(), age)
         }
         return successResult(query, normalizeHits(rawHits), WebSearchProvider.BRAVE)
     }
 
-    private suspend fun searchTavily(query: String, apiKey: String): WebSearchResult {
+    private suspend fun searchTavily(query: String, apiKey: String, options: WebSearchOptions): WebSearchResult {
         val fetchCount = (budgetConfig.maxWebResults * 2).coerceAtLeast(4)
         val endpoint = "https://api.tavily.com/search"
         val headers = mapOf(
@@ -188,6 +211,14 @@ class WebSearcher(
             put("query", query.trim())
             put("max_results", fetchCount)
             put("search_depth", "basic")
+            put("include_published_date", true)
+            options.timeRange?.let { put("time_range", it) }
+            options.topic?.let { put("topic", it) }
+            if (options.includeDomains.isNotEmpty()) {
+                put("include_domains", buildJsonArray {
+                    options.includeDomains.forEach { add(it) }
+                })
+            }
         }.toString()
         val (err, http) = executeHttp("POST", endpoint, headers, payload)
         if (err != null || http == null) return errorResult(query, err ?: "Tavily bağlantısı kurulamadı.", WebSearchProvider.TAVILY)
@@ -199,14 +230,21 @@ class WebSearcher(
             ?: return errorResult(query, "Tavily JSON yanıtı ayrıştırılamadı.", WebSearchProvider.TAVILY)
         val rawHits = (root.arr("results") ?: emptyList()).mapNotNull { el ->
             val item = el.asObj() ?: return@mapNotNull null
-            WebSearchHit(item.str("title").orEmpty(), item.str("url").orEmpty(), item.str("content").orEmpty())
+            WebSearchHit(
+                title = item.str("title").orEmpty(),
+                url = item.str("url").orEmpty(),
+                snippet = item.str("content").orEmpty(),
+                publishedDate = item.str("published_date").orEmpty()
+            )
         }
         return successResult(query, normalizeHits(rawHits), WebSearchProvider.TAVILY)
     }
 
-    private suspend fun searchDuckDuckGo(query: String): WebSearchResult {
-        val encoded = URLEncoder.encode(query.trim(), "UTF-8")
-        val endpoint = "https://html.duckduckgo.com/html/?q=$encoded"
+    private suspend fun searchDuckDuckGo(query: String, options: WebSearchOptions): WebSearchResult {
+        val effectiveQuery = options.applySiteOperators(query)
+        val encoded = URLEncoder.encode(effectiveQuery, "UTF-8")
+        val dfParam = options.toDdgDf()?.let { "&df=$it" }.orEmpty()
+        val endpoint = "https://html.duckduckgo.com/html/?q=$encoded$dfParam"
         val headers = mapOf("User-Agent" to "Mozilla/5.0 (Linux; Android 15) TitaniumAI/3.5")
         val (err, http) = executeHttp("GET", endpoint, headers, null)
         if (err != null || http == null) return errorResult(query, err ?: "DuckDuckGo bağlantısı kurulamadı.", WebSearchProvider.DUCKDUCKGO)

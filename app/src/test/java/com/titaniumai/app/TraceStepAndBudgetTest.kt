@@ -5,7 +5,11 @@ import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 import com.titaniumai.app.ai.GitHubRepoInspector
 import com.titaniumai.app.ai.JsonSafe
+import com.titaniumai.app.ai.JsonSafe.arr
 import com.titaniumai.app.ai.JsonSafe.asObj
+import com.titaniumai.app.ai.JsonSafe.asPrim
+import com.titaniumai.app.ai.JsonSafe.bool
+import com.titaniumai.app.ai.JsonSafe.str
 import com.titaniumai.app.ai.WebHttpResponse
 import com.titaniumai.app.ai.WebSearcher
 import com.titaniumai.app.ai.agent.AgentBudgetConfig
@@ -21,7 +25,9 @@ import com.titaniumai.app.data.ProviderId
 import com.titaniumai.app.data.SecretStore
 import com.titaniumai.app.data.WebSearchProvider
 import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.contentOrNull
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -144,6 +150,75 @@ class TraceStepAndBudgetTest {
         val firstSnippetLine = result.content.lineSequence().drop(1).first()
         assertTrue(firstSnippetLine.length <= 180)
         assertTrue(firstSnippetLine.endsWith("..."))
+    }
+
+    @Test
+    fun webSearcherMapsTimeRangeIncludeDomainsPublishedDateAndFallsBackWhenDomainSearchEmpty() = runTest {
+        val capturedPayloads = mutableListOf<String>()
+        val secrets = object : SecretStore {
+            override fun getApiKey(provider: ProviderId) = ""
+            override fun getBaseUrl(provider: ProviderId) = ""
+            override fun getGitHubToken() = ""
+            override fun getTavilyApiKey() = "tvly-test"
+            override fun getBraveApiKey() = "brave-test"
+            override fun getMcpToken(serverId: String) = ""
+            override fun hasMcpToken(serverId: String) = false
+            override fun saveMcpToken(serverId: String, token: String) = Unit
+            override fun deleteMcpToken(serverId: String) = Unit
+        }
+        val tavilySearcher = WebSearcher(
+            secretStore = secrets,
+            providerSelector = { WebSearchProvider.TAVILY },
+            httpRequester = { _, _, _, body ->
+                capturedPayloads.add(body.orEmpty())
+                if (capturedPayloads.size == 1) {
+                    WebHttpResponse(200, """{"results":[]}""")
+                } else {
+                    WebHttpResponse(
+                        200,
+                        """{"results":[{"title":"RTX 5070 Fiyatı","url":"https://www.epey.com/ekran-karti/rtx-5070.html","content":"Güncel liste","published_date":"2026-12-28T11:30:00Z"}]}"""
+                    )
+                }
+            }
+        )
+
+        val tavilyRes = tavilySearcher.asAppTool(WebSearchProvider.TAVILY).execute(
+            JsonSafe.parse(
+                """{"query":"RTX 5070 fiyat","time_range":"month","topic":"news","include_domains":["epey.com","akakce.com"]}"""
+            ).asObj()!!
+        )
+        assertEquals(2, capturedPayloads.size)
+        val firstReq = JsonSafe.parse(capturedPayloads[0]).asObj()!!
+        assertEquals("month", firstReq.str("time_range"))
+        assertEquals("news", firstReq.str("topic"))
+        assertEquals(true, firstReq.bool("include_published_date"))
+        assertEquals(
+            listOf("epey.com", "akakce.com"),
+            firstReq.arr("include_domains")?.mapNotNull { it.asPrim()?.contentOrNull }
+        )
+        val fallbackReq = JsonSafe.parse(capturedPayloads[1]).asObj()!!
+        assertEquals("month", fallbackReq.str("time_range"))
+        assertNull(fallbackReq.arr("include_domains"))
+        assertTrue(tavilyRes.content.startsWith("[1] RTX 5070 Fiyatı (2026-12-28) | https://www.epey.com/ekran-karti/rtx-5070.html"))
+
+        val capturedUrls = mutableListOf<String>()
+        val braveSearcher = WebSearcher(
+            secretStore = secrets,
+            providerSelector = { WebSearchProvider.BRAVE },
+            httpRequester = { _, url, _, _ ->
+                capturedUrls.add(url)
+                WebHttpResponse(
+                    200,
+                    """{"web":{"results":[{"title":"Brave Hit","url":"https://akakce.com/item","description":"Fiyat","age":"2 days ago"}]}}"""
+                )
+            }
+        )
+        val braveRes = braveSearcher.asAppTool(WebSearchProvider.BRAVE).execute(
+            JsonSafe.parse("""{"query":"rtx 5070","time_range":"week","include_domains":["akakce.com"]}""").asObj()!!
+        )
+        assertTrue(capturedUrls.single().contains("freshness=pw"))
+        assertTrue(capturedUrls.single().contains("site%3Aakakce.com"))
+        assertTrue(braveRes.content.contains("[1] Brave Hit (2 days ago) | https://akakce.com/item"))
     }
 
     @Test

@@ -68,6 +68,18 @@ class MarkdownParserTest {
     }
 
     @Test
+    fun unescapesMarkdownBackslashEscapesWithoutCorruptingInlineCode() {
+        val escapedNote = MarkdownParser.parseInlineTokens("""\*Not: fiyatlar değişebilir*""")
+        assertEquals(listOf(InlineToken.Plain("*Not: fiyatlar değişebilir*")), escapedNote)
+
+        val mixed = MarkdownParser.parseInlineTokens("""A \_b\_ ve \`kod\` ile `ham\*kod` ve **kalın \* metin**""")
+        assertEquals(InlineToken.Plain("A _b_ ve `kod` ile "), mixed[0])
+        assertEquals(InlineToken.Code("""ham\*kod"""), mixed[1])
+        assertEquals(InlineToken.Plain(" ve "), mixed[2])
+        assertEquals(InlineToken.Bold("kalın * metin"), mixed[3])
+    }
+
+    @Test
     fun splitStablePrefixPreservesFenceIntegrityAndBlockEquivalence() {
         val streaming = """
             İlk paragraf tamamlandı.

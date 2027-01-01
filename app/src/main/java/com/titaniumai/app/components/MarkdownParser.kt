@@ -21,8 +21,9 @@ sealed interface InlineToken {
 object MarkdownParser {
     private val ORDERED_LIST_REGEX = Regex("^(\\d+\\.)\\s+(.*)$")
     private val TABLE_SEP_REGEX = Regex("^\\|?[\\s:|-]+\\|?$")
+    private val ESCAPE_REGEX = Regex("""\\([*_`~\\\[\]])""")
     private val INLINE_REGEX = Regex(
-        """(\[[^\]\n]+]\(https?://[^\s)]+\)|`[^`\n]+`|\*\*[^*\n]+\*\*|~~[^~\n]+~~|\*[^*\n]+\*)"""
+        """(`[^`\n]+`|\\[*_`~\\\[\]]|\[[^\]\n]+]\(https?://[^\s)]+\)|\*\*(?:\\.|[^*\n])+\*\*|~~(?:\\.|[^~\n])+~~|\*(?:\\.|[^*\n])+\*)"""
     )
 
     fun splitStablePrefix(raw: String): Pair<String, String> {
@@ -143,32 +144,46 @@ object MarkdownParser {
         var cursor = 0
         INLINE_REGEX.findAll(text).forEach { match ->
             if (match.range.first > cursor) {
-                tokens.add(InlineToken.Plain(text.substring(cursor, match.range.first)))
+                appendPlain(tokens, text.substring(cursor, match.range.first))
             }
             val raw = match.value
             when {
+                raw.startsWith("`") -> tokens.add(InlineToken.Code(raw.drop(1).dropLast(1)))
+                raw.startsWith("\\") && raw.length == 2 -> appendPlain(tokens, raw.substring(1))
                 raw.startsWith("[") -> {
                     val splitIdx = raw.indexOf("](")
                     if (splitIdx > 1 && raw.endsWith(")")) {
-                        val label = raw.substring(1, splitIdx)
+                        val label = unescapeInline(raw.substring(1, splitIdx))
                         val url = raw.substring(splitIdx + 2, raw.length - 1)
                         tokens.add(InlineToken.Link(label, url))
                     } else {
-                        tokens.add(InlineToken.Plain(raw))
+                        appendPlain(tokens, raw)
                     }
                 }
-                raw.startsWith("`") -> tokens.add(InlineToken.Code(raw.drop(1).dropLast(1)))
-                raw.startsWith("**") -> tokens.add(InlineToken.Bold(raw.drop(2).dropLast(2)))
-                raw.startsWith("~~") -> tokens.add(InlineToken.Strike(raw.drop(2).dropLast(2)))
-                raw.startsWith("*") -> tokens.add(InlineToken.Italic(raw.drop(1).dropLast(1)))
+                raw.startsWith("**") -> tokens.add(InlineToken.Bold(unescapeInline(raw.drop(2).dropLast(2))))
+                raw.startsWith("~~") -> tokens.add(InlineToken.Strike(unescapeInline(raw.drop(2).dropLast(2))))
+                raw.startsWith("*") -> tokens.add(InlineToken.Italic(unescapeInline(raw.drop(1).dropLast(1))))
             }
             cursor = match.range.last + 1
         }
         if (cursor < text.length) {
-            tokens.add(InlineToken.Plain(text.substring(cursor)))
+            appendPlain(tokens, text.substring(cursor))
         }
         return tokens
     }
+
+    private fun appendPlain(tokens: MutableList<InlineToken>, segment: String) {
+        if (segment.isEmpty()) return
+        val last = tokens.lastOrNull()
+        if (last is InlineToken.Plain) {
+            tokens[tokens.lastIndex] = InlineToken.Plain(last.text + segment)
+        } else {
+            tokens.add(InlineToken.Plain(segment))
+        }
+    }
+
+    private fun unescapeInline(segment: String): String =
+        ESCAPE_REGEX.replace(segment) { it.groupValues[1] }
 
     private fun countLeadingSpaces(line: String): Int {
         var count = 0

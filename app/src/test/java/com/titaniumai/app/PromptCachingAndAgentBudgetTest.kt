@@ -89,6 +89,15 @@ class PromptCachingAndAgentBudgetTest {
     }
 
     @Test
+    fun staticPromptIncludesCacheFriendlyDailyDateWithoutClockTime() {
+        val promptA = StaticPromptBuilder.build("Sen Titanium AI'sın.", todayProvider = { "2026-12-28" })
+        val promptB = StaticPromptBuilder.build("Sen Titanium AI'sın.", todayProvider = { "2026-12-28" })
+        assertEquals(promptA, promptB)
+        assertTrue(promptA.contains("Bugünün tarihi: 2026-12-28"))
+        assertFalse(Regex("\\d{2}:\\d{2}").containsMatchIn(promptA))
+    }
+
+    @Test
     fun providerCacheHeadersAndUsageParsersWorkAcrossAnthropicOpenRouterDeepSeekAndGemini() {
         val tools = listOf(
             ToolDefinition("z_tool", "Z", """{"type":"object"}"""),
