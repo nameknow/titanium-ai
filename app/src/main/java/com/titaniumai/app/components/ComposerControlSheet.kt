@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Description
+import androidx.compose.material.icons.outlined.Hub
 import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.Memory
 import androidx.compose.material.icons.outlined.PhotoCamera
@@ -36,6 +37,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.titaniumai.app.data.AgentCouncil
 import com.titaniumai.app.data.AppSettings
 import com.titaniumai.app.data.DefaultCatalog
 import com.titaniumai.app.data.ModelSpec
@@ -49,12 +51,15 @@ fun ComposerControlSheet(
     settings: AppSettings,
     models: List<ModelSpec>,
     initialPickingModel: Boolean = false,
+    councils: List<AgentCouncil> = emptyList(),
+    activeCouncil: AgentCouncil? = null,
     onDismiss: () -> Unit,
     onPickImage: () -> Unit,
     onTakePhoto: () -> Unit,
     onPickFile: () -> Unit,
     onVisionUnsupported: (String) -> Unit,
     onSelectModel: (ModelSpec) -> Unit,
+    onSelectCouncil: ((AgentCouncil) -> Unit)? = null,
     onSelectEffort: (ReasoningEffort) -> Unit,
     onSelectWebSearchMode: (WebSearchMode) -> Unit
 ) {
@@ -62,9 +67,11 @@ fun ComposerControlSheet(
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var pickingModel by remember(initialPickingModel) { mutableStateOf(initialPickingModel) }
 
-    val activeModel = remember(models, settings.activeModelId) {
-        DefaultCatalog.resolveModel(models, settings.activeModelId)
+    val activeModel = remember(models, settings.activeModelId, activeCouncil) {
+        activeCouncil?.leaderModel(models) ?: DefaultCatalog.resolveModel(models, settings.activeModelId)
     }
+    val supportsVision = activeCouncil?.supportsVision(models) ?: activeModel.supportsVision
+    val selectionLabel = activeCouncil?.displayChipName ?: activeModel.displayName
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -76,7 +83,14 @@ fun ComposerControlSheet(
         if (pickingModel) {
             ModelPickerInsideSheet(
                 models = models,
-                activeModelKey = activeModel.uniqueKey,
+                activeModelKey = activeCouncil?.activeSelectionKey ?: activeModel.uniqueKey,
+                councils = councils,
+                onSelectCouncil = onSelectCouncil?.let { handler ->
+                    { chosen ->
+                        handler(chosen)
+                        if (initialPickingModel) onDismiss() else pickingModel = false
+                    }
+                },
                 onBack = { if (initialPickingModel) onDismiss() else pickingModel = false },
                 onSelect = {
                     onSelectModel(it)
@@ -98,22 +112,22 @@ fun ComposerControlSheet(
                     AttachmentTile(
                         label = "Görsel",
                         icon = Icons.Outlined.Image,
-                        enabled = activeModel.supportsVision,
+                        enabled = supportsVision,
                         modifier = Modifier.weight(1f)
                     ) {
                         onDismiss()
-                        if (activeModel.supportsVision) onPickImage()
-                        else onVisionUnsupported("${activeModel.displayName} görsel desteklemiyor.")
+                        if (supportsVision) onPickImage()
+                        else onVisionUnsupported("$selectionLabel görsel desteklemiyor.")
                     }
                     AttachmentTile(
                         label = "Kamera",
                         icon = Icons.Outlined.PhotoCamera,
-                        enabled = activeModel.supportsVision,
+                        enabled = supportsVision,
                         modifier = Modifier.weight(1f)
                     ) {
                         onDismiss()
-                        if (activeModel.supportsVision) onTakePhoto()
-                        else onVisionUnsupported("${activeModel.displayName} görsel desteklemiyor.")
+                        if (supportsVision) onTakePhoto()
+                        else onVisionUnsupported("$selectionLabel görsel desteklemiyor.")
                     }
                     AttachmentTile(
                         label = "Dosya",
@@ -126,10 +140,10 @@ fun ComposerControlSheet(
                     }
                 }
 
-                if (!activeModel.supportsVision) {
+                if (!supportsVision) {
                     Spacer(modifier = Modifier.height(8.dp))
                     Text(
-                        text = "${activeModel.displayName} yalnızca metin destekler (görsel kapalı).",
+                        text = "$selectionLabel yalnızca metin destekler (görsel kapalı).",
                         style = MaterialTheme.typography.labelMedium,
                         color = palette.onSurfaceVariant
                     )
@@ -149,10 +163,14 @@ fun ComposerControlSheet(
                     Icon(Icons.Outlined.Memory, null, tint = palette.onSurfaceVariant, modifier = Modifier.size(20.dp))
                     Spacer(modifier = Modifier.width(12.dp))
                     Text("Model", style = MaterialTheme.typography.bodyLarge, color = palette.onBackground, modifier = Modifier.weight(1f))
-                    BrandIcon(brand = resolveModelBrand(activeModel), size = 16.dp)
+                    if (activeCouncil != null) {
+                        Icon(Icons.Outlined.Hub, null, tint = palette.onBackground, modifier = Modifier.size(16.dp))
+                    } else {
+                        BrandIcon(brand = resolveModelBrand(activeModel), size = 16.dp)
+                    }
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
-                        text = activeModel.displayName,
+                        text = selectionLabel,
                         style = MaterialTheme.typography.bodyMedium,
                         color = palette.onSurfaceVariant,
                         maxLines = 1,

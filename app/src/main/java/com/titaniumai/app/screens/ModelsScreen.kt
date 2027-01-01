@@ -155,7 +155,7 @@ fun ModelsScreen(
                     }
                 }
                 items(models, key = { it.uniqueKey }) { model ->
-                    val isSelected = model.uniqueKey == activeModel.uniqueKey
+                    val isSelected = !com.titaniumai.app.data.AgentCouncil.isCouncilKey(settings.activeModelId) && model.uniqueKey == activeModel.uniqueKey
                     val shape = RoundedCornerShape(14.dp)
                     val meta = buildList {
                         add(formatContextWindow(model.contextWindow))

@@ -36,6 +36,7 @@ import com.titaniumai.app.components.rememberTitaniumFeedback
 import com.titaniumai.app.data.AppScreen
 import com.titaniumai.app.screens.ApiScreen
 import com.titaniumai.app.screens.ChatScreen
+import com.titaniumai.app.screens.CouncilScreen
 import com.titaniumai.app.screens.DocsScreen
 import com.titaniumai.app.screens.McpSkillsScreen
 import com.titaniumai.app.screens.ModelsScreen
@@ -174,7 +175,12 @@ private fun TitaniumApp(container: AppContainer) {
                                 settingsStore = container.settingsStore,
                                 onOpenDrawer = openDrawer
                             )
-                            AppScreen.COUNCIL -> Unit
+                            AppScreen.COUNCIL -> CouncilScreen(
+                                controller = container.chatController,
+                                settingsStore = container.settingsStore,
+                                onOpenDrawer = openDrawer,
+                                onNavigateToChat = { currentScreen = AppScreen.CHAT }
+                            )
                             AppScreen.API -> ApiScreen(
                                 vault = container.vault,
                                 onOpenDrawer = openDrawer

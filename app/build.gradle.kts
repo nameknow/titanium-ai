@@ -13,8 +13,8 @@ android {
         applicationId = "com.titaniumai.app"
         minSdk = 26
         targetSdk = 36
-        versionCode = 9
-        versionName = "3.5.1"
+        versionCode = 10
+        versionName = "4.0.0"
     }
 
     buildTypes {

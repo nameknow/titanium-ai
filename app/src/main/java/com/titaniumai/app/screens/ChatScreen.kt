@@ -67,10 +67,16 @@ fun ChatScreen(
     val skills by controller.skills.collectAsState()
     val settings by settingsStore.settings.collectAsState()
     val customModels by controller.customModels.collectAsState()
+    val councils by controller.councils.collectAsState()
     val allModels = remember(customModels) { controller.allModels() }
-    val activeModel = remember(allModels, settings.activeModelId) {
-        DefaultCatalog.resolveModel(allModels, settings.activeModelId)
+    val activeCouncil = remember(councils, settings.activeModelId) {
+        com.titaniumai.app.data.AgentCouncil.findActive(councils, settings.activeModelId)
     }
+    val activeModel = remember(allModels, settings.activeModelId, activeCouncil) {
+        activeCouncil?.leaderModel(allModels) ?: DefaultCatalog.resolveModel(allModels, settings.activeModelId)
+    }
+    val activeSupportsVision = activeCouncil?.supportsVision(allModels) ?: activeModel.supportsVision
+    val activeSelectionLabel = activeCouncil?.displayChipName ?: activeModel.displayName
 
     val draft = drafts[ChatDraftStore.keyFor(activeSessionId)] ?: ChatDraft()
     val inputText = draft.text
@@ -132,7 +138,7 @@ fun ChatScreen(
         if (uri != null) {
             scope.launch {
                 val res = withContext(Dispatchers.IO) {
-                    AttachmentProcessor.processUri(context, uri, true, activeModel.supportsVision, activeModel.displayName)
+                    AttachmentProcessor.processUri(context, uri, true, activeSupportsVision, activeSelectionLabel)
                 }
                 when (res) {
                     is AttachmentProcessResult.Success -> controller.addDraftAttachment(res.item, targetSession)
@@ -146,7 +152,7 @@ fun ChatScreen(
         if (uri != null) {
             scope.launch {
                 val res = withContext(Dispatchers.IO) {
-                    AttachmentProcessor.processUri(context, uri, false, activeModel.supportsVision, activeModel.displayName)
+                    AttachmentProcessor.processUri(context, uri, false, activeSupportsVision, activeSelectionLabel)
                 }
                 when (res) {
                     is AttachmentProcessResult.Success -> {
@@ -165,7 +171,7 @@ fun ChatScreen(
         if (bmp != null) {
             scope.launch {
                 val res = withContext(Dispatchers.IO) {
-                    AttachmentProcessor.processCameraBitmap(context, bmp, activeModel.supportsVision, activeModel.displayName)
+                    AttachmentProcessor.processCameraBitmap(context, bmp, activeSupportsVision, activeSelectionLabel)
                 }
                 when (res) {
                     is AttachmentProcessResult.Success -> controller.addDraftAttachment(res.item, targetSession)
@@ -184,6 +190,7 @@ fun ChatScreen(
     ) {
         ChatTopHeaderBar(
             activeModel = activeModel,
+            activeCouncil = activeCouncil,
             onOpenDrawer = onOpenDrawer,
             onOpenModelPicker = {
                 openSheetInModelPicker = true
@@ -267,7 +274,7 @@ fun ChatScreen(
                 if (isGenerating) {
                     controller.stopGeneration()
                 } else {
-                    val visionErr = AttachmentProcessor.validateVisionSupport(attachments, activeModel.supportsVision, activeModel.displayName)
+                    val visionErr = AttachmentProcessor.validateVisionSupport(attachments, activeSupportsVision, activeSelectionLabel)
                     if (visionErr != null) {
                         controller.showNotice(visionErr, NoticeTone.ERROR)
                     } else {
@@ -283,12 +290,15 @@ fun ChatScreen(
             settings = settings,
             models = allModels,
             initialPickingModel = openSheetInModelPicker,
+            councils = councils,
+            activeCouncil = activeCouncil,
             onDismiss = { showControlSheet = false },
             onPickImage = { pendingPickerSessionId = activeSessionId; imagePicker.launch("image/*") },
             onTakePhoto = { pendingPickerSessionId = activeSessionId; cameraLauncher.launch(null) },
             onPickFile = { pendingPickerSessionId = activeSessionId; filePicker.launch("*/*") },
             onVisionUnsupported = { controller.showNotice(it, NoticeTone.ERROR) },
             onSelectModel = { model -> settingsStore.update { it.copy(activeModelId = model.uniqueKey) } },
+            onSelectCouncil = { council -> controller.selectCouncil(council.id) },
             onSelectEffort = { effort -> settingsStore.update { it.copy(reasoningEffort = effort) } },
             onSelectWebSearchMode = { mode -> settingsStore.update { it.withWebSearchMode(mode) } }
         )
