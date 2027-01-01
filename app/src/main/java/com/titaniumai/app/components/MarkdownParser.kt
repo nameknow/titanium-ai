@@ -43,7 +43,7 @@ object MarkdownParser {
     private val TABLE_SEP_REGEX = Regex("^\\|?[\\s:|-]+\\|?$")
     private val ESCAPE_REGEX = Regex("""\\([*_`~\\\[\]])""")
     private val LINK_PREFIX_REGEX = Regex("""^\[([^\]\n]+)]\((https?://[^\s)]+)\)""")
-    private val CITATION_PREFIX_REGEX = Regex("""^\[([1-9]\d?(?:\s*,\s*[1-9]\d?)*)](?!\()""")
+    private val CITATION_PREFIX_REGEX = Regex("""^\[([1-9]\d?(?:\s*[-–]\s*[1-9]\d?)?(?:\s*,\s*[1-9]\d?(?:\s*[-–]\s*[1-9]\d?)?)*)](?!\()""")
     private const val MAX_INLINE_DEPTH = 4
     private const val ESCAPABLE_CHARS = "*_`~\\[]"
 
@@ -172,8 +172,9 @@ object MarkdownParser {
                 }
                 val citMatch = CITATION_PREFIX_REGEX.find(tail)
                 if (citMatch != null) {
-                    val indices = citMatch.groupValues[1].split(",").mapNotNull { it.trim().toIntOrNull() }
-                    indices.forEach { idx -> tokens.add(InlineToken.Citation(idx)) }
+                    expandCitationIndices(citMatch.groupValues[1]).forEach { idx ->
+                        tokens.add(InlineToken.Citation(idx))
+                    }
                     i += citMatch.value.length
                     continue
                 }
@@ -250,6 +251,23 @@ object MarkdownParser {
         val last = tokens.lastOrNull()
         if (last is InlineToken.Plain) tokens[tokens.lastIndex] = InlineToken.Plain(last.text + segment)
         else tokens.add(InlineToken.Plain(segment))
+    }
+
+    private fun expandCitationIndices(raw: String): List<Int> {
+        val out = mutableListOf<Int>()
+        raw.split(",").forEach { part ->
+            val bounds = part.trim().split(Regex("""\s*[-–]\s*"""))
+            if (bounds.size == 2) {
+                val start = bounds[0].toIntOrNull()
+                val end = bounds[1].toIntOrNull()
+                if (start != null && end != null && end >= start && (end - start) <= 10) {
+                    for (n in start..end) out.add(n)
+                }
+            } else {
+                part.trim().toIntOrNull()?.let { out.add(it) }
+            }
+        }
+        return out
     }
 
     private fun unescapeInline(segment: String): String = ESCAPE_REGEX.replace(segment) { it.groupValues[1] }

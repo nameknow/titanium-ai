@@ -191,4 +191,38 @@ class ImageGenProtocolAndBrokerTest {
         assertEquals(TraceStepType.IMAGE_GEN, res.traceType)
         assertTrue(res.content.contains("başarıyla üretildi") || res.content.contains("üretildi"))
     }
+
+    @Test
+    fun huggingFaceCustomKeyWithoutCustomUrlUsesInferenceEndpoint() {
+        val model = ModelSpec(
+            id = "black-forest-labs/FLUX.1-schnell",
+            displayName = "FLUX.1 Schnell",
+            provider = ProviderId.HUGGINGFACE,
+            category = ModelCategory.IMAGE_GEN
+        )
+        val endpoint = com.titaniumai.app.data.ResolvedEndpoint(
+            apiKey = "hf_custom",
+            baseUrl = ProviderId.HUGGINGFACE.defaultBaseUrl,
+            format = com.titaniumai.app.data.ApiFormat.OPENAI_COMPAT,
+            isModelOverride = true
+        )
+        val (url, _, _) = ImageGenProtocol.buildRequest(model, "cabin", "1:1", endpoint, "")
+        assertEquals("https://router.huggingface.co/hf-inference/models/black-forest-labs/FLUX.1-schnell", url)
+    }
+
+    @Test
+    fun base64DecoderHandlesUrlSafeAndNewlinesAndBoundedReaderRejectsOversized() {
+        val raw = byteArrayOf(0x89.toByte(), 0xFB.toByte(), 0xFF.toByte(), 0xFE.toByte(), 0x50)
+        val urlSafe = Base64.getUrlEncoder().withoutPadding().encodeToString(raw)
+        val withNewline = urlSafe.chunked(3).joinToString("\n")
+        assertArrayEquals(raw, ImageGenProtocol.decodeBase64(withNewline))
+
+        var threw = false
+        try {
+            ImageGenProtocol.readBoundedBytes(java.io.ByteArrayInputStream(ByteArray(32)), maxBytes = 16)
+        } catch (e: com.titaniumai.app.ai.AiError.ApiRequestError) {
+            threw = e.httpCode == 413
+        }
+        assertTrue(threw)
+    }
 }

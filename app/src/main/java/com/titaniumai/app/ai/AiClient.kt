@@ -106,13 +106,13 @@ class AiClient(
                     "${model.provider.displayName} için Base URL ayarlanmamış. API ekranından sunucu adresini girin."
                 )
             }
-            var emittedAnyText = false
+            var emittedAnyOutput = false
             try {
                 val res = executeWithEndpoint(
                     endpoint = endpoint, model = model, history = history, systemPrompt = systemPrompt,
                     effort = effort, attachmentsByMessageId = attachmentsByMessageId, tools = tools,
                     toolTurns = toolTurns, options = options, allowRetries = candidates.size == 1,
-                    onTextEmitted = { emittedAnyText = true }, onChunk = onChunk
+                    onOutputEmitted = { emittedAnyOutput = true }, onChunk = onChunk
                 )
                 KeyRotationPool.markKeySuccess(endpoint.poolKeyId)
                 return@withContext res
@@ -121,7 +121,7 @@ class AiClient(
             } catch (err: AiError) {
                 lastError = err
                 val hasNext = idx + 1 < candidates.size
-                if (!emittedAnyText && hasNext && KeyRotationPool.isFailoverError(err)) {
+                if (!emittedAnyOutput && hasNext && KeyRotationPool.isFailoverError(err)) {
                     KeyRotationPool.markKeyFailed(endpoint.poolKeyId, err)
                     val nextLabel = candidates[idx + 1].label
                     options.onFallbackNotice("${model.provider.displayName}: ${endpoint.label} kotası/hatası nedeniyle '$nextLabel' anahtarına geçildi.")
@@ -147,7 +147,7 @@ class AiClient(
         toolTurns: List<ToolTurnRecord>,
         options: StreamOptions,
         allowRetries: Boolean,
-        onTextEmitted: () -> Unit,
+        onOutputEmitted: () -> Unit,
         onChunk: (StreamChunk) -> Unit
     ): ProtocolStreamResult {
         val protocol = when (endpoint.format) {
@@ -174,7 +174,10 @@ class AiClient(
             try {
                 return AiError.withRetry(maxRetries = if (allowRetries) 2 else 0, canRetry = { !emitted }) {
                     protocol.stream(request) { chunk ->
-                        if (chunk.textDelta.isNotEmpty()) { emitted = true; onTextEmitted() }
+                        if (chunk.textDelta.isNotEmpty() || chunk.thinkingDelta.isNotEmpty()) {
+                            emitted = true
+                            onOutputEmitted()
+                        }
                         onChunk(chunk)
                     }
                 }

@@ -81,6 +81,9 @@ fun ComposerControlSheet(
         shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
     ) {
         if (pickingModel) {
+            if (!initialPickingModel) {
+                androidx.activity.compose.BackHandler { pickingModel = false }
+            }
             ModelPickerInsideSheet(
                 models = models,
                 activeModelKey = activeModel.uniqueKey,

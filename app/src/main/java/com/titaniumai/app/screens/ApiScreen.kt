@@ -121,7 +121,7 @@ fun ApiScreen(
             }
         }
 
-        TitaniumEditorialTabs(items = tabs, selected = activeTab, onSelect = { activeTab = it })
+        TitaniumEditorialTabs(items = tabs, selected = activeTab, onSelect = { activeTab = it }, scrollable = true)
 
         LazyColumn(
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),

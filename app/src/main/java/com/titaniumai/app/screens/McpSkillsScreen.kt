@@ -119,7 +119,8 @@ fun McpSkillsScreen(
         TitaniumEditorialTabs(
             items = tabs,
             selected = activeTab,
-            onSelect = { activeTab = it }
+            onSelect = { activeTab = it },
+            scrollable = true
         )
 
         when (activeTab) {

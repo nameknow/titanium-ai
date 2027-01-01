@@ -122,8 +122,10 @@ object ImageGenProtocol {
         val ratio = normalizeAspectRatio(aspectRatio)
         return when (model.provider) {
             ProviderId.HUGGINGFACE -> {
-                val base = if (endpoint.isModelOverride && endpoint.baseUrl.isNotBlank()) endpoint.baseUrl.trimEnd('/')
-                else "https://router.huggingface.co/hf-inference/models"
+                val defaultChatBase = ProviderId.HUGGINGFACE.defaultBaseUrl.trimEnd('/')
+                val customBase = endpoint.baseUrl.trim().trimEnd('/')
+                val base = if (endpoint.isModelOverride && customBase.isNotBlank() && customBase != defaultChatBase) customBase
+                else HF_INFERENCE_BASE_URL
                 val url = if (base.endsWith(model.id)) base else "$base/${model.id}"
                 val (w, h) = dimensionsForRatio(ratio)
                 val body = buildJsonObject {
@@ -217,13 +219,40 @@ object ImageGenProtocol {
             throw AiError.ApiRequestError(resp.statusCode, errDetail.ifBlank { "Yanıtta görsel verisi bulunamadı." })
         }
         val cleanB64 = b64.substringAfter("base64,", b64)
-        val decoded = Base64.getDecoder().decode(cleanB64)
+        val decoded = decodeBase64(cleanB64)
         val mime = when {
             decoded.size >= 3 && decoded[0] == 0xFF.toByte() && decoded[1] == 0xD8.toByte() -> "image/jpeg"
             decoded.size >= 4 && decoded[0] == 0x52.toByte() && decoded[1] == 0x49.toByte() -> "image/webp"
             else -> "image/png"
         }
         return decoded to mime
+    }
+
+    internal fun decodeBase64(raw: String): ByteArray {
+        val compact = raw.replace(Regex("\\s+"), "")
+            .replace('-', '+')
+            .replace('_', '/')
+        val remainder = compact.length % 4
+        val padded = if (remainder == 0) compact else compact + "=".repeat(4 - remainder)
+        return runCatching { Base64.getDecoder().decode(padded) }
+            .recoverCatching { Base64.getMimeDecoder().decode(raw) }
+            .getOrElse { throw AiError.ApiRequestError(500, "Görsel Base64 verisi çözümlenemedi.") }
+    }
+
+    internal fun readBoundedBytes(input: java.io.InputStream, maxBytes: Int): ByteArray {
+        val out = java.io.ByteArrayOutputStream()
+        val buf = ByteArray(16 * 1024)
+        var total = 0
+        while (true) {
+            val read = input.read(buf)
+            if (read <= 0) break
+            total += read
+            if (total > maxBytes) {
+                throw AiError.ApiRequestError(413, "Görsel yanıtı izin verilen boyut sınırını (${maxBytes / (1024 * 1024)} MB) aştı.")
+            }
+            out.write(buf, 0, read)
+        }
+        return out.toByteArray()
     }
 
     internal fun normalizeAspectRatio(raw: String): String = when (raw.trim()) {
@@ -257,10 +286,13 @@ object ImageGenProtocol {
             conn.outputStream.use { it.write(bodyJson.toByteArray(Charsets.UTF_8)) }
             val code = conn.responseCode
             val stream = if (code in 200..299) conn.inputStream else conn.errorStream
-            val bytes = stream?.use { it.readBytes() } ?: ByteArray(0)
+            val bytes = stream?.use { readBoundedBytes(it, MAX_IMAGE_RESPONSE_BYTES) } ?: ByteArray(0)
             ImageGenHttpResponse(code, conn.contentType.orEmpty(), bytes, conn.getHeaderField("Retry-After"))
         } finally {
             conn.disconnect()
         }
     }
+
+    internal const val HF_INFERENCE_BASE_URL = "https://router.huggingface.co/hf-inference/models"
+    internal const val MAX_IMAGE_RESPONSE_BYTES = 12 * 1024 * 1024
 }

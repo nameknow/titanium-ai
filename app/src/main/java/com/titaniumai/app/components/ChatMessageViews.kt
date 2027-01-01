@@ -80,7 +80,7 @@ fun UserMessageBubble(
                         Icon(
                             imageVector = Icons.Rounded.MoreHoriz,
                             contentDescription = "Mesaj seçenekleri",
-                            tint = palette.onSurfaceVariant.copy(alpha = 0.72f),
+                            tint = palette.onSurfaceVariant.copy(alpha = if (palette.isDark) 0.85f else 0.92f),
                             modifier = Modifier.size(18.dp)
                         )
                     }
@@ -211,7 +211,7 @@ fun AssistantFlowItem(
             Text(
                 text = ctxLabel,
                 style = MaterialTheme.typography.labelMedium,
-                color = palette.onSurfaceVariant.copy(alpha = 0.8f),
+                color = palette.onSurfaceVariant.copy(alpha = if (palette.isDark) 0.85f else 0.92f),
                 modifier = Modifier.padding(bottom = 4.dp)
             )
         }
@@ -272,7 +272,7 @@ fun AssistantFlowItem(
             Text(
                 text = tokenLine,
                 style = MaterialTheme.typography.labelMedium,
-                color = palette.onSurfaceVariant.copy(alpha = 0.78f),
+                color = palette.onSurfaceVariant.copy(alpha = if (palette.isDark) 0.85f else 0.92f),
                 modifier = Modifier.padding(top = 6.dp)
             )
         }

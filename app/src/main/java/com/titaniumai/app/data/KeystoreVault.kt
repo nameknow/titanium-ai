@@ -154,6 +154,7 @@ class KeystoreVault(context: Context) : SecretStore {
         if (readGitHubTokenStatus() is SecretReadStatus.DecryptFailed) add("GitHub PAT")
         if (readBraveKeyStatus() is SecretReadStatus.DecryptFailed) add("Brave Search API")
         if (readTavilyKeyStatus() is SecretReadStatus.DecryptFailed) add("Tavily API")
+        if (readSecretStatus(KEY_MODEL_BINDINGS) is SecretReadStatus.DecryptFailed) add("Modele Özel API")
     }
 
     fun saveBaseUrl(provider: ProviderId, baseUrl: String) {

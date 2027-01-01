@@ -42,9 +42,15 @@ object EvidencePacker {
         "fiyat", "ne kadara", "kaç tl", "kac tl", "kaç lira", "kac lira",
         "satın al", "satin al", "en ucuz", "price", "cost", "buy", "₺"
     )
+    private val NON_PRICE_QUANTITY_TERMS = listOf(
+        "sürer", "surer", "zaman", "uzunluk", "uzaklık", "uzaklik", "mesafe",
+        "dakika", "saat", "gün", "gun", "yıl", "yil", "hızlı", "hizli", "büyük", "buyuk",
+        "yüksek", "yuksek", "derin", "ağır", "agir", "yaş", "yas"
+    )
     private val HARDWARE_SHOPPING_TERMS = listOf(
         "ekran kart", "telefon", "laptop", "notebook", "monitör", "monitor",
-        "işlemci", "islemci", "kulaklık", "kulaklik", "tablet", "anakart", "ram", "ssd"
+        "işlemci", "islemci", "kulaklık", "kulaklik", "tablet", "anakart", "ram", "ssd",
+        "gpu", "cpu", "rtx", "gtx"
     )
     private val NEWS_TERMS = listOf(
         "son dakika", "bugün", "bugun", "haber", "duyuru", "gündem", "gundem",
@@ -77,10 +83,15 @@ object EvidencePacker {
 
     fun classifyIntent(prompt: String): QueryIntent {
         val lower = prompt.lowercase()
-        if (PRICE_STRONG_TERMS.any { lower.contains(it) }) return QueryIntent.PRICE_SHOPPING
+        if (PRICE_STRONG_TERMS.any { containsTokenOrPhrase(lower, it) }) return QueryIntent.PRICE_SHOPPING
+        val hasNeKadar = lower.contains("ne kadar") && !lower.contains("ne kadara")
+        val hasHardware = HARDWARE_SHOPPING_TERMS.any { containsTokenOrPhrase(lower, it) }
+        if (hasNeKadar && hasHardware && NON_PRICE_QUANTITY_TERMS.none { lower.contains(it) }) {
+            return QueryIntent.PRICE_SHOPPING
+        }
         if (NEWS_TERMS.any { lower.contains(it) }) return QueryIntent.NEWS_RECENCY
         if (CODE_TERMS.any { containsTokenOrPhrase(lower, it) }) return QueryIntent.CODE_DOCS
-        if (HARDWARE_SHOPPING_TERMS.any { lower.contains(it) }) return QueryIntent.PRICE_SHOPPING
+        if (hasHardware && !hasNeKadar) return QueryIntent.PRICE_SHOPPING
         return QueryIntent.GENERAL
     }
 
@@ -252,7 +263,7 @@ object EvidencePacker {
             .toSet()
 
     private fun containsTokenOrPhrase(lower: String, term: String): Boolean =
-        if (term.length <= 3) Regex("""\b${Regex.escape(term)}\b""").containsMatchIn(lower)
+        if (term.length <= 4 && term.none { it == ' ' }) Regex("""\b${Regex.escape(term)}\b""").containsMatchIn(lower)
         else lower.contains(term)
 
     private fun parseAgeDays(rawDate: String, today: LocalDate): Long? {

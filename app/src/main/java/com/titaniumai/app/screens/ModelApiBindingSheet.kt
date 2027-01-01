@@ -123,6 +123,10 @@ internal fun ModelApiBindingSheet(
     val formatOptions = listOf<ApiFormat?>(null, ApiFormat.OPENAI_COMPAT, ApiFormat.ANTHROPIC, ApiFormat.GEMINI)
     val canSave = customBaseUrl.isNotBlank() || customApiKey.isNotBlank()
 
+    if (existing == null && selectedModelKey.isNotBlank()) {
+        androidx.activity.compose.BackHandler { selectedModelKey = "" }
+    }
+
     TitaniumSheetSurface(
         title = selectedModel?.displayName ?: selectedModelKey,
         subtitle = "Bu model çağrıldığında sağlayıcı havuzu yerine aşağıdaki özel API kullanılır.",
@@ -138,7 +142,10 @@ internal fun ModelApiBindingSheet(
             value = customApiKey,
             onValueChange = { customApiKey = it },
             label = "Modele Özel API Anahtarı",
-            placeholder = "Boşsa sağlayıcı anahtarı kullanılır",
+            placeholder = "Boşsa sağlayıcı anahtar havuzu kullanılır",
+            supportingText = if (customApiKey.isNotBlank()) {
+                "Sabit özel anahtar tanımlandığında bu modelde sağlayıcı havuzu devri devre dışı kalır."
+            } else null,
             isSecret = true
         )
         TitaniumTextField(

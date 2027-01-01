@@ -123,4 +123,88 @@ class KeyRotationAndModelBindingTest {
         assertEquals(ApiFormat.OPENAI_COMPAT, candidates.first().format)
         assertTrue(candidates.first().isModelOverride)
     }
+
+    @Test
+    fun monotonicCooldownPreventsShort503FromOverwritingQuotaCooldownAnd502FailsOver() {
+        assertTrue(KeyRotationPool.isFailoverError(AiError.ServerError(httpCode = 502)))
+        KeyRotationPool.markKeyFailed("k1", AiError.QuotaExhaustedError("Gemini"), nowMs = 1_000L)
+        val afterQuota = KeyRotationPool.remainingCooldownSeconds("k1", nowMs = 1_000L)
+        KeyRotationPool.markKeyFailed("k1", AiError.ServerError(httpCode = 503), nowMs = 2_000L)
+        val afterShort503 = KeyRotationPool.remainingCooldownSeconds("k1", nowMs = 2_000L)
+        assertTrue(afterShort503 >= afterQuota - 2)
+        KeyRotationPool.markKeySuccess("k1", nowMs = 5_000L)
+        assertTrue(KeyRotationPool.remainingCooldownSeconds("k1", nowMs = 5_000L) > 0)
+    }
+
+    @Test
+    fun customBaseUrlOnlyBindingKeepsProviderPoolRotationActive() {
+        val binding = ModelApiBinding(
+            modelUniqueKey = testModel.uniqueKey,
+            customBaseUrl = "https://proxy.example.com/v1/",
+            customApiKey = "",
+            customFormat = ApiFormat.OPENAI_COMPAT
+        )
+        val secrets = PoolTestSecrets(
+            pools = mapOf(
+                ProviderId.GEMINI to listOf(
+                    ApiKeyEntry(id = "k1", label = "P1", apiKey = "pool-1"),
+                    ApiKeyEntry(id = "k2", label = "P2", apiKey = "pool-2")
+                )
+            ),
+            bindings = mapOf(testModel.uniqueKey to binding)
+        )
+        val candidates = KeyRotationPool.resolveCandidates(secrets, testModel, nowMs = 1_000L)
+        assertEquals(listOf("pool-1", "pool-2"), candidates.map { it.apiKey })
+        assertTrue(candidates.all { it.baseUrl == "https://proxy.example.com/v1" && it.isModelOverride })
+    }
+
+    @Test
+    fun aiClientFailsOverOn429BeforeOutputButDoesNotFailOverAfterThinkingDelta() = kotlinx.coroutines.test.runTest {
+        val secrets = PoolTestSecrets(
+            pools = mapOf(
+                ProviderId.GEMINI to listOf(
+                    ApiKeyEntry(id = "k1", label = "K1", apiKey = "key-1"),
+                    ApiKeyEntry(id = "k2", label = "K2", apiKey = "key-2")
+                )
+            )
+        )
+        val callsPreOutput = mutableListOf<String>()
+        val preOutputProtocol = object : com.titaniumai.app.ai.ChatProtocol {
+            override suspend fun stream(
+                request: com.titaniumai.app.ai.ProtocolRequest,
+                onChunk: (com.titaniumai.app.ai.StreamChunk) -> Unit
+            ): com.titaniumai.app.ai.ProtocolStreamResult {
+                callsPreOutput.add(request.apiKey)
+                if (request.apiKey == "key-1") throw AiError.RateLimitError(retryAfterSeconds = 15)
+                onChunk(com.titaniumai.app.ai.StreamChunk(textDelta = "ok"))
+                return com.titaniumai.app.ai.ProtocolStreamResult(text = "ok")
+            }
+        }
+        val client1 = com.titaniumai.app.ai.AiClient(secrets, geminiProtocol = preOutputProtocol)
+        val okRes = client1.streamReply(testModel, emptyList(), "", com.titaniumai.app.data.ReasoningEffort.OFF, emptyMap()) {}
+        assertEquals("ok", okRes.text)
+        assertEquals(listOf("key-1", "key-2"), callsPreOutput)
+
+        KeyRotationPool.clearAll()
+        val callsAfterThink = mutableListOf<String>()
+        val afterThinkProtocol = object : com.titaniumai.app.ai.ChatProtocol {
+            override suspend fun stream(
+                request: com.titaniumai.app.ai.ProtocolRequest,
+                onChunk: (com.titaniumai.app.ai.StreamChunk) -> Unit
+            ): com.titaniumai.app.ai.ProtocolStreamResult {
+                callsAfterThink.add(request.apiKey)
+                onChunk(com.titaniumai.app.ai.StreamChunk(thinkingDelta = "hmm"))
+                throw AiError.RateLimitError(retryAfterSeconds = 15)
+            }
+        }
+        val client2 = com.titaniumai.app.ai.AiClient(secrets, geminiProtocol = afterThinkProtocol)
+        var failed = false
+        try {
+            client2.streamReply(testModel, emptyList(), "", com.titaniumai.app.data.ReasoningEffort.OFF, emptyMap()) {}
+        } catch (_: AiError.RateLimitError) {
+            failed = true
+        }
+        assertTrue(failed)
+        assertEquals(1, callsAfterThink.size)
+    }
 }

@@ -131,10 +131,18 @@ fun GeneratedImageCard(
             ) {
                 TextButton(
                     onClick = {
-                        scope.launch {
-                            val ok = withContext(Dispatchers.IO) { saveImageToGallery(context, attachment) }
-                            if (ok) feedback.showInfo("Görsel galeriye kaydedildi", haptic = true)
-                            else feedback.showError("Görsel kaydedilemedi")
+                        if (Build.VERSION.SDK_INT <= Build.VERSION_CODES.P &&
+                            androidx.core.content.ContextCompat.checkSelfPermission(
+                                context, android.Manifest.permission.WRITE_EXTERNAL_STORAGE
+                            ) != android.content.pm.PackageManager.PERMISSION_GRANTED
+                        ) {
+                            feedback.showError("Android 8-9'da galeri kaydı için depolama izni gerekir; Paylaş ile kaydedebilirsiniz.")
+                        } else {
+                            scope.launch {
+                                val ok = withContext(Dispatchers.IO) { saveImageToGallery(context, attachment) }
+                                if (ok) feedback.showInfo("Görsel galeriye kaydedildi", haptic = true)
+                                else feedback.showError("Görsel kaydedilemedi")
+                            }
                         }
                     },
                     modifier = Modifier.heightIn(min = 48.dp)

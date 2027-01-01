@@ -75,7 +75,7 @@ object SearchFirstRunner {
                 summary = "Web araması başarısız: $lastError",
                 status = TraceStepStatus.FAILED
             )
-            val empty = PackedEvidence(EvidencePacker.classifyIntent(prompt), "", emptyList(), emptyList())
+            val empty = PackedEvidence(EvidencePacker.classifyIntent(prompt), NO_EVIDENCE_CONTEXT, emptyList(), emptyList())
             return SearchFirstResult(empty, step, "**web_search**: $lastError", errorMessage = lastError)
         }
 

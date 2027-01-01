@@ -138,11 +138,12 @@ internal fun ProviderConfigSheet(
     var testing by remember(provider) { mutableStateOf(false) }
     var testResult by remember(provider) { mutableStateOf<ConnectionTestResult?>(null) }
     var confirmRemove by remember(provider) { mutableStateOf(false) }
+    var poolDirty by remember(provider) { mutableStateOf(false) }
 
     LaunchedEffect(provider) {
         val loaded = withContext(Dispatchers.IO) {
             val loadedPool = vault.getApiKeyPool(provider)
-            val key = vault.getApiKey(provider)
+            val key = if (loadedPool.isEmpty()) vault.getApiKey(provider) else ""
             val url = vault.getBaseUrl(provider)
             val customUrl = vault.hasCustomBaseUrl(provider)
             val cfId = if (provider == ProviderId.CLOUDFLARE) vault.getCloudflareAccountId() else ""
@@ -162,6 +163,7 @@ internal fun ProviderConfigSheet(
     val successColor = if (palette.isDark) Color(0xFF81C784) else Color(0xFF2E7D32)
     val showLanWarning = provider == ProviderId.OLLAMA && isRawLanIpv4HttpUrl(baseUrl)
     val canSave = if (provider.requiresApiKey) apiKey.isNotBlank() || pool.isNotEmpty() else baseUrl.isNotBlank()
+    val closeSheet: () -> Unit = { if (poolDirty) onSaved() else onDismiss() }
 
     TitaniumSheetSurface(
         title = provider.displayName,
@@ -170,17 +172,19 @@ internal fun ProviderConfigSheet(
         } else {
             "Yerel sunucu adresini girin."
         },
-        onDismiss = onDismiss
+        onDismiss = closeSheet
     ) {
         if (guide != null) KeyLinkRow(label = guide.linkLabel, url = guide.keyUrl)
 
-        TitaniumTextField(
-            value = apiKey,
-            onValueChange = { apiKey = it; testResult = null },
-            label = if (provider.requiresApiKey) "Birincil API Anahtarı" else "API Anahtarı (İsteğe bağlı)",
-            placeholder = provider.keyHint,
-            isSecret = true
-        )
+        if (!provider.requiresApiKey || pool.isEmpty()) {
+            TitaniumTextField(
+                value = apiKey,
+                onValueChange = { apiKey = it; testResult = null },
+                label = if (provider.requiresApiKey) "Birincil API Anahtarı" else "API Anahtarı (İsteğe bağlı)",
+                placeholder = provider.keyHint,
+                isSecret = true
+            )
+        }
 
         if (provider == ProviderId.CLOUDFLARE) {
             TitaniumTextField(
@@ -202,7 +206,7 @@ internal fun ProviderConfigSheet(
                             vault.addApiKeyToPool(provider, label, key)
                             vault.getApiKeyPool(provider)
                         }
-                        if (apiKey.isBlank()) apiKey = key
+                        poolDirty = true
                         hasExisting = true
                         feedback.showInfo("Anahtar havuza eklendi")
                     }
@@ -213,6 +217,7 @@ internal fun ProviderConfigSheet(
                             vault.toggleApiKeyInPool(provider, keyId, enabled)
                             vault.getApiKeyPool(provider)
                         }
+                        poolDirty = true
                     }
                 },
                 onRemoveKey = { keyId ->
@@ -221,6 +226,7 @@ internal fun ProviderConfigSheet(
                             vault.removeApiKeyFromPool(provider, keyId)
                             vault.getApiKeyPool(provider)
                         }
+                        poolDirty = true
                         feedback.showInfo("Anahtar havuzdan kaldırıldı", haptic = true)
                     }
                 }
@@ -299,11 +305,11 @@ internal fun ProviderConfigSheet(
         TitaniumSheetActions(
             confirmLabel = "Kaydet",
             confirmEnabled = canSave,
-            onCancel = onDismiss,
+            onCancel = closeSheet,
             onConfirm = {
                 scope.launch {
                     withContext(Dispatchers.IO) {
-                        if (apiKey.isNotBlank()) vault.saveApiKey(provider, apiKey)
+                        if (apiKey.isNotBlank() && pool.isEmpty()) vault.saveApiKey(provider, apiKey)
                         if (provider == ProviderId.CLOUDFLARE) vault.saveCloudflareAccountId(cfAccountId)
                         val normalizedUrl = baseUrl.trim().trimEnd('/')
                         if (normalizedUrl.isBlank() || normalizedUrl == provider.defaultBaseUrl) {

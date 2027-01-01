@@ -19,17 +19,15 @@ object KeyRotationPool {
         nowMs: Long = System.currentTimeMillis()
     ): List<ResolvedEndpoint> {
         val binding = vault.getModelApiBinding(model.uniqueKey)
-        if (binding != null && (binding.customApiKey.isNotBlank() || binding.customBaseUrl.isNotBlank())) {
+        val hasBindingOverride = binding != null && (binding.customApiKey.isNotBlank() || binding.customBaseUrl.isNotBlank())
+        if (hasBindingOverride && binding.customApiKey.isNotBlank()) {
             val baseUrl = binding.customBaseUrl.trim().trimEnd('/').ifBlank {
                 vault.getBaseUrl(model.provider).trim().trimEnd('/')
-            }
-            val apiKey = binding.customApiKey.trim().ifBlank {
-                vault.getApiKey(model.provider).trim()
             }
             val format = binding.customFormat ?: model.provider.format
             return listOf(
                 ResolvedEndpoint(
-                    apiKey = apiKey,
+                    apiKey = binding.customApiKey.trim(),
                     baseUrl = baseUrl,
                     format = format,
                     poolKeyId = "binding:${model.uniqueKey}",
@@ -39,8 +37,13 @@ object KeyRotationPool {
             )
         }
 
-        val baseUrl = vault.getBaseUrl(model.provider).trim().trimEnd('/')
-        val format = model.provider.format
+        val baseUrl = if (hasBindingOverride && binding.customBaseUrl.isNotBlank()) {
+            binding.customBaseUrl.trim().trimEnd('/')
+        } else {
+            vault.getBaseUrl(model.provider).trim().trimEnd('/')
+        }
+        val format = if (hasBindingOverride && binding.customFormat != null) binding.customFormat else model.provider.format
+        val isOverride = hasBindingOverride
         val pool = vault.getApiKeyPool(model.provider).filter { it.enabled && it.apiKey.isNotBlank() }
         if (pool.isEmpty()) {
             val fallbackKey = vault.getApiKey(model.provider).trim()
@@ -51,7 +54,8 @@ object KeyRotationPool {
                         baseUrl = baseUrl,
                         format = format,
                         poolKeyId = "single:${model.provider.name}",
-                        label = "Varsayılan"
+                        label = binding?.label?.ifBlank { null } ?: "Varsayılan",
+                        isModelOverride = isOverride
                     )
                 )
             }
@@ -71,7 +75,8 @@ object KeyRotationPool {
                 baseUrl = baseUrl,
                 format = format,
                 poolKeyId = entry.id,
-                label = entry.label.ifBlank { "Anahtar" }
+                label = entry.label.ifBlank { "Anahtar" },
+                isModelOverride = isOverride
             )
         }
     }
@@ -80,7 +85,7 @@ object KeyRotationPool {
         is AiError.RateLimitError -> true
         is AiError.QuotaExhaustedError -> true
         is AiError.AuthError -> true
-        is AiError.ServerError -> error.httpCode == 503
+        is AiError.ServerError -> error.httpCode == 502 || error.httpCode == 503
         else -> false
     }
 
@@ -93,14 +98,21 @@ object KeyRotationPool {
             is AiError.ServerError -> 30_000L
             else -> 30_000L
         }
-        cooldownUntilByKeyId[keyId] = nowMs + durationMs
-        lastErrorByKeyId[keyId] = error.httpCode?.let { "HTTP $it" } ?: error.userMessage.take(40)
+        val targetUntil = nowMs + durationMs
+        val prev = cooldownUntilByKeyId.putIfAbsent(keyId, targetUntil)
+        val updated = if (prev == null) targetUntil else cooldownUntilByKeyId.merge(keyId, targetUntil, ::maxOf) ?: targetUntil
+        if (updated == targetUntil) {
+            lastErrorByKeyId[keyId] = error.httpCode?.let { "HTTP $it" } ?: error.userMessage.take(40)
+        }
     }
 
-    fun markKeySuccess(keyId: String?) {
+    fun markKeySuccess(keyId: String?, nowMs: Long = System.currentTimeMillis()) {
         if (keyId.isNullOrBlank()) return
-        cooldownUntilByKeyId.remove(keyId)
-        lastErrorByKeyId.remove(keyId)
+        val existingUntil = cooldownUntilByKeyId[keyId] ?: 0L
+        if (nowMs >= existingUntil) {
+            cooldownUntilByKeyId.remove(keyId)
+            lastErrorByKeyId.remove(keyId)
+        }
     }
 
     fun remainingCooldownSeconds(keyId: String, nowMs: Long = System.currentTimeMillis()): Int {

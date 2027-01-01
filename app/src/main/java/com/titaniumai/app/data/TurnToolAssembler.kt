@@ -78,15 +78,21 @@ internal class TurnToolAssembler(
 
         if (!isContinuation && saveGeneratedImage != null) {
             val defaultImgModel = DefaultCatalog.resolveDefaultImageModel(availableModels, settings.defaultImageModelId)
-            if (defaultImgModel != null && KeyRotationPool.resolveCandidates(vault, defaultImgModel).isNotEmpty()) {
-                val imgTool = ImageGenTool(
-                    vault = vault,
-                    imageModel = defaultImgModel,
-                    saveImageBytes = saveGeneratedImage,
-                    onFailoverNotice = onWarning
+            val cfReady = defaultImgModel?.provider != ProviderId.CLOUDFLARE ||
+                vault.getCloudflareAccountId().isNotBlank() ||
+                !vault.getModelApiBinding(defaultImgModel.uniqueKey)?.customBaseUrl.isNullOrBlank()
+            if (defaultImgModel != null && cfReady &&
+                KeyRotationPool.resolveCandidates(vault, defaultImgModel).isNotEmpty() &&
+                usedNames.add(ImageGenTool.TOOL_NAME)
+            ) {
+                tools.add(
+                    ImageGenTool(
+                        vault = vault,
+                        imageModel = defaultImgModel,
+                        saveImageBytes = saveGeneratedImage,
+                        onFailoverNotice = onWarning
+                    )
                 )
-                tools.add(imgTool)
-                usedNames.add(imgTool.definition.name)
             }
         }
 

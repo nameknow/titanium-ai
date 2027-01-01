@@ -9,11 +9,12 @@ import com.titaniumai.app.data.ThinkingStyle
  */
 object DynamicTurnContextBuilder {
     const val INVENTION_DISCIPLINE_BLOCK =
-        "[Keşif Modu — İlk İlkelerden Akıl Yürütme] " +
-            "1) Varsayılan kalıpları sorgula, problemi temel fiziksel/mantıksal aksiyomlara indir. " +
-            "2) En az 2 alışılmadık ama uygulanabilir yaklaşım üret. " +
-            "3) Kısıt, maliyet ve hata modlarını somut rakamlarla test edip zayıf olanı ele. " +
-            "4) En güçlü çözümü net prototip veya uygulama adımıyla sun."
+        "[Keşif Modu — İlk İlkeler & Tersine Çevirme] Klişe ve ortalama cevapları ele. " +
+            "Yanıtını şu 4 kısa eksende kur: " +
+            "(1) Aksiyom: Problemi en temel gerçeğine indir. " +
+            "(2) Tersine Çevirme: Herkesin doğru saydığı gizli varsayımı yakala ve tersine çevir. " +
+            "(3) Yeni Mekanizma: En az 2 alışılmadık ama uygulanabilir yaklaşım üret, en güçlüsünü seç. " +
+            "(4) Kırılma Noktası & İlk Adım: Fikrin en zayıf noktasını ve onu test edecek tek somut ilk adımı yaz."
 
     fun build(
         detectedRepo: Pair<String, String>?,

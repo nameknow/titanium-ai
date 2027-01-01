@@ -66,9 +66,9 @@ private val LightPalette = TitaniumPalette(
     onBackground = Color(0xFF1F1E1C),
     onSurfaceVariant = Color(0xFF6B6860),
     outlineVariant = Color(0xFFE6E2D8),
-    primaryAction = Color(0xFFC96442),
-    onPrimaryAction = Color(0xFFFAF9F5),
-    accent = Color(0xFFC96442),
+    primaryAction = Color(0xFFA84826),
+    onPrimaryAction = Color(0xFFFFFFFF),
+    accent = Color(0xFFA84826),
     errorText = Color(0xFFB3261E),
     useSerifHeadings = true
 )

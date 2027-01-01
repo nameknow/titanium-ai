@@ -158,8 +158,8 @@ class WebPageReader(
                     continue
                 }
                 val stream = if (code in 200..299) conn.inputStream else conn.errorStream
-                val text = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
-                return WebHttpResponse(code, text)
+                val bytes = stream?.use { readBoundedBytes(it, MAX_RESPONSE_BYTES) } ?: ByteArray(0)
+                return WebHttpResponse(code, String(bytes, Charsets.UTF_8))
             } finally {
                 conn.disconnect()
             }
@@ -168,11 +168,25 @@ class WebPageReader(
 
     companion object {
         const val MAX_PAGE_CHARS = 4_000
+        const val MAX_RESPONSE_BYTES = 512 * 1024
         const val MAX_REDIRECTS = 3
         private val REDIRECT_CODES = setOf(301, 302, 303, 307, 308)
         private val BLOCK_NOISE = Regex("(?is)<(script|style|noscript)[^>]*>.*?</\\1>|<!--.*?-->")
         private val TAG_REGEX = Regex("(?s)<[^>]+>")
         private val TITLE_REGEX = Regex("(?is)<title[^>]*>(.*?)</title>")
+
+        internal fun readBoundedBytes(input: java.io.InputStream, maxBytes: Int): ByteArray {
+            val out = java.io.ByteArrayOutputStream()
+            val buf = ByteArray(8 * 1024)
+            var remaining = maxBytes
+            while (remaining > 0) {
+                val read = input.read(buf, 0, minOf(buf.size, remaining))
+                if (read <= 0) break
+                out.write(buf, 0, read)
+                remaining -= read
+            }
+            return out.toByteArray()
+        }
 
         internal fun isValidHttpUrl(url: String): Boolean =
             (url.startsWith("https://", ignoreCase = true) || url.startsWith("http://", ignoreCase = true)) &&
@@ -187,11 +201,23 @@ class WebPageReader(
             if (host.isBlank() || host == "localhost" || host.endsWith(".local") || host.endsWith(".internal")) {
                 return "Yerel veya özel ağ adreslerine erişim engellendi."
             }
-            val addrs = runCatching { resolver(host) }.getOrNull() ?: return null
+            val addrs = runCatching { resolver(host) }.getOrNull()
+            if (addrs == null || addrs.isEmpty()) {
+                return "Alan adı çözümlenemediği için sayfa engellendi."
+            }
             if (addrs.any { isBlockedAddress(it) }) {
                 return "Özel veya dahili IP adreslerine erişim güvenlik nedeniyle engellendi."
             }
             return null
+        }
+
+        private fun isBlockedIpv4Bytes(b0: Int, b1: Int): Boolean {
+            if (b0 == 0 || b0 == 127 || b0 == 10) return true
+            if (b0 == 100 && b1 in 64..127) return true
+            if (b0 == 169 && b1 == 254) return true
+            if (b0 == 172 && b1 in 16..31) return true
+            if (b0 == 192 && b1 == 168) return true
+            return false
         }
 
         internal fun isBlockedAddress(addr: InetAddress): Boolean {
@@ -200,15 +226,15 @@ class WebPageReader(
             ) return true
             val b = addr.address
             if (addr is Inet4Address && b.size == 4) {
-                val b0 = b[0].toInt() and 0xFF
-                val b1 = b[1].toInt() and 0xFF
-                if (b0 == 0 || b0 == 127 || b0 == 10) return true
-                if (b0 == 100 && b1 in 64..127) return true
-                if (b0 == 169 && b1 == 254) return true
-                if (b0 == 172 && b1 in 16..31) return true
-                if (b0 == 192 && b1 == 168) return true
+                return isBlockedIpv4Bytes(b[0].toInt() and 0xFF, b[1].toInt() and 0xFF)
             }
             if (addr is Inet6Address && b.size == 16) {
+                val isV4Mapped = (0..9).all { b[it] == 0.toByte() } &&
+                    (b[10].toInt() and 0xFF) == 0xFF &&
+                    (b[11].toInt() and 0xFF) == 0xFF
+                if (isV4Mapped) {
+                    return isBlockedIpv4Bytes(b[12].toInt() and 0xFF, b[13].toInt() and 0xFF)
+                }
                 val first = b[0].toInt() and 0xFF
                 if ((first and 0xFE) == 0xFC) return true
             }

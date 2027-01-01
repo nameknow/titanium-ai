@@ -167,7 +167,8 @@ fun ModelPickerInsideSheet(
         TitaniumEditorialTabs(
             items = tabs,
             selected = categoryFilter,
-            onSelect = { categoryFilter = it }
+            onSelect = { categoryFilter = it },
+            scrollable = true
         )
         TitaniumTextField(
             value = searchQuery,

@@ -144,7 +144,8 @@ fun ModelsScreen(
         TitaniumEditorialTabs(
             items = tabs,
             selected = activeTab,
-            onSelect = { activeTab = it }
+            onSelect = { activeTab = it },
+            scrollable = true
         )
 
         TitaniumTextField(
@@ -257,7 +258,7 @@ fun ModelsScreen(
                             Text(
                                 text = meta,
                                 style = MaterialTheme.typography.bodySmall,
-                                color = palette.onSurfaceVariant.copy(alpha = 0.85f),
+                                color = palette.onSurfaceVariant.copy(alpha = if (palette.isDark) 0.85f else 0.92f),
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
