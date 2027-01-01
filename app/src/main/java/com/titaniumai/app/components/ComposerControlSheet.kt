@@ -40,6 +40,7 @@ import com.titaniumai.app.data.AppSettings
 import com.titaniumai.app.data.DefaultCatalog
 import com.titaniumai.app.data.ModelSpec
 import com.titaniumai.app.data.ReasoningEffort
+import com.titaniumai.app.data.WebSearchMode
 import com.titaniumai.app.ui.LocalTitaniumPalette
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -55,7 +56,7 @@ fun ComposerControlSheet(
     onVisionUnsupported: (String) -> Unit,
     onSelectModel: (ModelSpec) -> Unit,
     onSelectEffort: (ReasoningEffort) -> Unit,
-    onToggleWebSearch: (Boolean) -> Unit
+    onSelectWebSearchMode: (WebSearchMode) -> Unit
 ) {
     val palette = LocalTitaniumPalette.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -207,7 +208,35 @@ fun ComposerControlSheet(
 
                 HorizontalDivider(color = palette.outlineVariant)
 
-                ToggleControlRow("Web Araması", Icons.Outlined.Public, settings.webSearchEnabled, onToggleWebSearch)
+                val webMode = settings.effectiveWebSearchMode
+                val webHint = when (webMode) {
+                    WebSearchMode.OFF -> "Yalnızca model bilgisi ve ekli kaynaklar kullanılır."
+                    WebSearchMode.FAST -> "Tek turda kanıt paketlenir — en düşük token ve en yüksek hız."
+                    WebSearchMode.DEEP -> "Model otonom web araması ve sayfa okuma araçlarını kullanır."
+                }
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 12.dp)
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Outlined.Public, null, tint = palette.onSurfaceVariant, modifier = Modifier.size(20.dp))
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Text("Web Araması", style = MaterialTheme.typography.bodyLarge, color = palette.onBackground)
+                    }
+                    TitaniumSegmentedRow(
+                        options = WebSearchMode.entries,
+                        selected = webMode,
+                        labelOf = { it.label },
+                        onSelect = onSelectWebSearchMode
+                    )
+                    Text(
+                        text = webHint,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = palette.onSurfaceVariant
+                    )
+                }
             }
         }
     }

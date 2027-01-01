@@ -14,6 +14,10 @@ class SettingsStore(context: Context) : SettingsRepository {
         val defaults = AppSettings()
         val themeName = prefs.getString(KEY_THEME, defaults.themeMode.name)
         val effortName = prefs.getString(KEY_EFFORT, defaults.reasoningEffort.name)
+        val searchModeName = prefs.getString(KEY_WEB_SEARCH_MODE, null)
+        val legacyWebEnabled = prefs.getBoolean(KEY_WEB_SEARCH, defaults.webSearchEnabled)
+        val resolvedMode = searchModeName?.let { name -> WebSearchMode.entries.firstOrNull { it.name == name } }
+            ?: if (legacyWebEnabled) WebSearchMode.FAST else WebSearchMode.OFF
         val searchProvName = prefs.getString(KEY_WEB_SEARCH_PROVIDER, defaults.webSearchProvider.name)
         val imgLimitName = prefs.getString(KEY_HISTORY_IMAGE_LIMIT, defaults.historyImageLimit.name)
         return AppSettings(
@@ -21,7 +25,8 @@ class SettingsStore(context: Context) : SettingsRepository {
             serifHeadingsInLight = prefs.getBoolean(KEY_SERIF_LIGHT, defaults.serifHeadingsInLight),
             activeModelId = prefs.getString(KEY_ACTIVE_MODEL, defaults.activeModelId) ?: defaults.activeModelId,
             reasoningEffort = ReasoningEffort.entries.firstOrNull { it.name == effortName } ?: defaults.reasoningEffort,
-            webSearchEnabled = prefs.getBoolean(KEY_WEB_SEARCH, defaults.webSearchEnabled),
+            webSearchEnabled = resolvedMode != WebSearchMode.OFF,
+            webSearchMode = resolvedMode,
             webSearchProvider = WebSearchProvider.entries.firstOrNull { it.name == searchProvName } ?: defaults.webSearchProvider,
             historyImageLimit = HistoryImageLimit.entries.firstOrNull { it.name == imgLimitName } ?: defaults.historyImageLimit,
             mcpSkillsEnabled = prefs.getBoolean(KEY_MCP_SKILLS, defaults.mcpSkillsEnabled),
@@ -31,7 +36,14 @@ class SettingsStore(context: Context) : SettingsRepository {
     }
 
     override fun update(transform: (AppSettings) -> AppSettings) {
-        val next = transform(_settings.value)
+        val rawNext = transform(_settings.value)
+        val prev = _settings.value
+        val syncedMode = when {
+            rawNext.webSearchMode != prev.webSearchMode -> rawNext.webSearchMode
+            rawNext.webSearchEnabled != prev.webSearchEnabled -> if (rawNext.webSearchEnabled) WebSearchMode.FAST else WebSearchMode.OFF
+            else -> rawNext.effectiveWebSearchMode
+        }
+        val next = rawNext.copy(webSearchMode = syncedMode, webSearchEnabled = syncedMode != WebSearchMode.OFF)
         _settings.value = next
         prefs.edit()
             .putString(KEY_THEME, next.themeMode.name)
@@ -39,6 +51,7 @@ class SettingsStore(context: Context) : SettingsRepository {
             .putString(KEY_ACTIVE_MODEL, next.activeModelId)
             .putString(KEY_EFFORT, next.reasoningEffort.name)
             .putBoolean(KEY_WEB_SEARCH, next.webSearchEnabled)
+            .putString(KEY_WEB_SEARCH_MODE, next.webSearchMode.name)
             .putString(KEY_WEB_SEARCH_PROVIDER, next.webSearchProvider.name)
             .putString(KEY_HISTORY_IMAGE_LIMIT, next.historyImageLimit.name)
             .putBoolean(KEY_MCP_SKILLS, next.mcpSkillsEnabled)
@@ -54,6 +67,7 @@ class SettingsStore(context: Context) : SettingsRepository {
         private const val KEY_ACTIVE_MODEL = "active_model"
         private const val KEY_EFFORT = "reasoning_effort"
         private const val KEY_WEB_SEARCH = "web_search"
+        private const val KEY_WEB_SEARCH_MODE = "web_search_mode"
         private const val KEY_WEB_SEARCH_PROVIDER = "web_search_provider"
         private const val KEY_HISTORY_IMAGE_LIMIT = "history_image_limit"
         private const val KEY_MCP_SKILLS = "mcp_skills"

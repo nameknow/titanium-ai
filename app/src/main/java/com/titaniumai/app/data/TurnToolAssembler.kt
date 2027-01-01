@@ -36,7 +36,7 @@ internal class TurnToolAssembler(
         val usedNames: MutableSet<String> = Collections.synchronizedSet(mutableSetOf())
         val preloadedNames = mutableListOf<String>()
 
-        if (!isContinuation && settings.webSearchEnabled) {
+        if (!isContinuation && settings.effectiveWebSearchMode == WebSearchMode.DEEP) {
             val webTool = webSearcher.asAppTool(settings.webSearchProvider)
             tools.add(webTool)
             usedNames.add(webTool.definition.name)

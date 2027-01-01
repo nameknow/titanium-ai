@@ -46,7 +46,7 @@ internal data class TurnExecutionRequest(
 
 internal class ChatTurnExecutor(
     private val db: ChatStore, vault: SecretStore, private val aiClient: AiGateway,
-    webSearcher: WebSearcher, repoInspector: GitHubRepoInspector,
+    private val webSearcher: WebSearcher, repoInspector: GitHubRepoInspector,
     mcpSessionManager: McpSessionManager, private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
     private val clockMs: () -> Long = { System.nanoTime() / 1_000_000L }
 ) {
@@ -98,6 +98,37 @@ internal class ChatTurnExecutor(
             val resolvedSkillIds = (explicitSkillIds + parsedSlash.matchedSkillIds).distinct()
             val resolvedSkills = SkillResolver.resolveForTurn(parsedSlash.cleanedPrompt, activeSkills, resolvedSkillIds)
             val preloadedSkillIds = resolvedSkills.selectedSkills.map { it.id }.toSet()
+            var fastEvidenceContext = ""
+            if (!isContinuation && settings.effectiveWebSearchMode == WebSearchMode.FAST && parsedSlash.cleanedPrompt.isNotBlank()) {
+                val fastRes = com.titaniumai.app.ai.search.SearchFirstRunner.run(
+                    prompt = parsedSlash.cleanedPrompt,
+                    webSearcher = webSearcher,
+                    provider = settings.webSearchProvider,
+                    onStarted = { runningStep ->
+                        latestSteps = turn.previewStepsWith(listOf(runningStep))
+                        inFlightTools = 1
+                        val phase = ProcessPhaseResolver.resolve(effectiveRequestedEffort, 1, thinkBuf.isNotEmpty(), true, textBuf.isNotEmpty(), false)
+                        current = current.copy(activePhase = phase, traceSteps = latestSteps)
+                        onUpdate(current)
+                    }
+                )
+                inFlightTools = 0
+                turn.addTraceStep(fastRes.traceStep)
+                turn.addTraceLine(fastRes.traceMarkdown)
+                turn.recordToolSources(
+                    fastRes.evidence.sources, emptyList(),
+                    com.titaniumai.app.ai.trace.TraceStepType.WEB_SEARCH,
+                    isError = fastRes.errorMessage != null
+                )
+                latestSteps = turn.traceSteps
+                fastEvidenceContext = fastRes.evidence.formattedContext
+                val nextPhase = ProcessPhaseResolver.resolve(effectiveRequestedEffort, 0, thinkBuf.isNotEmpty(), true, textBuf.isNotEmpty(), false)
+                current = current.copy(
+                    searchTrace = turn.traceMarkdown, searchSourceCount = turn.sourceCount,
+                    traceSteps = latestSteps, activePhase = nextPhase
+                )
+                onUpdate(current)
+            }
             val (tools, preloadedMcpNames) = toolAssembler.assemble(
                 prompt = parsedSlash.cleanedPrompt, settings = settings,
                 activeMcpServers = activeMcpServers, activeSkills = activeSkills,
@@ -113,7 +144,12 @@ internal class ChatTurnExecutor(
                 AttachmentProcessor.hydrateHistoryAttachments(historyForModel, preloadedAttachments, settings.historyImageLimit)
             }
             val rawSystem = StaticPromptBuilder.build(settings.systemPrompt, activeMcpServers)
-            val dynamicCtx = DynamicTurnContextBuilder.build(detectedRepo, resolvedSkills, !isContinuation && settings.webSearchEnabled, preloadedMcpNames)
+            val baseDynamicCtx = DynamicTurnContextBuilder.build(
+                detectedRepo, resolvedSkills,
+                !isContinuation && settings.effectiveWebSearchMode != WebSearchMode.OFF,
+                preloadedMcpNames
+            )
+            val dynamicCtx = listOf(baseDynamicCtx, fastEvidenceContext).filter { it.isNotBlank() }.joinToString("\n\n")
             val dynamicTokens = ContextWindowManager.estimateTokens(dynamicCtx)
             val warningNotice: (String) -> Unit = { msg -> onNotice(msg, NoticeTone.WARNING, NoticeScope.TURN) }
 
@@ -165,9 +201,10 @@ internal class ChatTurnExecutor(
                     onUpdate(snap)
                 },
                 onRecoveryStep = { toolTurns, prevThinking, stepChunk ->
+                    val compactedTurns = com.titaniumai.app.ai.agent.ToolTurnCompactor.compactForNextStep(toolTurns)
                     val recNote = buildString {
                         append("Önceki analizini/araştırmanı kullanarak kullanıcıya doğrudan, net ve eksiksiz nihai yanıtı yaz.")
-                        if (prevThinking.isNotBlank() && toolTurns.isEmpty()) {
+                        if (prevThinking.isNotBlank() && compactedTurns.isEmpty()) {
                             append("\n\n[Önceki İç Analiz Özeti]\n")
                             append(prevThinking.takeLast(1500))
                         }
@@ -175,20 +212,21 @@ internal class ChatTurnExecutor(
                     val recCtx = listOf(dynamicCtx, recNote).filter { it.isNotBlank() }.joinToString("\n\n")
                     val plan = ContextWindowManager.fitToWindow(
                         modelHistory, rawSystem, model.contextWindow, hydratedMap,
-                        emptyList(), toolTurns, extraContextTokens = ContextWindowManager.estimateTokens(recCtx)
+                        emptyList(), compactedTurns, extraContextTokens = ContextWindowManager.estimateTokens(recCtx)
                     )
                     aiClient.streamReply(
                         model = model, history = plan.messages, systemPrompt = plan.systemPrompt,
                         effort = ReasoningEffort.OFF, attachmentsByMessageId = plan.attachmentsByMessageId,
-                        tools = emptyList(), toolTurns = toolTurns,
+                        tools = emptyList(), toolTurns = compactedTurns,
                         options = StreamOptions(recCtx, targetAssistant.sessionId, ReasoningFallbackOverride.DROP_REASONING, warningNotice),
                         onChunk = stepChunk
                     )
                 },
                 runStep = { stepTools, toolTurns, stepChunk ->
+                    val compactedTurns = com.titaniumai.app.ai.agent.ToolTurnCompactor.compactForNextStep(toolTurns)
                     val plan = ContextWindowManager.fitToWindow(
                         modelHistory, rawSystem, model.contextWindow, hydratedMap,
-                        stepTools, toolTurns, extraContextTokens = dynamicTokens
+                        stepTools, compactedTurns, extraContextTokens = dynamicTokens
                     )
                     if (plan.wasTrimmed && (!current.contextOptimized || plan.droppedMessageCount > current.contextDroppedCount)) {
                         current = current.copy(contextOptimized = true, contextDroppedCount = maxOf(current.contextDroppedCount, plan.droppedMessageCount))
@@ -201,7 +239,7 @@ internal class ChatTurnExecutor(
                     aiClient.streamReply(
                         model = model, history = plan.messages, systemPrompt = plan.systemPrompt,
                         effort = settings.reasoningEffort, attachmentsByMessageId = plan.attachmentsByMessageId,
-                        tools = stepTools, toolTurns = toolTurns,
+                        tools = stepTools, toolTurns = compactedTurns,
                         options = StreamOptions(dynamicCtx, targetAssistant.sessionId, onFallbackNotice = warningNotice),
                         onChunk = stepChunk
                     )

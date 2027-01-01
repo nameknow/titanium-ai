@@ -158,6 +158,12 @@ enum class McpTrustMode(val label: String) {
     TRUSTED("Güvenilen")
 }
 
+enum class WebSearchMode(val label: String) {
+    OFF("Kapalı"),
+    FAST("Hızlı"),
+    DEEP("Derin")
+}
+
 enum class WebSearchProvider(val label: String) {
     AUTO("Otomatik"),
     BRAVE("Brave"),
@@ -250,12 +256,23 @@ data class AppSettings(
     val activeModelId: String = "ANTHROPIC:claude-sonnet-5-6",
     val reasoningEffort: ReasoningEffort = ReasoningEffort.OFF,
     val webSearchEnabled: Boolean = false,
+    val webSearchMode: WebSearchMode = if (webSearchEnabled) WebSearchMode.FAST else WebSearchMode.OFF,
     val webSearchProvider: WebSearchProvider = WebSearchProvider.AUTO,
     val historyImageLimit: HistoryImageLimit = HistoryImageLimit.LAST_2,
     val mcpSkillsEnabled: Boolean = true,
     val onboardingDismissed: Boolean = false,
     val systemPrompt: String = "Sen Titanium AI adında keskin mantıklı, doğrudan ve yardımcı bir asistansın. Gereksiz dolgu cümlelerinden kaçın, temiz Markdown kullan."
-)
+) {
+    val effectiveWebSearchMode: WebSearchMode
+        get() = when {
+            webSearchMode != WebSearchMode.OFF -> webSearchMode
+            webSearchEnabled -> WebSearchMode.FAST
+            else -> WebSearchMode.OFF
+        }
+
+    fun withWebSearchMode(mode: WebSearchMode): AppSettings =
+        copy(webSearchMode = mode, webSearchEnabled = mode != WebSearchMode.OFF)
+}
 
 enum class AppScreen(val title: String) {
     CHAT("Titanium AI"),

@@ -52,7 +52,8 @@ class WebSearcher(
     private val secretStore: SecretStore? = null,
     private val providerSelector: () -> WebSearchProvider = { WebSearchProvider.AUTO },
     private val httpRequester: WebHttpRequester? = null,
-    private val budgetConfig: AgentBudgetConfig = AgentBudgetConfig()
+    private val budgetConfig: AgentBudgetConfig = AgentBudgetConfig(),
+    private val ioDispatcher: kotlinx.coroutines.CoroutineDispatcher = Dispatchers.IO
 ) {
 
     fun asAppTool(providerOverride: WebSearchProvider? = null): AppTool = object : AppTool {
@@ -92,22 +93,28 @@ class WebSearcher(
                     traceType = TraceStepType.WEB_SEARCH
                 )
             }
+            val rankedHits = com.titaniumai.app.ai.search.EvidencePacker.rankHits(
+                query = query,
+                hits = result.hits,
+                maxResults = budgetConfig.maxWebResults,
+                applyPrimacyRecency = false
+            )
             val formatted = buildString {
-                result.hits.forEachIndexed { idx, hit ->
+                rankedHits.forEachIndexed { idx, hit ->
                     val datePart = if (hit.publishedDate.isNotBlank()) " (${hit.publishedDate})" else ""
                     append("[${idx + 1}] ${hit.title}$datePart | ${hit.url}\n")
                     if (hit.snippet.isNotBlank()) append("${hit.snippet}\n")
                 }
             }.trim()
-            val clickableSources = result.hits.map { hit ->
+            val clickableSources = rankedHits.map { hit ->
                 if (hit.url.startsWith("http")) "[${hit.title}](${hit.url})" else hit.title
             }
-            val traceSources = result.hits
+            val traceSources = rankedHits
                 .filter { it.url.startsWith("http://", ignoreCase = true) || it.url.startsWith("https://", ignoreCase = true) }
                 .map { TraceSource.fromUrl(it.title, it.url) }
             return ToolExecutionResult(
                 content = formatted,
-                summary = "Web araması · ${result.hits.size} kaynak",
+                summary = "Web araması · ${rankedHits.size} kaynak",
                 sources = clickableSources,
                 traceSources = traceSources,
                 traceType = TraceStepType.WEB_SEARCH
@@ -119,7 +126,7 @@ class WebSearcher(
         query: String,
         preferredProvider: WebSearchProvider = providerSelector(),
         options: WebSearchOptions = WebSearchOptions()
-    ): WebSearchResult = withContext(Dispatchers.IO) {
+    ): WebSearchResult = withContext(ioDispatcher) {
         val braveKey = secretStore?.getBraveApiKey().orEmpty().trim()
         val tavilyKey = secretStore?.getTavilyApiKey().orEmpty().trim()
         val resolved = resolveProvider(preferredProvider, braveKey, tavilyKey)

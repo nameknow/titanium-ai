@@ -290,7 +290,7 @@ fun ChatScreen(
             onVisionUnsupported = { controller.showNotice(it, NoticeTone.ERROR) },
             onSelectModel = { model -> settingsStore.update { it.copy(activeModelId = model.uniqueKey) } },
             onSelectEffort = { effort -> settingsStore.update { it.copy(reasoningEffort = effort) } },
-            onToggleWebSearch = { enabled -> settingsStore.update { it.copy(webSearchEnabled = enabled) } }
+            onSelectWebSearchMode = { mode -> settingsStore.update { it.withWebSearchMode(mode) } }
         )
     }
 

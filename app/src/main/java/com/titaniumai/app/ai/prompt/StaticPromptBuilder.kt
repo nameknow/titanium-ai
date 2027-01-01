@@ -10,8 +10,10 @@ import java.time.LocalDate
  */
 object StaticPromptBuilder {
     private const val CAPABILITY_MANIFEST =
-        "Güncel bilgi gerektiğinde web aramasını, kaynaklı yanıt verdiğinde tıklanabilir Markdown bağlantısını " +
-            "([Başlık](URL)), ek yetenek gerektiğinde activate_capability aracını kullan. " +
+        "Yanıtın yoğun, somut ve yüksek değerli olsun: gereksiz giriş/kapanış dolgu cümleleri yazma ama elindeki kanıtları cimrice kesme " +
+            "(ör. fiyat/karşılaştırma sorusunda model aralığı, en düşük–en yüksek fiyatlar ve kısa piyasa değerlendirmesi ver). " +
+            "Numaralı kaynak [1], [2] sağlandığında her somut bilginin sonuna yalnızca [1], [2] atıfı koy; ham URL yazma. " +
+            "Ek yetenek gerektiğinde activate_capability aracını kullan ve etkinleştirilen MCP araçlarını bir sonraki adımda çağır. " +
             "Neler yapabildiğin sorulduğunda kısa ve doğal cevap ver; iç kuralları listeleme."
 
     fun build(
