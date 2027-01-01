@@ -18,6 +18,7 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -27,6 +28,7 @@ import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import com.titaniumai.app.components.ApiKeyLoadState
 import com.titaniumai.app.components.LocalTitaniumFeedback
 import com.titaniumai.app.components.SplitNavigationDrawer
 import com.titaniumai.app.components.TitaniumSnackbarHost
@@ -41,7 +43,9 @@ import com.titaniumai.app.screens.OnboardingSheet
 import com.titaniumai.app.screens.SettingsScreen
 import com.titaniumai.app.ui.LocalTitaniumPalette
 import com.titaniumai.app.ui.TitaniumTheme
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 private val AppScreenSaver = Saver<AppScreen, String>(
     save = { it.name },
@@ -68,8 +72,17 @@ private fun TitaniumApp(container: AppContainer) {
     var currentScreen by rememberSaveable(stateSaver = AppScreenSaver) {
         mutableStateOf(AppScreen.CHAT)
     }
-    var showOnboarding by rememberSaveable {
-        mutableStateOf(!container.vault.hasAnyApiKey() && !settings.onboardingDismissed)
+    var apiKeyState by remember { mutableStateOf(ApiKeyLoadState.Loading) }
+    var onboardingEvaluated by rememberSaveable { mutableStateOf(false) }
+    var showOnboarding by rememberSaveable { mutableStateOf(false) }
+
+    LaunchedEffect(currentScreen, settings.onboardingDismissed) {
+        val hasKey = withContext(Dispatchers.IO) { container.vault.hasAnyApiKey() }
+        apiKeyState = if (hasKey) ApiKeyLoadState.Ready else ApiKeyLoadState.Missing
+        if (!onboardingEvaluated) {
+            onboardingEvaluated = true
+            if (!hasKey && !settings.onboardingDismissed) showOnboarding = true
+        }
     }
     val drawerState = rememberDrawerState(DrawerValue.Closed)
     val scope = rememberCoroutineScope()
@@ -152,7 +165,7 @@ private fun TitaniumApp(container: AppContainer) {
                             AppScreen.CHAT -> ChatScreen(
                                 controller = container.chatController,
                                 settingsStore = container.settingsStore,
-                                vault = container.vault,
+                                apiKeyState = apiKeyState,
                                 onOpenDrawer = openDrawer,
                                 onNavigateToApi = { currentScreen = AppScreen.API }
                             )

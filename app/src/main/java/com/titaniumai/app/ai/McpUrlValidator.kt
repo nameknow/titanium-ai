@@ -31,9 +31,9 @@ object McpUrlValidator {
             "https" -> null
             "http" -> {
                 if (isPermittedLocalHost(host)) null
-                else "Güvenlik politikası gereği dış adreslerde https:// kullanılmalıdır. Yerel ağda yalnızca localhost, 127.0.0.1 veya .local/.lan/.home.arpa/.internal desteklenir."
+                else "Android ağ güvenliği ham LAN IP adreslerinde http:// bağlantısını engeller. Yerel sunucu için .local (mDNS, ör. http://bilgisayar.local:3000/mcp), localhost/127.0.0.1 veya https:// kullanın."
             }
-            else -> "Yalnızca https:// (veya yerel ağda izinli http://) URL'leri desteklenir."
+            else -> "Yalnızca https:// (veya yerel ağda izinli .local / localhost http://) URL'leri desteklenir."
         }
     }
 

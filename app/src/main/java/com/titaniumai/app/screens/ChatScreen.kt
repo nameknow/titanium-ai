@@ -49,6 +49,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import com.titaniumai.app.components.ApiKeyLoadState
 import com.titaniumai.app.components.AssistantFlowItem
 import com.titaniumai.app.components.ChatComposerBar
 import com.titaniumai.app.components.ChatEmptyState
@@ -64,7 +65,6 @@ import com.titaniumai.app.data.ChatController
 import com.titaniumai.app.data.ChatDraft
 import com.titaniumai.app.data.ChatDraftStore
 import com.titaniumai.app.data.DefaultCatalog
-import com.titaniumai.app.data.KeystoreVault
 import com.titaniumai.app.data.MessageRole
 import com.titaniumai.app.data.NoticeTone
 import com.titaniumai.app.data.SettingsStore
@@ -77,7 +77,7 @@ import kotlinx.coroutines.withContext
 fun ChatScreen(
     controller: ChatController,
     settingsStore: SettingsStore,
-    vault: KeystoreVault,
+    apiKeyState: ApiKeyLoadState,
     onOpenDrawer: () -> Unit,
     onNavigateToApi: () -> Unit
 ) {
@@ -100,13 +100,6 @@ fun ChatScreen(
     val draft = drafts[ChatDraftStore.keyFor(activeSessionId)] ?: ChatDraft()
     val inputText = draft.text
     val attachments = draft.attachments
-
-    var hasAnyApiKey by remember { mutableStateOf(true) }
-    LaunchedEffect(activeSessionId, messages.isEmpty()) {
-        if (messages.isEmpty()) {
-            hasAnyApiKey = withContext(Dispatchers.IO) { vault.hasAnyApiKey() }
-        }
-    }
 
     var showControlSheet by remember { mutableStateOf(false) }
     var openSheetInModelPicker by remember { mutableStateOf(false) }
@@ -222,7 +215,7 @@ fun ChatScreen(
 
         if (messages.isEmpty()) {
             ChatEmptyState(
-                hasAnyApiKey = hasAnyApiKey,
+                apiKeyState = apiKeyState,
                 onNavigateToApi = onNavigateToApi,
                 onSelectPrompt = { prompt -> controller.updateDraftText(prompt) },
                 modifier = Modifier.weight(1f)

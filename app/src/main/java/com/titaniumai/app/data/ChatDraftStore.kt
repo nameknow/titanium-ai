@@ -19,7 +19,9 @@ data class UiNotice(
 data class ChatDraft(
     val text: String = "",
     val attachments: List<AttachmentItem> = emptyList()
-)
+) {
+    fun isEmpty(): Boolean = text.isEmpty() && attachments.isEmpty()
+}
 
 class ChatDraftStore(
     private val deleteFiles: (List<String>) -> Unit = { AttachmentProcessor.deleteFiles(it) }
@@ -29,12 +31,18 @@ class ChatDraftStore(
 
     fun draftFor(sessionId: String?): ChatDraft = _drafts.value[keyFor(sessionId)] ?: ChatDraft()
 
+    fun restoreDraft(sessionId: String?, draft: ChatDraft) {
+        if (draft.isEmpty()) return
+        val key = keyFor(sessionId)
+        _drafts.update { current -> current + (key to draft) }
+    }
+
     fun updateText(sessionId: String?, text: String) {
         val key = keyFor(sessionId)
         _drafts.update { current ->
             val prev = current[key] ?: ChatDraft()
             val next = prev.copy(text = text)
-            if (next.text.isEmpty() && next.attachments.isEmpty()) current - key
+            if (next.isEmpty()) current - key
             else current + (key to next)
         }
     }

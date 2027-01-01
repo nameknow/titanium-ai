@@ -31,7 +31,6 @@ import com.titaniumai.app.ui.LocalTitaniumPalette
 import com.titaniumai.app.ui.titaniumCardBorder
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.util.WeakHashMap
 
@@ -71,14 +70,14 @@ private class TitaniumSnackbarVisuals(
     val isError: Boolean
 ) : SnackbarVisuals
 
-private class TitaniumFeedbackController(
+internal class TitaniumFeedbackController(
     private val hostState: SnackbarHostState,
     private val scope: CoroutineScope,
-    private val haptics: HapticFeedback
+    private val haptics: HapticFeedback,
+    internal val undoTracker: PendingUndoTracker = PendingUndoTracker(scope)
 ) : TitaniumFeedback {
-    private var activeJob: Job? = null
-    private var activeTimerJob: Job? = null
-    private var pendingCommit: (() -> Unit)? = null
+    private var visualJob: Job? = null
+    private var activeVisualUndoId: String? = null
 
     override fun showInfo(message: String, haptic: Boolean) {
         if (haptic) haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -98,26 +97,27 @@ private class TitaniumFeedbackController(
         onTimeoutOrDismiss: () -> Unit
     ) {
         haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-        flushPendingCommit()
-        cancelActiveJobs()
+        val undoId = undoTracker.register(
+            message = message,
+            actionLabel = actionLabel,
+            durationMs = durationMs,
+            onUndo = onUndo,
+            onCommit = onTimeoutOrDismiss,
+            onExpiredVisual = { expiredId ->
+                if (activeVisualUndoId == expiredId) {
+                    activeVisualUndoId = null
+                    hostState.currentSnackbarData?.dismiss()
+                }
+            }
+        )
+        displayUndoSnackbar(undoId, message, actionLabel)
+    }
+
+    private fun displayUndoSnackbar(undoId: String, message: String, actionLabel: String) {
+        visualJob?.cancel()
         hostState.currentSnackbarData?.dismiss()
-
-        var finalized = false
-        val commitOnce = {
-            if (!finalized) {
-                finalized = true
-                if (pendingCommit != null) pendingCommit = null
-                onTimeoutOrDismiss()
-            }
-        }
-        pendingCommit = commitOnce
-
-        activeJob = scope.launch {
-            val timer = launch {
-                delay(durationMs)
-                hostState.currentSnackbarData?.dismiss()
-            }
-            activeTimerJob = timer
+        activeVisualUndoId = undoId
+        visualJob = scope.launch {
             try {
                 val result = hostState.showSnackbar(
                     TitaniumSnackbarVisuals(
@@ -128,26 +128,21 @@ private class TitaniumFeedbackController(
                         isError = false
                     )
                 )
-                timer.cancel()
-                if (result == SnackbarResult.ActionPerformed && !finalized) {
-                    finalized = true
-                    pendingCommit = null
-                    onUndo()
-                } else {
-                    commitOnce()
+                if (activeVisualUndoId == undoId) activeVisualUndoId = null
+                if (result == SnackbarResult.ActionPerformed) {
+                    undoTracker.triggerUndo(undoId)
                 }
             } finally {
-                timer.cancel()
-                if (!finalized) commitOnce()
+                if (activeVisualUndoId == undoId) activeVisualUndoId = null
             }
         }
     }
 
     private fun showStandard(message: String, isError: Boolean, duration: SnackbarDuration) {
-        flushPendingCommit()
-        cancelActiveJobs()
+        visualJob?.cancel()
+        activeVisualUndoId = null
         hostState.currentSnackbarData?.dismiss()
-        activeJob = scope.launch {
+        visualJob = scope.launch {
             hostState.showSnackbar(
                 TitaniumSnackbarVisuals(
                     message = message,
@@ -157,20 +152,12 @@ private class TitaniumFeedbackController(
                     isError = isError
                 )
             )
+            // Restore the latest still-active undo snackbar visually after transient notice
+            val pending = undoTracker.latestPending()
+            if (pending != null) {
+                displayUndoSnackbar(pending.id, pending.message, pending.actionLabel)
+            }
         }
-    }
-
-    private fun cancelActiveJobs() {
-        activeTimerJob?.cancel()
-        activeTimerJob = null
-        activeJob?.cancel()
-        activeJob = null
-    }
-
-    private fun flushPendingCommit() {
-        val commit = pendingCommit
-        pendingCommit = null
-        commit?.invoke()
     }
 }
 

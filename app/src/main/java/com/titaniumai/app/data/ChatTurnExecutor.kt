@@ -226,10 +226,9 @@ internal class ChatTurnExecutor(
         turn: AgentTurn,
         onSearching: () -> Unit
     ): List<AppTool> {
-        if (isContinuation) return emptyList()
         val tools = mutableListOf<AppTool>()
         val usedNames = mutableSetOf<String>()
-        if (settings.webSearchEnabled) {
+        if (!isContinuation && settings.webSearchEnabled) {
             val webTool = webSearcher.asAppTool(settings.webSearchProvider)
             tools.add(webTool)
             usedNames.add(webTool.definition.name)
@@ -240,8 +239,13 @@ internal class ChatTurnExecutor(
             repoTools.forEach { usedNames.add(it.definition.name) }
         }
         if (settings.mcpSkillsEnabled && activeMcpServers.isNotEmpty()) {
-            onSearching()
-            activeMcpServers.forEach { server ->
+            val serversToLoad = if (isContinuation) {
+                activeMcpServers.filter { mcpSessionManager.isCached(it.id) }
+            } else {
+                activeMcpServers
+            }
+            if (serversToLoad.isNotEmpty() && !isContinuation) onSearching()
+            serversToLoad.forEach { server ->
                 val token = vault.getMcpToken(server.id)
                 val (mcpTools, err) = mcpSessionManager.buildAppTools(server, token, usedNames)
                 if (err != null) {

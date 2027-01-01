@@ -59,7 +59,7 @@ fun UserMessageBubble(
     msg: ChatMessage,
     isGenerating: Boolean,
     onEditAndResend: (String) -> Unit,
-    onDelete: () -> Unit
+    onDelete: () -> Boolean
 ) {
     val palette = LocalTitaniumPalette.current
     val clipboard = LocalClipboardManager.current
@@ -176,8 +176,7 @@ fun UserMessageBubble(
             onDismiss = { confirmDelete = false },
             onConfirm = {
                 confirmDelete = false
-                onDelete()
-                feedback.showInfo("Mesaj silindi", haptic = true)
+                if (onDelete()) feedback.showInfo("Mesaj silindi", haptic = true)
             }
         )
     }
@@ -190,7 +189,7 @@ fun AssistantFlowItem(
     isGenerating: Boolean,
     onRegenerate: () -> Unit,
     onContinue: () -> Unit,
-    onDelete: () -> Unit
+    onDelete: () -> Boolean
 ) {
     val palette = LocalTitaniumPalette.current
     val clipboard = LocalClipboardManager.current
@@ -319,8 +318,7 @@ fun AssistantFlowItem(
             onDismiss = { confirmDelete = false },
             onConfirm = {
                 confirmDelete = false
-                onDelete()
-                feedback.showInfo("Mesaj silindi", haptic = true)
+                if (onDelete()) feedback.showInfo("Mesaj silindi", haptic = true)
             }
         )
     }

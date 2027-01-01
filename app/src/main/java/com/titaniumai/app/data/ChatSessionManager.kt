@@ -11,7 +11,8 @@ import kotlinx.coroutines.withContext
 internal data class PendingSessionDelete(
     val session: ChatSession,
     val wasActive: Boolean,
-    val messages: List<ChatMessage>
+    val messages: List<ChatMessage>,
+    val draft: ChatDraft = ChatDraft()
 )
 
 internal fun sortSessions(sessions: List<ChatSession>): List<ChatSession> =
@@ -27,9 +28,9 @@ internal class ChatSessionManager(
     private val _sessions = MutableStateFlow<List<ChatSession>>(emptyList())
     val sessions: StateFlow<List<ChatSession>> = _sessions.asStateFlow()
 
-    private var pendingDelete: PendingSessionDelete? = null
+    private val pendingDeletes = linkedMapOf<String, PendingSessionDelete>()
 
-    val hiddenSessionId: String? get() = pendingDelete?.session?.id
+    val hiddenSessionIds: Set<String> get() = pendingDeletes.keys.toSet()
 
     fun setSessions(list: List<ChatSession>) {
         _sessions.value = list
@@ -42,8 +43,8 @@ internal class ChatSessionManager(
     }
 
     fun loadVisibleSessionsRaw(): List<ChatSession> {
-        val hiddenId = pendingDelete?.session?.id
-        return sortSessions(db.listSessions().filterNot { it.id == hiddenId })
+        val hidden = hiddenSessionIds
+        return sortSessions(db.listSessions().filterNot { it.id in hidden })
     }
 
     suspend fun loadVisibleSessions(): List<ChatSession> =
@@ -81,25 +82,34 @@ internal class ChatSessionManager(
         activeMessages: List<ChatMessage>,
         onDeactivateActive: () -> Unit
     ) {
-        pendingDelete?.let { if (it.session.id != sessionId) commitPendingDelete(it.session.id) }
         val target = findById(sessionId) ?: return
+        val savedDraft = draftStore.draftFor(sessionId)
         if (isActive) onDeactivateActive()
-        pendingDelete = PendingSessionDelete(target, isActive, if (isActive) activeMessages else emptyList())
+        pendingDeletes[sessionId] = PendingSessionDelete(
+            session = target,
+            wasActive = isActive,
+            messages = if (isActive) activeMessages else emptyList(),
+            draft = savedDraft
+        )
         _sessions.value = _sessions.value.filterNot { it.id == sessionId }
     }
 
-    fun undoDelete(sessionId: String, onRestoreActive: (String, List<ChatMessage>) -> Unit) {
-        val snap = pendingDelete ?: return
-        if (snap.session.id != sessionId) return
-        pendingDelete = null
+    fun undoDelete(
+        sessionId: String,
+        currentActiveSessionId: String?,
+        onRestoreActive: (String, List<ChatMessage>) -> Unit
+    ): Boolean {
+        val snap = pendingDeletes.remove(sessionId) ?: return false
         _sessions.value = sortSessions(_sessions.value + snap.session)
-        if (snap.wasActive) onRestoreActive(snap.session.id, snap.messages)
+        draftStore.restoreDraft(sessionId, snap.draft)
+        if (snap.wasActive && currentActiveSessionId == null) {
+            onRestoreActive(snap.session.id, snap.messages)
+        }
+        return true
     }
 
     fun commitPendingDelete(sessionId: String) {
-        val snap = pendingDelete ?: return
-        if (snap.session.id != sessionId) return
-        pendingDelete = null
+        pendingDeletes.remove(sessionId) ?: return
         draftStore.clear(sessionId, deleteDraftFiles = true)
         scope.launch {
             withContext(ioDispatcher) { db.deleteSession(sessionId) }
@@ -108,7 +118,7 @@ internal class ChatSessionManager(
     }
 
     fun deleteImmediate(sessionId: String) {
-        if (pendingDelete?.session?.id == sessionId) pendingDelete = null
+        pendingDeletes.remove(sessionId)
         draftStore.clear(sessionId, deleteDraftFiles = true)
         scope.launch {
             withContext(ioDispatcher) { db.deleteSession(sessionId) }
@@ -117,7 +127,7 @@ internal class ChatSessionManager(
     }
 
     fun clearAll() {
-        pendingDelete = null
+        pendingDeletes.clear()
         draftStore.clearAll(deleteDraftFiles = true)
         scope.launch {
             withContext(ioDispatcher) { db.clearAllChats() }

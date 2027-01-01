@@ -60,12 +60,14 @@ object IntegrationTester {
             var allOk = true
 
             if (cleanTavily.isNotBlank()) {
-                val ok = runCatching { testTavily(cleanTavily) }.getOrDefault(false to "Bağlantı hatası")
+                val ok = runCatching { testTavily(cleanTavily) }
+                    .getOrElse { false to AiError.classifyThrowable(it).userMessage }
                 if (!ok.first) allOk = false
                 parts.add("Tavily: ${ok.second}")
             }
             if (cleanBrave.isNotBlank()) {
-                val ok = runCatching { testBrave(cleanBrave) }.getOrDefault(false to "Bağlantı hatası")
+                val ok = runCatching { testBrave(cleanBrave) }
+                    .getOrElse { false to AiError.classifyThrowable(it).userMessage }
                 if (!ok.first) allOk = false
                 parts.add("Brave: ${ok.second}")
             }
@@ -89,8 +91,13 @@ object IntegrationTester {
         return try {
             conn.outputStream.use { it.write(payload.toByteArray(Charsets.UTF_8)) }
             val code = conn.responseCode
-            if (code in 200..299) true to "Doğrulandı"
-            else false to "Hata (HTTP $code)"
+            if (code in 200..299) {
+                true to "Doğrulandı"
+            } else {
+                val errBody = runCatching { conn.errorStream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() } }.getOrNull().orEmpty()
+                val retryAfter = conn.getHeaderField("Retry-After")
+                false to AiError.classifyHttpError(code, errBody, retryAfter, "Tavily").userMessage
+            }
         } finally {
             conn.disconnect()
         }
@@ -106,8 +113,13 @@ object IntegrationTester {
         }
         return try {
             val code = conn.responseCode
-            if (code in 200..299) true to "Doğrulandı"
-            else false to "Hata (HTTP $code)"
+            if (code in 200..299) {
+                true to "Doğrulandı"
+            } else {
+                val errBody = runCatching { conn.errorStream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() } }.getOrNull().orEmpty()
+                val retryAfter = conn.getHeaderField("Retry-After")
+                false to AiError.classifyHttpError(code, errBody, retryAfter, "Brave Search").userMessage
+            }
         } finally {
             conn.disconnect()
         }

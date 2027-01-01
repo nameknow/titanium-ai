@@ -40,6 +40,12 @@ import androidx.compose.ui.unit.dp
 import com.titaniumai.app.ui.LocalTitaniumPalette
 import com.titaniumai.app.ui.titaniumCardBorder
 
+enum class ApiKeyLoadState {
+    Loading,
+    Missing,
+    Ready
+}
+
 private data class StarterPrompt(
     val title: String,
     val prompt: String,
@@ -64,14 +70,14 @@ private val StarterPrompts = listOf(
     ),
     StarterPrompt(
         title = "GitHub repo analizi",
-        prompt = "https://github.com/owner/repo deposunun mimarisini, güçlü yönlerini ve risklerini incele.",
+        prompt = "Bir GitHub deposunun mimarisini, güçlü yönlerini ve risklerini nasıl analiz edeceğini anlat; linki ben paylaşacağım.",
         icon = Icons.Outlined.AutoAwesome
     )
 )
 
 @Composable
 fun ChatEmptyState(
-    hasAnyApiKey: Boolean,
+    apiKeyState: ApiKeyLoadState,
     onNavigateToApi: () -> Unit,
     onSelectPrompt: (String) -> Unit,
     modifier: Modifier = Modifier
@@ -94,7 +100,9 @@ fun ChatEmptyState(
             textAlign = TextAlign.Center
         )
 
-        if (!hasAnyApiKey) {
+        when (apiKeyState) {
+            ApiKeyLoadState.Loading -> Unit
+            ApiKeyLoadState.Missing -> {
             Spacer(modifier = Modifier.height(10.dp))
             Text(
                 text = "Sohbete başlamak için bir AI sağlayıcısının API anahtarını ekleyin veya yerel Ollama adresini tanımlayın. Anahtarlarınız cihazda şifrelenir.",
@@ -116,7 +124,8 @@ fun ChatEmptyState(
                 Spacer(modifier = Modifier.width(8.dp))
                 Text("API Anahtarı Ekle")
             }
-        } else {
+            }
+            ApiKeyLoadState.Ready -> {
             Spacer(modifier = Modifier.height(18.dp))
             val shape = RoundedCornerShape(14.dp)
             Column(
@@ -153,6 +162,7 @@ fun ChatEmptyState(
                         )
                     }
                 }
+            }
             }
         }
     }

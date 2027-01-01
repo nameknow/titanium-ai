@@ -103,7 +103,12 @@ class ChatController(
     fun selectSession(sessionId: String) {
         stopGeneration()
         _activeSessionId.value = sessionId
-        scope.launch { _messages.value = withContext(ioDispatcher) { db.listMessages(sessionId) } }
+        scope.launch {
+            val loaded = withContext(ioDispatcher) { db.listMessages(sessionId) }
+            if (_activeSessionId.value == sessionId) {
+                _messages.value = loaded
+            }
+        }
     }
 
     fun togglePinSession(sessionId: String) = sessionManager.togglePin(sessionId)
@@ -120,9 +125,14 @@ class ChatController(
     }
 
     fun undoDeleteSession(sessionId: String) {
-        sessionManager.undoDelete(sessionId) { id, msgs ->
+        var restoredAsActive = false
+        val restored = sessionManager.undoDelete(sessionId, _activeSessionId.value) { id, msgs ->
+            restoredAsActive = true
             _activeSessionId.value = id
             _messages.value = msgs
+        }
+        if (restored && !restoredAsActive) {
+            showNotice("Sohbet geri yüklendi", NoticeTone.INFO)
         }
     }
 
@@ -140,8 +150,8 @@ class ChatController(
         withContext(ioDispatcher) { db.searchSessionIdsByContent(query) }
 
     suspend fun loadChatsForExport(): List<Pair<ChatSession, List<ChatMessage>>> = withContext(ioDispatcher) {
-        val hiddenId = sessionManager.hiddenSessionId
-        db.listSessions().filterNot { it.id == hiddenId }.map { it to db.listMessages(it.id) }
+        val hiddenIds = sessionManager.hiddenSessionIds
+        db.listSessions().filterNot { it.id in hiddenIds }.map { it to db.listMessages(it.id) }
     }
 
     fun stopGeneration() {
@@ -236,26 +246,31 @@ class ChatController(
     }
 
     fun continueInterrupted(messageId: String) {
-        if (_isGenerating.value) {
-            showNotice("Yanıt üretimi sürüyor. Devam etmeden önce mevcut yanıtı durdurun.", NoticeTone.INFO)
-            return
-        }
+        if (_isGenerating.value) { showNotice("Yanıt üretimi sürüyor. Devam etmeden önce mevcut yanıtı durdurun.", NoticeTone.INFO); return }
         val list = _messages.value
         val idx = list.indexOfFirst { it.id == messageId && it.role == MessageRole.ASSISTANT }
         if (idx < 0) return
         val partialMsg = list[idx]
+        val preceding = list.take(idx)
+        val detectedRepo = preceding.asReversed().firstNotNullOfOrNull { if (it.role == MessageRole.USER) repoInspector.detectRepoRef(it.content) else null }
+        val lastUser = preceding.lastOrNull { it.role == MessageRole.USER }
+        val settings = settingsStore.settings.value
+        val activeMcps = if (settings.mcpSkillsEnabled) mcpServers.value.filter { it.enabled } else emptyList()
         val resuming = partialMsg.copy(activePhase = ProcessPhase.THINKING, isInterrupted = false, isTruncated = false, isError = false, errorMessage = "")
         updateMessageInList(resuming)
         val promptText = if (partialMsg.isTruncated) "Önceki yanıt maksimum uzunluk sınırına ulaştığı için kesildi. Tekrar etmeden kaldığın yerden doğrudan devam et."
         else "Önceki yanıt yarıda kesildi. Tekrar etmeden kaldığın yerden doğrudan devam et."
         val historyForModel = list.take(idx + 1) + ChatMessage(sessionId = partialMsg.sessionId, role = MessageRole.USER, content = promptText, createdAt = clockMs())
-        val settings = settingsStore.settings.value
         val model = activeModel()
         startTrackedGeneration {
+            val preloaded = if (lastUser != null && lastUser.attachments.isNotEmpty()) {
+                withContext(ioDispatcher) { lastUser.attachments.mapNotNull { AttachmentProcessor.hydrate(it) }.takeIf { it.isNotEmpty() }?.let { mapOf(lastUser.id to it) }.orEmpty() }
+            } else emptyMap()
             turnExecutor.executeTurn(
-                model = model, settings = settings, activeSkills = skills.value.filter { it.enabled }, activeMcpServers = emptyList(),
-                historyForModel = historyForModel, targetAssistant = resuming, preloadedAttachments = emptyMap(), detectedRepo = null,
-                isContinuation = true, onUpdate = { snap -> scope.launch { updateMessageInList(snap) } }
+                model = model, settings = settings, activeSkills = skills.value.filter { it.enabled }, activeMcpServers = activeMcps,
+                historyForModel = historyForModel, targetAssistant = resuming, preloadedAttachments = preloaded, detectedRepo = detectedRepo,
+                isContinuation = true, onUpdate = { snap -> scope.launch { updateMessageInList(snap) } },
+                onNotice = { msg -> scope.launch { showNotice(msg, NoticeTone.INFO) } }, onApprovalRequired = { req -> approvals.request(req) }
             )
         }
     }
@@ -280,11 +295,12 @@ class ChatController(
         launchSendMessage(lastUser.content, emptyList(), lastUser.attachments, replaceFromCreatedAt = lastUser.createdAt)
     }
 
-    fun deleteMessage(messageId: String) {
-        if (_isGenerating.value) return
-        val target = _messages.value.firstOrNull { it.id == messageId } ?: return
+    fun deleteMessage(messageId: String): Boolean {
+        if (_isGenerating.value) { showNotice("Yanıt üretimi sürerken mesaj silinemez", NoticeTone.WARNING); return false }
+        val target = _messages.value.firstOrNull { it.id == messageId } ?: return false
         _messages.value = _messages.value.filterNot { it.id == messageId }
         scope.launch { withContext(ioDispatcher) { AttachmentProcessor.deleteFiles(target.attachments.map { it.filePath }); db.deleteMessage(messageId) } }
+        return true
     }
 
     suspend fun syncProviderModels(provider: ProviderId): Result<Int> = catalog.syncProviderModels(provider)

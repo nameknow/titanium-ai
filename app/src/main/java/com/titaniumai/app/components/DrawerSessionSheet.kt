@@ -39,6 +39,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.titaniumai.app.data.ChatSession
 import com.titaniumai.app.ui.LocalTitaniumPalette
+import com.titaniumai.app.ui.titaniumCardBorder
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -52,6 +53,12 @@ internal fun DrawerSessionRow(
 ) {
     val palette = LocalTitaniumPalette.current
     var showMenu by remember(session.id) { mutableStateOf(false) }
+    val rowShape = RoundedCornerShape(12.dp)
+    val rowBg = if (isSelected) {
+        palette.surfaceContainerHigh
+    } else {
+        palette.background.copy(alpha = if (palette.isDark) 0.42f else 0.72f)
+    }
 
     Box(modifier = Modifier.fillMaxWidth()) {
         Row(
@@ -59,8 +66,9 @@ internal fun DrawerSessionRow(
             modifier = Modifier
                 .fillMaxWidth()
                 .heightIn(min = 48.dp)
-                .clip(RoundedCornerShape(12.dp))
-                .background(if (isSelected) palette.surfaceContainerHigh else palette.surfaceContainer)
+                .clip(rowShape)
+                .background(rowBg)
+                .titaniumCardBorder(palette, rowShape)
                 .semantics { selected = isSelected }
                 .combinedClickable(
                     onClick = onSelect,
@@ -146,7 +154,9 @@ internal fun RenameSessionSheet(
     onConfirm: (String) -> Unit
 ) {
     var titleDraft by remember(session.id) { mutableStateOf(session.title) }
+    var touched by remember(session.id) { mutableStateOf(false) }
     val trimmed = titleDraft.trim()
+    val showEmptyError = touched && trimmed.isEmpty()
 
     TitaniumSheetSurface(
         title = "Sohbeti Yeniden Adlandır",
@@ -155,9 +165,14 @@ internal fun RenameSessionSheet(
     ) {
         TitaniumTextField(
             value = titleDraft,
-            onValueChange = { if (it.length <= 60) titleDraft = it },
+            onValueChange = {
+                touched = true
+                if (it.length <= 60) titleDraft = it
+            },
             label = "Sohbet Başlığı",
-            placeholder = "Yeni başlık girin"
+            placeholder = "Yeni başlık girin",
+            isError = showEmptyError,
+            supportingText = if (showEmptyError) "Sohbet başlığı boş veya yalnızca boşluk olamaz." else null
         )
         TitaniumSheetActions(
             confirmLabel = "Kaydet",
