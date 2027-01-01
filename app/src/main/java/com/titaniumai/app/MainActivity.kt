@@ -2,19 +2,35 @@ package com.titaniumai.app
 
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.ModalNavigationDrawer
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.Saver
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import com.titaniumai.app.components.LocalTitaniumFeedback
 import com.titaniumai.app.components.SplitNavigationDrawer
+import com.titaniumai.app.components.TitaniumSnackbarHost
+import com.titaniumai.app.components.rememberTitaniumFeedback
 import com.titaniumai.app.data.AppScreen
 import com.titaniumai.app.screens.ApiScreen
 import com.titaniumai.app.screens.ChatScreen
@@ -23,15 +39,20 @@ import com.titaniumai.app.screens.McpSkillsScreen
 import com.titaniumai.app.screens.ModelsScreen
 import com.titaniumai.app.screens.OnboardingSheet
 import com.titaniumai.app.screens.SettingsScreen
+import com.titaniumai.app.ui.LocalTitaniumPalette
 import com.titaniumai.app.ui.TitaniumTheme
 import kotlinx.coroutines.launch
 
-class MainActivity : ComponentActivity() {
-    private val container by lazy { AppContainer(applicationContext) }
+private val AppScreenSaver = Saver<AppScreen, String>(
+    save = { it.name },
+    restore = { saved -> runCatching { AppScreen.valueOf(saved) }.getOrDefault(AppScreen.CHAT) }
+)
 
+class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        val container = (application as TitaniumApplication).container
         setContent {
             TitaniumApp(container)
         }
@@ -44,85 +65,116 @@ private fun TitaniumApp(container: AppContainer) {
     val sessions by container.chatController.sessions.collectAsState()
     val activeSessionId by container.chatController.activeSessionId.collectAsState()
 
-    var currentScreen by remember { mutableStateOf(AppScreen.CHAT) }
-    var showOnboarding by remember {
+    var currentScreen by rememberSaveable(stateSaver = AppScreenSaver) {
+        mutableStateOf(AppScreen.CHAT)
+    }
+    var showOnboarding by rememberSaveable {
         mutableStateOf(!container.vault.hasAnyApiKey() && !settings.onboardingDismissed)
     }
     val drawerState = rememberDrawerState(DrawerValue.Closed)
     val scope = rememberCoroutineScope()
+    val snackbarHostState = remember { SnackbarHostState() }
+    val feedback = rememberTitaniumFeedback(snackbarHostState)
 
     val openDrawer: () -> Unit = { scope.launch { drawerState.open() } }
     val closeDrawer: () -> Unit = { scope.launch { drawerState.close() } }
+
+    BackHandler(enabled = drawerState.isOpen) { closeDrawer() }
+    BackHandler(enabled = !drawerState.isOpen && currentScreen != AppScreen.CHAT) {
+        currentScreen = AppScreen.CHAT
+    }
 
     TitaniumTheme(
         themeMode = settings.themeMode,
         serifHeadingsInLight = settings.serifHeadingsInLight
     ) {
-        ModalNavigationDrawer(
-            drawerState = drawerState,
-            drawerContent = {
-                SplitNavigationDrawer(
-                    isDrawerOpen = drawerState.isOpen,
-                    currentScreen = currentScreen,
-                    activeSessionId = activeSessionId,
-                    sessions = sessions,
-                    onSearchContent = { q -> container.chatController.searchMatchingSessionIds(q) },
-                    onSelectScreen = { target ->
-                        currentScreen = target
-                        closeDrawer()
-                    },
-                    onSelectSession = { sessionId ->
-                        container.chatController.selectSession(sessionId)
-                        currentScreen = AppScreen.CHAT
-                        closeDrawer()
-                    },
-                    onNewChat = {
-                        container.chatController.startNewChat()
-                        currentScreen = AppScreen.CHAT
-                        closeDrawer()
-                    },
-                    onDeleteSession = { sessionId ->
-                        container.chatController.deleteSession(sessionId)
+        val palette = LocalTitaniumPalette.current
+        CompositionLocalProvider(LocalTitaniumFeedback provides feedback) {
+            ModalNavigationDrawer(
+                drawerState = drawerState,
+                drawerContent = {
+                    SplitNavigationDrawer(
+                        isDrawerOpen = drawerState.isOpen,
+                        currentScreen = currentScreen,
+                        activeSessionId = activeSessionId,
+                        sessions = sessions,
+                        onSearchContent = { q -> container.chatController.searchMatchingSessionIds(q) },
+                        onSelectScreen = { target ->
+                            currentScreen = target
+                            closeDrawer()
+                        },
+                        onSelectSession = { sessionId ->
+                            container.chatController.selectSession(sessionId)
+                            currentScreen = AppScreen.CHAT
+                            closeDrawer()
+                        },
+                        onNewChat = {
+                            container.chatController.startNewChat()
+                            currentScreen = AppScreen.CHAT
+                            closeDrawer()
+                        },
+                        onDeleteSession = { sessionId ->
+                            container.chatController.deleteSession(sessionId)
+                        }
+                    )
+                }
+            ) {
+                Scaffold(
+                    containerColor = palette.background,
+                    contentWindowInsets = WindowInsets(0, 0, 0, 0),
+                    snackbarHost = {
+                        TitaniumSnackbarHost(
+                            hostState = snackbarHostState,
+                            modifier = Modifier
+                                .navigationBarsPadding()
+                                .imePadding()
+                        )
                     }
-                )
+                ) { innerPadding ->
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(innerPadding)
+                    ) {
+                        when (currentScreen) {
+                            AppScreen.CHAT -> ChatScreen(
+                                controller = container.chatController,
+                                settingsStore = container.settingsStore,
+                                onOpenDrawer = openDrawer
+                            )
+                            AppScreen.MODELS -> ModelsScreen(
+                                controller = container.chatController,
+                                settingsStore = container.settingsStore,
+                                onOpenDrawer = openDrawer
+                            )
+                            AppScreen.API -> ApiScreen(
+                                vault = container.vault,
+                                onOpenDrawer = openDrawer
+                            )
+                            AppScreen.MCP_SKILLS -> McpSkillsScreen(
+                                controller = container.chatController,
+                                onOpenDrawer = openDrawer
+                            )
+                            AppScreen.DOCS -> DocsScreen(
+                                onOpenDrawer = openDrawer
+                            )
+                            AppScreen.SETTINGS -> SettingsScreen(
+                                controller = container.chatController,
+                                settingsStore = container.settingsStore,
+                                onOpenDrawer = openDrawer
+                            )
+                        }
+                    }
+                }
             }
-        ) {
-            when (currentScreen) {
-                AppScreen.CHAT -> ChatScreen(
-                    controller = container.chatController,
-                    settingsStore = container.settingsStore,
-                    onOpenDrawer = openDrawer
-                )
-                AppScreen.MODELS -> ModelsScreen(
-                    controller = container.chatController,
-                    settingsStore = container.settingsStore,
-                    onOpenDrawer = openDrawer
-                )
-                AppScreen.API -> ApiScreen(
-                    vault = container.vault,
-                    onOpenDrawer = openDrawer
-                )
-                AppScreen.MCP_SKILLS -> McpSkillsScreen(
-                    controller = container.chatController,
-                    onOpenDrawer = openDrawer
-                )
-                AppScreen.DOCS -> DocsScreen(
-                    onOpenDrawer = openDrawer
-                )
-                AppScreen.SETTINGS -> SettingsScreen(
-                    controller = container.chatController,
-                    settingsStore = container.settingsStore,
-                    onOpenDrawer = openDrawer
-                )
-            }
-        }
 
-        if (showOnboarding) {
-            OnboardingSheet(
-                vault = container.vault,
-                settingsStore = container.settingsStore,
-                onDismiss = { showOnboarding = false }
-            )
+            if (showOnboarding) {
+                OnboardingSheet(
+                    vault = container.vault,
+                    settingsStore = container.settingsStore,
+                    onDismiss = { showOnboarding = false }
+                )
+            }
         }
     }
 }

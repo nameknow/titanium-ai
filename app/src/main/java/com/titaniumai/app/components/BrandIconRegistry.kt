@@ -24,7 +24,7 @@ internal fun brandAssetOf(brand: BrandKey): BrandAsset = when (brand) {
     BrandKey.OPENROUTER -> BrandAsset(R.drawable.ic_brand_openrouter, BrandColorMode.MONOCHROME_ADAPTIVE)
     BrandKey.PERPLEXITY -> BrandAsset(R.drawable.ic_brand_perplexity, BrandColorMode.FULL_COLOR)
     BrandKey.FIREWORKS -> BrandAsset(R.drawable.ic_brand_fireworks, BrandColorMode.FULL_COLOR)
-    BrandKey.TOGETHER -> BrandAsset(R.drawable.ic_brand_together, BrandColorMode.FULL_COLOR)
+    BrandKey.TOGETHER -> BrandAsset(R.drawable.ic_brand_together, BrandColorMode.MONOCHROME_ADAPTIVE)
     BrandKey.OLLAMA -> BrandAsset(R.drawable.ic_brand_ollama, BrandColorMode.MONOCHROME_ADAPTIVE)
     BrandKey.KIMI -> BrandAsset(R.drawable.ic_brand_kimi, BrandColorMode.FULL_COLOR)
     BrandKey.GLM -> BrandAsset(R.drawable.ic_brand_glm, BrandColorMode.MONOCHROME_ADAPTIVE)
