@@ -195,7 +195,7 @@ class UndoAndSessionRaceTest {
         assertTrue(controller.sessions.value.any { it.id == "a" })
         assertEquals("Taslak A", controller.draftFor("a").text)
         assertEquals(listOf("not.txt"), controller.draftFor("a").attachments.map { it.name })
-        assertEquals("Sohbet geri yüklendi", controller.notice.value)
+        assertEquals("Sohbet geri yüklendi", controller.uiNotice.value?.message)
     }
 
     @Test

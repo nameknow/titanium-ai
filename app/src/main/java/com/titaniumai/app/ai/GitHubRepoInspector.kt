@@ -4,6 +4,8 @@ import com.titaniumai.app.ai.JsonSafe.arr
 import com.titaniumai.app.ai.JsonSafe.asObj
 import com.titaniumai.app.ai.JsonSafe.bool
 import com.titaniumai.app.ai.JsonSafe.str
+import com.titaniumai.app.ai.trace.TraceSource
+import com.titaniumai.app.ai.trace.TraceStepType
 import com.titaniumai.app.data.KeystoreVault
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -28,6 +30,7 @@ class GitHubRepoInspector(private val tokenProvider: () -> String) {
         val remainingBudget = java.util.concurrent.atomic.AtomicInteger(maxTotalChars)
         val treeTool = object : AppTool {
             override val isReadOnly: Boolean = true
+            override val traceType: TraceStepType = TraceStepType.GITHUB
             override val definition = ToolDefinition(
                 name = "github_repo_tree",
                 description = "Bir GitHub deposunun meta bilgilerini ve tam dosya ağacını getirir. Hangi dosyaları okuyacağınıza karar vermek için önce bunu çağırın.",
@@ -41,7 +44,8 @@ class GitHubRepoInspector(private val tokenProvider: () -> String) {
                     return ToolExecutionResult(
                         content = "Hata: 'owner' ve 'repo' parametreleri zorunludur.",
                         summary = "Eksik depo bilgisi",
-                        isError = true
+                        isError = true,
+                        traceType = TraceStepType.GITHUB
                     )
                 }
                 return fetchRepoTree(owner, repo)
@@ -50,6 +54,7 @@ class GitHubRepoInspector(private val tokenProvider: () -> String) {
 
         val readFileTool = object : AppTool {
             override val isReadOnly: Boolean = true
+            override val traceType: TraceStepType = TraceStepType.GITHUB
             override val definition = ToolDefinition(
                 name = "github_read_file",
                 description = "Bir GitHub deposundaki belirli bir dosyanın ham içeriğini okur (ör. README.md, app/build.gradle.kts, ChatController.kt).",
@@ -64,7 +69,8 @@ class GitHubRepoInspector(private val tokenProvider: () -> String) {
                     return ToolExecutionResult(
                         content = "Hata: 'owner', 'repo' ve 'path' parametreleri zorunludur.",
                         summary = "Eksik dosya yolu",
-                        isError = true
+                        isError = true,
+                        traceType = TraceStepType.GITHUB
                     )
                 }
                 val budgetNow = remainingBudget.get()
@@ -72,7 +78,8 @@ class GitHubRepoInspector(private val tokenProvider: () -> String) {
                     return ToolExecutionResult(
                         content = "Okuma bütçesi ($maxTotalChars karakter) doldu. Mevcut okunan dosyalarla analizi tamamlayın.",
                         summary = "GitHub okuma bütçesi doldu",
-                        isError = true
+                        isError = true,
+                        traceType = TraceStepType.GITHUB
                     )
                 }
                 val result = fetchRepoFile(owner, repo, path, budgetNow)
@@ -95,7 +102,8 @@ class GitHubRepoInspector(private val tokenProvider: () -> String) {
             ?: return@withContext ToolExecutionResult(
                 content = "GitHub deposu ($fullName) okunamadı. Depo özel (private) ise API ekranından GitHub PAT ekleyin.",
                 summary = "$fullName erişilemedi",
-                isError = true
+                isError = true,
+                traceType = TraceStepType.GITHUB
             )
 
         val meta = JsonSafe.parse(metaRaw).asObj()
@@ -132,8 +140,10 @@ class GitHubRepoInspector(private val tokenProvider: () -> String) {
 
         ToolExecutionResult(
             content = content,
-            summary = "$fullName dosya ağacı okundu (${paths.size} dosya, dal: $defaultBranch)",
-            sources = listOf("[$fullName]($repoUrl)")
+            summary = "$fullName · dosya ağacı (${paths.size} dosya)",
+            sources = listOf("[$fullName]($repoUrl)"),
+            traceSources = listOf(TraceSource.fromUrl(fullName, repoUrl)),
+            traceType = TraceStepType.GITHUB
         )
     }
 
@@ -150,7 +160,8 @@ class GitHubRepoInspector(private val tokenProvider: () -> String) {
             ?: return@withContext ToolExecutionResult(
                 content = "Dosya okunamadı: $owner/$repo/$path (bulunamadı veya erişim izni yok).",
                 summary = "$path okunamadı",
-                isError = true
+                isError = true,
+                traceType = TraceStepType.GITHUB
             )
 
         val clipped = if (raw.length > budgetChars) {
@@ -160,8 +171,10 @@ class GitHubRepoInspector(private val tokenProvider: () -> String) {
         }
         ToolExecutionResult(
             content = "=== $owner/$repo/$path ===\n$clipped",
-            summary = "$path okundu (${clipped.length} karakter)",
-            sources = listOf("[$path]($fileUrl)")
+            summary = "$path okundu",
+            sources = listOf("[$path]($fileUrl)"),
+            traceSources = listOf(TraceSource.fromUrl(path.substringAfterLast('/'), fileUrl)),
+            traceType = TraceStepType.GITHUB
         )
     }
 

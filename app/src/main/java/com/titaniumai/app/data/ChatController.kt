@@ -8,6 +8,8 @@ import com.titaniumai.app.ai.McpSessionManager
 import com.titaniumai.app.ai.ToolApprovalDecision
 import com.titaniumai.app.ai.ToolApprovalRequest
 import com.titaniumai.app.ai.WebSearcher
+import com.titaniumai.app.ai.capabilities.ReasoningMode
+import com.titaniumai.app.ai.trace.ProcessPhaseResolver
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -22,14 +24,9 @@ import java.util.UUID
 import java.util.concurrent.atomic.AtomicLong
 
 class ChatController(
-    private val db: ChatStore,
-    private val vault: SecretStore,
-    private val settingsStore: SettingsRepository,
-    private val aiClient: AiGateway,
-    private val webSearcher: WebSearcher,
-    private val repoInspector: GitHubRepoInspector,
-    mcpClient: McpJsonRpcClient,
-    private val mcpSessionManager: McpSessionManager = McpSessionManager(mcpClient),
+    private val db: ChatStore, private val vault: SecretStore, private val settingsStore: SettingsRepository,
+    private val aiClient: AiGateway, private val webSearcher: WebSearcher, private val repoInspector: GitHubRepoInspector,
+    mcpClient: McpJsonRpcClient, private val mcpSessionManager: McpSessionManager = McpSessionManager(mcpClient),
     private val commitDrafts: (List<AttachmentItem>) -> List<AttachmentItem> = { it },
     private val cleanupOrphans: (Set<String>) -> Unit = {},
     mainDispatcher: CoroutineDispatcher = Dispatchers.Main.immediate,
@@ -37,6 +34,7 @@ class ChatController(
     private val clockMs: () -> Long = { System.currentTimeMillis() }
 ) {
     private val scope = CoroutineScope(SupervisorJob() + mainDispatcher)
+    private val notices = NoticeController(scope)
     private val catalog = CatalogManager(db, vault, aiClient, mcpSessionManager, scope, ioDispatcher)
     private val approvals = ToolApprovalCoordinator()
     private val turnExecutor = ChatTurnExecutor(db, vault, aiClient, webSearcher, repoInspector, mcpSessionManager, ioDispatcher, clockMs)
@@ -57,10 +55,7 @@ class ChatController(
 
     private val _isGenerating = MutableStateFlow(false)
     val isGenerating: StateFlow<Boolean> = _isGenerating.asStateFlow()
-    private val _notice = MutableStateFlow<String?>(null)
-    val notice: StateFlow<String?> = _notice.asStateFlow()
-    private val _uiNotice = MutableStateFlow<UiNotice?>(null)
-    val uiNotice: StateFlow<UiNotice?> = _uiNotice.asStateFlow()
+    val uiNotice: StateFlow<UiNotice?> = notices.uiNotice
 
     private val generationSeq = AtomicLong(0L)
     private val activeGenerationId = AtomicLong(0L)
@@ -68,11 +63,9 @@ class ChatController(
 
     init { refreshAll(runOrphanCleanup = true) }
 
-    fun clearNotice() { _notice.value = null; _uiNotice.value = null }
-    fun showNotice(message: String, tone: NoticeTone = NoticeTone.ERROR) {
-        _notice.value = message
-        _uiNotice.value = UiNotice(message, tone)
-    }
+    fun clearNotice() = notices.clear()
+    fun clearNoticesForScope(scope: NoticeScope) = notices.clearForScope(scope)
+    fun showNotice(message: String, tone: NoticeTone = NoticeTone.ERROR, scope: NoticeScope = NoticeScope.TURN) = notices.show(message, tone, scope)
 
     fun draftFor(sessionId: String?): ChatDraft = draftStore.draftFor(sessionId)
     fun updateDraftText(text: String) = draftStore.updateText(_activeSessionId.value, text)
@@ -98,6 +91,7 @@ class ChatController(
 
     fun startNewChat() {
         stopGeneration()
+        notices.clearForScopes(NoticeScope.TURN, NoticeScope.SESSION)
         if (_activeSessionId.value == null) draftStore.clear(null, deleteDraftFiles = true)
         _activeSessionId.value = null
         _messages.value = emptyList()
@@ -105,6 +99,7 @@ class ChatController(
 
     fun selectSession(sessionId: String) {
         stopGeneration()
+        notices.clearForScopes(NoticeScope.TURN, NoticeScope.SESSION)
         _activeSessionId.value = sessionId
         scope.launch {
             val loaded = withContext(ioDispatcher) { db.listMessages(sessionId) }
@@ -135,7 +130,7 @@ class ChatController(
             _messages.value = msgs
         }
         if (restored && !restoredAsActive) {
-            showNotice("Sohbet geri yüklendi", NoticeTone.INFO)
+            showNotice("Sohbet geri yüklendi", NoticeTone.INFO, NoticeScope.GLOBAL)
         }
     }
 
@@ -203,6 +198,7 @@ class ChatController(
             showNotice("${model.displayName} görsel desteklemiyor. Görsel göndermek için Vision destekli bir model seçin.", NoticeTone.ERROR)
             return
         }
+        notices.clearForScope(NoticeScope.TURN)
         if (shouldClearDraft) draftStore.clear(clearDraftKey, deleteDraftFiles = false)
 
         val nowMs = clockMs()
@@ -223,7 +219,9 @@ class ChatController(
         val userMsg = ChatMessage(sessionId = sessionId, role = MessageRole.USER, content = cleanText.ifBlank { "Ekli içerikleri incele." }, attachmentNames = namesList, attachments = initialStored, createdAt = nowMs)
         val detectedRepo = repoInspector.detectRepoRef(cleanText)
         val activeMcps = mcpServers.value.filter { it.enabled }
-        val assistantMsg = ChatMessage(sessionId = sessionId, role = MessageRole.ASSISTANT, content = "", activePhase = ProcessPhase.RESPONDING, modelName = model.displayName, createdAt = nowMs + 1)
+        val initEffort = if (model.reasoningCapabilities.mode == ReasoningMode.NONE) ReasoningEffort.OFF else settings.reasoningEffort
+        val initPhase = ProcessPhaseResolver.resolve(initEffort, 0, false, false, false, false)
+        val assistantMsg = ChatMessage(sessionId = sessionId, role = MessageRole.ASSISTANT, content = "", activePhase = initPhase, modelName = model.displayName, createdAt = nowMs + 1)
         val baseHistory = _messages.value
         _messages.value = baseHistory + userMsg + assistantMsg
 
@@ -247,7 +245,7 @@ class ChatController(
                 detectedRepo = detectedRepo, isContinuation = false, explicitMcpIds = selectedMcpIds, explicitSkillIds = selectedSkillIds,
                 onUpdate = { snap -> scope.launch { updateMessageInList(snap) } },
                 onDiscard = { msgId -> scope.launch { removeMessageFromList(msgId) } },
-                onNotice = { msg -> scope.launch { showNotice(msg, NoticeTone.INFO) } },
+                onNotice = { msg, tone, nScope -> scope.launch { showNotice(msg, tone, nScope) } },
                 onApprovalRequired = { req -> approvals.request(req) }
             )
             catalog.refreshMcpServers()
@@ -259,18 +257,21 @@ class ChatController(
         val list = _messages.value
         val idx = list.indexOfFirst { it.id == messageId && it.role == MessageRole.ASSISTANT }
         if (idx < 0) return
+        notices.clearForScope(NoticeScope.TURN)
         val partialMsg = list[idx]
         val preceding = list.take(idx)
         val detectedRepo = preceding.asReversed().firstNotNullOfOrNull { if (it.role == MessageRole.USER) repoInspector.detectRepoRef(it.content) else null }
         val lastUser = preceding.lastOrNull { it.role == MessageRole.USER }
         val settings = settingsStore.settings.value
         val activeMcps = mcpServers.value.filter { it.enabled }
-        val resuming = partialMsg.copy(activePhase = ProcessPhase.RESPONDING, isInterrupted = false, isTruncated = false, isError = false, errorMessage = "")
+        val model = activeModel()
+        val initEffort = if (model.reasoningCapabilities.mode == ReasoningMode.NONE) ReasoningEffort.OFF else settings.reasoningEffort
+        val initPhase = ProcessPhaseResolver.resolve(initEffort, 0, partialMsg.thinking.isNotBlank(), partialMsg.traceSteps.isNotEmpty() || partialMsg.searchTrace.isNotBlank(), false, false)
+        val resuming = partialMsg.copy(activePhase = initPhase, isInterrupted = false, isTruncated = false, isError = false, errorMessage = "")
         updateMessageInList(resuming)
         val promptText = if (partialMsg.isTruncated) "Önceki yanıt maksimum uzunluk sınırına ulaştığı için kesildi. Tekrar etmeden kaldığın yerden doğrudan devam et."
         else "Önceki yanıt yarıda kesildi. Tekrar etmeden kaldığın yerden doğrudan devam et."
         val historyForModel = list.take(idx + 1) + ChatMessage(sessionId = partialMsg.sessionId, role = MessageRole.USER, content = promptText, createdAt = clockMs())
-        val model = activeModel()
         startTrackedGeneration {
             val preloaded = if (lastUser != null && lastUser.attachments.isNotEmpty()) {
                 withContext(ioDispatcher) { lastUser.attachments.mapNotNull { AttachmentProcessor.hydrate(it) }.takeIf { it.isNotEmpty() }?.let { mapOf(lastUser.id to it) }.orEmpty() }
@@ -279,7 +280,7 @@ class ChatController(
                 model = model, settings = settings, activeSkills = skills.value.filter { it.enabled }, activeMcpServers = activeMcps,
                 historyForModel = historyForModel, targetAssistant = resuming, preloadedAttachments = preloaded, detectedRepo = detectedRepo,
                 isContinuation = true, onUpdate = { snap -> scope.launch { updateMessageInList(snap) } },
-                onNotice = { msg -> scope.launch { showNotice(msg, NoticeTone.INFO) } }, onApprovalRequired = { req -> approvals.request(req) }
+                onNotice = { msg, tone, nScope -> scope.launch { showNotice(msg, tone, nScope) } }, onApprovalRequired = { req -> approvals.request(req) }
             )
         }
     }

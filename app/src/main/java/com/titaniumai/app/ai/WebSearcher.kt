@@ -4,6 +4,8 @@ import com.titaniumai.app.ai.JsonSafe.arr
 import com.titaniumai.app.ai.JsonSafe.asObj
 import com.titaniumai.app.ai.JsonSafe.obj
 import com.titaniumai.app.ai.JsonSafe.str
+import com.titaniumai.app.ai.trace.TraceSource
+import com.titaniumai.app.ai.trace.TraceStepType
 import com.titaniumai.app.data.SecretStore
 import com.titaniumai.app.data.WebSearchProvider
 import kotlinx.coroutines.CancellationException
@@ -51,6 +53,7 @@ class WebSearcher(
 
     fun asAppTool(providerOverride: WebSearchProvider? = null): AppTool = object : AppTool {
         override val isReadOnly: Boolean = true
+        override val traceType: TraceStepType = TraceStepType.WEB_SEARCH
         override val definition = ToolDefinition(
             name = "web_search",
             description = "Güncel web kaynaklarında arama yapar ve başlık, özet ile gerçek kaynak URL'lerini döndürür.",
@@ -63,22 +66,25 @@ class WebSearcher(
                 return ToolExecutionResult(
                     content = "Hata: 'query' parametresi boş olamaz.",
                     summary = "Boş web arama sorgusu",
-                    isError = true
+                    isError = true,
+                    traceType = TraceStepType.WEB_SEARCH
                 )
             }
             val result = search(query, providerOverride ?: providerSelector())
             if (!result.errorMessage.isNullOrBlank()) {
                 return ToolExecutionResult(
                     content = "Web araması başarısız ('$query'): ${result.errorMessage}",
-                    summary = "'$query' hatası: ${result.errorMessage}",
-                    isError = true
+                    summary = "Web araması başarısız: ${result.errorMessage}",
+                    isError = true,
+                    traceType = TraceStepType.WEB_SEARCH
                 )
             }
             if (result.hits.isEmpty()) {
                 return ToolExecutionResult(
                     content = "Web araması ('$query') için sonuç bulunamadı.",
-                    summary = "'$query' (${result.providerUsed.label}) — sonuç bulunamadı",
-                    isError = false
+                    summary = "Web araması · sonuç bulunamadı",
+                    isError = false,
+                    traceType = TraceStepType.WEB_SEARCH
                 )
             }
             val formatted = buildString {
@@ -92,10 +98,15 @@ class WebSearcher(
             val clickableSources = result.hits.map { hit ->
                 if (hit.url.startsWith("http")) "[${hit.title}](${hit.url})" else hit.title
             }
+            val traceSources = result.hits
+                .filter { it.url.startsWith("http://", ignoreCase = true) || it.url.startsWith("https://", ignoreCase = true) }
+                .map { TraceSource.fromUrl(it.title, it.url) }
             return ToolExecutionResult(
                 content = formatted,
-                summary = "'$query' (${result.providerUsed.label} · ${result.hits.size} kaynak)",
-                sources = clickableSources
+                summary = "Web araması · ${result.hits.size} kaynak",
+                sources = clickableSources,
+                traceSources = traceSources,
+                traceType = TraceStepType.WEB_SEARCH
             )
         }
     }

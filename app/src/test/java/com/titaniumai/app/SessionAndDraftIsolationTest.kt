@@ -243,7 +243,7 @@ class SessionAndDraftIsolationTest {
             controller.sendMessage("Birinci", emptyList())
             runCurrent()
             controller.sendMessage("İkinci", emptyList())
-            assertNotNull(controller.notice.value)
+            assertNotNull(controller.uiNotice.value?.message)
             assertEquals(NoticeTone.INFO, controller.uiNotice.value?.tone)
 
             gate.complete(Unit)

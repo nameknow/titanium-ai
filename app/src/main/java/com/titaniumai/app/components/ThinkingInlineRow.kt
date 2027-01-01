@@ -28,6 +28,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -47,6 +48,9 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.titaniumai.app.ai.trace.ProcessPhaseResolver
+import com.titaniumai.app.ai.trace.TraceStep
+import com.titaniumai.app.ai.trace.TraceStepStatus
 import com.titaniumai.app.data.ProcessPhase
 import com.titaniumai.app.ui.LocalTitaniumPalette
 
@@ -58,12 +62,22 @@ fun ThinkingInlineRow(
     thinkingSeconds: Int,
     searchSourceCount: Int,
     thinkingForcedByModel: Boolean = false,
+    traceSteps: List<TraceStep> = emptyList(),
     modifier: Modifier = Modifier
 ) {
-    val hasContent = thinking.isNotBlank() || searchTrace.isNotBlank()
+    val hasTrace = traceSteps.isNotEmpty() || searchTrace.isNotBlank()
+    val hasThinking = thinking.isNotBlank()
+    val hasContent = hasThinking || hasTrace
+    val inFlightCount = traceSteps.count { it.status == TraceStepStatus.RUNNING }
     val isLive = activePhase != ProcessPhase.IDLE
     if (!hasContent && !isLive) return
 
+    val showChevron = ProcessPhaseResolver.showLiveChevron(
+        activePhase = activePhase,
+        inFlightToolCount = inFlightCount,
+        hasAnyThinking = hasThinking,
+        hasAnyTrace = hasTrace
+    )
     val palette = LocalTitaniumPalette.current
     var expanded by rememberSaveable { mutableStateOf(false) }
 
@@ -72,13 +86,13 @@ fun ThinkingInlineRow(
         activePhase == ProcessPhase.SEARCHING -> "Araştırılıyor..."
         activePhase == ProcessPhase.THINKING -> "Düşünüyor..."
         activePhase == ProcessPhase.RESPONDING -> "Yanıtlanıyor..."
-        searchTrace.isNotBlank() && thinking.isNotBlank() -> {
-            val src = if (searchSourceCount > 0) "$searchSourceCount kaynak" else "Araştırıldı"
-            val sec = if (thinkingSeconds > 0) " · $thinkingSeconds sn düşünüldü$forcedTag" else " · düşünüldü$forcedTag"
-            "$src$sec"
+        hasTrace && hasThinking -> {
+            val sec = if (thinkingSeconds > 0) "$thinkingSeconds sn düşünüldü$forcedTag" else "düşünüldü$forcedTag"
+            if (searchSourceCount > 0) "$searchSourceCount kaynak · $sec" else sec
         }
-        searchTrace.isNotBlank() -> {
-            if (searchSourceCount > 0) "$searchSourceCount kaynak araştırıldı" else "Araştırma tamamlandı"
+        hasTrace -> {
+            if (searchSourceCount > 0) "$searchSourceCount kaynak araştırıldı"
+            else traceSteps.lastOrNull()?.summary?.ifBlank { null } ?: "Araştırma tamamlandı"
         }
         else -> {
             if (thinkingSeconds > 0) "$thinkingSeconds sn düşünüldü$forcedTag" else "Düşünme süreci$forcedTag"
@@ -112,7 +126,7 @@ fun ThinkingInlineRow(
             .clip(RoundedCornerShape(8.dp))
             .heightIn(min = 48.dp)
             .then(
-                if (hasContent) {
+                if (showChevron && hasContent) {
                     Modifier
                         .semantics {
                             role = Role.Button
@@ -135,7 +149,7 @@ fun ThinkingInlineRow(
                 style = MaterialTheme.typography.bodyMedium,
                 color = palette.onSurfaceVariant
             )
-            if (hasContent) {
+            if (showChevron) {
                 Spacer(modifier = Modifier.width(2.dp))
                 Icon(
                     imageVector = Icons.Rounded.ChevronRight,
@@ -149,7 +163,7 @@ fun ThinkingInlineRow(
         }
 
         AnimatedVisibility(
-            visible = expanded && hasContent,
+            visible = expanded && hasContent && showChevron,
             enter = expandVertically(tween(200)) + fadeIn(tween(180)),
             exit = shrinkVertically(tween(180)) + fadeOut(tween(140))
         ) {
@@ -167,17 +181,22 @@ fun ThinkingInlineRow(
                 )
                 Spacer(modifier = Modifier.width(12.dp))
                 Column(modifier = Modifier.weight(1f)) {
-                    if (searchTrace.isNotBlank()) {
+                    if (traceSteps.isNotEmpty()) {
+                        TraceStepRenderer(steps = traceSteps)
+                    } else if (searchTrace.isNotBlank()) {
                         MarkdownText(markdown = searchTrace.trim())
                     }
-                    if (searchTrace.isNotBlank() && thinking.isNotBlank()) {
-                        Spacer(modifier = Modifier.height(8.dp))
+                    if (hasTrace && hasThinking) {
+                        HorizontalDivider(
+                            color = palette.outlineVariant,
+                            modifier = Modifier.padding(vertical = 8.dp)
+                        )
                     }
-                    if (thinking.isNotBlank()) {
+                    if (hasThinking) {
                         Text(
                             text = thinking.trim(),
-                            style = MaterialTheme.typography.bodyMedium.copy(lineHeight = 20.sp),
-                            color = palette.onSurfaceVariant.copy(alpha = 0.88f)
+                            style = MaterialTheme.typography.bodySmall.copy(lineHeight = 19.sp),
+                            color = palette.onSurfaceVariant.copy(alpha = 0.86f)
                         )
                     }
                 }

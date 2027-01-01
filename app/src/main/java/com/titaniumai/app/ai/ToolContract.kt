@@ -1,5 +1,7 @@
 package com.titaniumai.app.ai
 
+import com.titaniumai.app.ai.trace.TraceSource
+import com.titaniumai.app.ai.trace.TraceStepType
 import kotlinx.serialization.json.JsonObject
 
 data class ToolDefinition(
@@ -34,12 +36,15 @@ data class ToolExecutionResult(
     val summary: String,
     val sources: List<String> = emptyList(),
     val isError: Boolean = false,
-    val discoveredTools: List<AppTool> = emptyList()
+    val discoveredTools: List<AppTool> = emptyList(),
+    val traceSources: List<TraceSource> = emptyList(),
+    val traceType: TraceStepType = TraceStepType.TOOL
 )
 
 interface AppTool {
     val definition: ToolDefinition
     val approvalMetadata: ToolApprovalMeta? get() = null
     val isReadOnly: Boolean get() = false
+    val traceType: TraceStepType get() = TraceStepType.TOOL
     suspend fun execute(args: JsonObject): ToolExecutionResult
 }

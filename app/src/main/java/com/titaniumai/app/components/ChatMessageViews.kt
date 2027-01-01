@@ -225,7 +225,8 @@ fun AssistantFlowItem(
             searchTrace = msg.searchTrace,
             thinkingSeconds = msg.thinkingSeconds,
             searchSourceCount = msg.searchSourceCount,
-            thinkingForcedByModel = msg.thinkingForcedByModel
+            thinkingForcedByModel = msg.thinkingForcedByModel,
+            traceSteps = msg.traceSteps
         )
 
         if (msg.content.isNotBlank()) {

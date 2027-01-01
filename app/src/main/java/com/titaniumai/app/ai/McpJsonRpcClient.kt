@@ -5,6 +5,7 @@ import com.titaniumai.app.ai.JsonSafe.asObj
 import com.titaniumai.app.ai.JsonSafe.bool
 import com.titaniumai.app.ai.JsonSafe.obj
 import com.titaniumai.app.ai.JsonSafe.str
+import com.titaniumai.app.ai.trace.TraceStepType
 import com.titaniumai.app.data.McpServerConfig
 import com.titaniumai.app.data.McpTrustMode
 import kotlinx.coroutines.CancellationException
@@ -104,6 +105,7 @@ class McpJsonRpcClient(
             val toolReadOnly = (server.trustMode == McpTrustMode.TRUSTED) && isReadOnlyToolName(discovered.remoteName)
             object : AppTool {
                 override val isReadOnly: Boolean = toolReadOnly
+                override val traceType: TraceStepType = TraceStepType.MCP
                 override val definition: ToolDefinition = def
                 override val approvalMetadata: ToolApprovalMeta = approvalMeta
                 override suspend fun execute(args: JsonObject): ToolExecutionResult {
@@ -180,16 +182,16 @@ class McpJsonRpcClient(
         val rpcObj = parseJsonRpcPayload(resp.body, resp.contentType)
             ?: return ToolExecutionResult(
                 content = "MCP sunucusu ($serverName) geçersiz yanıt döndürdü.",
-                summary = "$serverName/$remoteToolName yanıtı okunamadı",
-                isError = true
+                summary = "$serverName · $remoteToolName yanıtı okunamadı",
+                isError = true, traceType = TraceStepType.MCP
             ) to resp.sessionId
 
         rpcObj.obj("error")?.let { err ->
             val msg = err.str("message") ?: "JSON-RPC hatası"
             return ToolExecutionResult(
                 content = "MCP hatası ($serverName/$remoteToolName): $msg",
-                summary = "$serverName/$remoteToolName hata: $msg",
-                isError = true
+                summary = "$serverName · $remoteToolName hata: $msg",
+                isError = true, traceType = TraceStepType.MCP
             ) to resp.sessionId
         }
 
@@ -202,9 +204,9 @@ class McpJsonRpcClient(
         val combined = textParts.joinToString("\n").ifBlank { resultObj?.toString().orEmpty() }.take(16_000)
         return ToolExecutionResult(
             content = combined.ifBlank { "(Boş yanıt)" },
-            summary = if (isErr) "$serverName/$remoteToolName hata döndürdü" else "$serverName/$remoteToolName tamamlandı",
+            summary = if (isErr) "$serverName · $remoteToolName hata döndürdü" else "$serverName · $remoteToolName tamamlandı",
             sources = listOf("MCP: $serverName / $remoteToolName"),
-            isError = isErr
+            isError = isErr, traceType = TraceStepType.MCP
         ) to resp.sessionId
     }
 

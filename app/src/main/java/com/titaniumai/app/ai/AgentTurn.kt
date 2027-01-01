@@ -1,5 +1,8 @@
 package com.titaniumai.app.ai
 
+import com.titaniumai.app.ai.trace.TraceSource
+import com.titaniumai.app.ai.trace.TraceStep
+import com.titaniumai.app.ai.trace.TraceStepType
 import com.titaniumai.app.data.ChatMessage
 import com.titaniumai.app.data.MessageRole
 import kotlinx.serialization.json.JsonArray
@@ -14,10 +17,12 @@ class AgentTurn(
     val maxSteps: Int = AgentLoop.DEFAULT_MAX_STEPS,
     private val baseUsage: TokenUsage = TokenUsage(),
     initialTraceLines: List<String> = emptyList(),
-    initialSourceCount: Int = 0
+    initialSourceCount: Int = 0,
+    initialTraceSteps: List<TraceStep> = emptyList()
 ) {
     private val _toolTurns = mutableListOf<ToolTurnRecord>()
     private val _traceLines = initialTraceLines.toMutableList()
+    private val _traceSteps = initialTraceSteps.toMutableList()
     private val executedCallSignatures = mutableSetOf<Pair<String, String>>()
     private val combinedThinkingBuf = StringBuilder()
 
@@ -45,8 +50,11 @@ class AgentTurn(
     val traceMarkdown: String
         get() = _traceLines.joinToString("\n\n")
 
+    val traceSteps: List<TraceStep>
+        get() = _traceSteps.toList()
+
     val hasTrace: Boolean
-        get() = _traceLines.isNotEmpty()
+        get() = _traceSteps.isNotEmpty() || _traceLines.isNotEmpty()
 
     fun canRunNextStep(): Boolean = stepsExecuted < maxSteps
 
@@ -92,11 +100,32 @@ class AgentTurn(
         if (line.isNotBlank()) _traceLines.add(line)
     }
 
+    fun addTraceStep(step: TraceStep) {
+        _traceSteps.add(step)
+    }
+
     fun previewTraceWith(transientLine: String): String =
         (_traceLines + transientLine).joinToString("\n\n")
 
+    fun previewStepsWith(transientSteps: List<TraceStep>): List<TraceStep> =
+        _traceSteps + transientSteps
+
     fun recordToolSources(sources: List<String>, isError: Boolean) {
         sourceCount += sources.size.coerceAtLeast(if (isError) 0 else 1)
+    }
+
+    fun recordToolSources(
+        traceSources: List<TraceSource>,
+        legacySources: List<String>,
+        traceType: TraceStepType,
+        isError: Boolean
+    ) {
+        if (traceType == TraceStepType.CAPABILITY) {
+            sourceCount += traceSources.size
+            return
+        }
+        val count = if (traceSources.isNotEmpty()) traceSources.size else legacySources.size
+        sourceCount += count.coerceAtLeast(if (isError) 0 else 1)
     }
 
     fun recordToolTurn(record: ToolTurnRecord) {
@@ -119,7 +148,8 @@ class AgentTurn(
         stepsExecuted = stepsExecuted,
         isTruncated = isTruncated,
         accumulatedToolChars = accumulatedToolChars,
-        recoveryAttempted = recoveryAttempted
+        recoveryAttempted = recoveryAttempted,
+        traceSteps = traceSteps
     )
 
     companion object {

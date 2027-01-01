@@ -3,6 +3,7 @@ package com.titaniumai.app.data
 import android.content.ContentValues
 import android.database.Cursor
 import com.titaniumai.app.ai.JsonSafe
+import com.titaniumai.app.ai.trace.TraceStepCodec
 import kotlinx.serialization.encodeToString
 
 internal object ChatDatabaseMappers {
@@ -10,6 +11,7 @@ internal object ChatDatabaseMappers {
     fun messageFromCursor(c: Cursor): ChatMessage {
         val rawNames = c.getString(8)
         val storedList = decodeStoredAttachments(c.getString(9))
+        val rawTraceSteps = if (c.columnCount > 22) c.getString(22).orEmpty() else ""
         return ChatMessage(
             id = c.getString(0),
             sessionId = c.getString(1),
@@ -32,7 +34,8 @@ internal object ChatDatabaseMappers {
             contextOptimized = c.getInt(18) == 1,
             contextDroppedCount = c.getInt(19),
             cachedInputTokens = c.getInt(20),
-            thinkingForcedByModel = c.getInt(21) == 1
+            thinkingForcedByModel = c.getInt(21) == 1,
+            traceSteps = TraceStepCodec.decode(rawTraceSteps)
         )
     }
 
@@ -59,6 +62,7 @@ internal object ChatDatabaseMappers {
         put("context_dropped_count", msg.contextDroppedCount)
         put("cached_input_tokens", msg.cachedInputTokens)
         put("thinking_forced", if (msg.thinkingForcedByModel) 1 else 0)
+        put("trace_steps_json", TraceStepCodec.encode(msg.traceSteps))
     }
 
     fun sessionToValues(session: ChatSession): ContentValues = ContentValues().apply {

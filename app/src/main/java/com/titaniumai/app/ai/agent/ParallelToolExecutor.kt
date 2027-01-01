@@ -10,6 +10,9 @@ import com.titaniumai.app.ai.ToolApprovalRequest
 import com.titaniumai.app.ai.ToolCallOutput
 import com.titaniumai.app.ai.ToolCallRequest
 import com.titaniumai.app.ai.ToolExecutionResult
+import com.titaniumai.app.ai.trace.TraceStep
+import com.titaniumai.app.ai.trace.TraceStepStatus
+import com.titaniumai.app.ai.trace.TraceStepType
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -36,7 +39,8 @@ object ParallelToolExecutor {
         data class Immediate(
             override val call: ToolCallRequest,
             val output: ToolCallOutput,
-            val traceLine: String
+            val traceLine: String,
+            val traceStep: TraceStep
         ) : PreparedCall
 
         data class Runnable(
@@ -64,7 +68,8 @@ object ParallelToolExecutor {
             val prepared = prepareSingle(calls[i], toolMap, turn, budget, sessionTrustedServers, onApprovalRequired, onTraceUpdate)
             if (prepared is PreparedCall.Immediate) {
                 turn.addTraceLine(prepared.traceLine)
-                onTraceUpdate(AgentTraceUpdate(turn.traceMarkdown, turn.sourceCount, isRunningTool = true))
+                turn.addTraceStep(prepared.traceStep)
+                onTraceUpdate(AgentTraceUpdate(turn.traceMarkdown, turn.sourceCount, isRunningTool = false, steps = turn.traceSteps, inFlightToolCount = 0))
                 outputsByIndex[i] = prepared.output
                 i++
                 continue
@@ -97,7 +102,8 @@ object ParallelToolExecutor {
                 } else {
                     if (nextPrep is PreparedCall.Immediate) {
                         turn.addTraceLine(nextPrep.traceLine)
-                        onTraceUpdate(AgentTraceUpdate(turn.traceMarkdown, turn.sourceCount, isRunningTool = true))
+                        turn.addTraceStep(nextPrep.traceStep)
+                        onTraceUpdate(AgentTraceUpdate(turn.traceMarkdown, turn.sourceCount, isRunningTool = false, steps = turn.traceSteps, inFlightToolCount = 0))
                         outputsByIndex[j] = nextPrep.output
                         j++
                     }
@@ -111,41 +117,37 @@ object ParallelToolExecutor {
                 discovered.addAll(res.second)
             } else {
                 val semaphore = Semaphore(budget.config.maxParallelReadOnly.coerceAtLeast(1))
+                val runningSteps = groupItems.map { item -> runningStepFor(item.call, item.tool.traceType) }
                 val namesLabel = groupItems.joinToString(", ") { it.call.name }
                 onTraceUpdate(
                     AgentTraceUpdate(
                         traceMarkdown = turn.previewTraceWith("**$namesLabel** paralel çalıştırılıyor..."),
                         sourceCount = turn.sourceCount,
-                        isRunningTool = true
+                        isRunningTool = true,
+                        steps = turn.previewStepsWith(runningSteps),
+                        inFlightToolCount = groupItems.size
                     )
                 )
                 val rawResults = coroutineScope {
                     groupItems.map { item ->
-                        async {
-                            semaphore.withPermit { runToolSafely(item.call, item.tool, item.argsObj) }
-                        }
+                        async { semaphore.withPermit { runToolSafely(item.call, item.tool, item.argsObj) } }
                     }.awaitAll()
                 }
                 groupItems.forEachIndexed { offset, item ->
                     val clipped = budget.recordAndClip(item.call.name, rawResults[offset])
-                    appendTrace(turn, item.call.name, clipped)
+                    appendTrace(turn, item.call, item.tool.traceType, clipped)
                     outputsByIndex[groupIndices[offset]] = ToolCallOutput(
-                        callId = item.call.id,
-                        toolName = item.call.name,
-                        content = clipped.content,
-                        isError = clipped.isError
+                        callId = item.call.id, toolName = item.call.name,
+                        content = clipped.content, isError = clipped.isError
                     )
                     discovered.addAll(clipped.discoveredTools)
                 }
-                onTraceUpdate(AgentTraceUpdate(turn.traceMarkdown, turn.sourceCount, isRunningTool = true))
+                onTraceUpdate(AgentTraceUpdate(turn.traceMarkdown, turn.sourceCount, isRunningTool = false, steps = turn.traceSteps, inFlightToolCount = 0))
             }
             i = j
         }
 
-        return StepToolBatchResult(
-            outputs = outputsByIndex.filterNotNull(),
-            discoveredTools = discovered
-        )
+        return StepToolBatchResult(outputs = outputsByIndex.filterNotNull(), discoveredTools = discovered)
     }
 
     private suspend fun prepareSingle(
@@ -161,7 +163,8 @@ object ParallelToolExecutor {
             ?: return PreparedCall.Immediate(
                 call = call,
                 output = ToolCallOutput(call.id, call.name, "Hata: '${call.name}' adında kayıtlı bir araç bulunamadı.", isError = true),
-                traceLine = "**${call.name}** — Araç bulunamadı"
+                traceLine = "**${call.name}** — Araç bulunamadı",
+                traceStep = failedStep(call, TraceStepType.TOOL, "Araç bulunamadı")
             )
 
         val argsObj = JsonSafe.parse(call.argumentsJson).asObj() ?: buildJsonObject {}
@@ -169,7 +172,8 @@ object ParallelToolExecutor {
             return PreparedCall.Immediate(
                 call = call,
                 output = ToolCallOutput(call.id, call.name, "Bu araç aynı parametrelerle zaten çağrıldı, mevcut sonuçla devam et.", isError = true),
-                traceLine = "**${call.name}**: Aynı parametrelerle tekrarlanan çağrı engellendi"
+                traceLine = "**${call.name}**: Aynı parametrelerle tekrarlanan çağrı engellendi",
+                traceStep = failedStep(call, tool.traceType, "Tekrarlanan çağrı engellendi")
             )
         }
 
@@ -177,14 +181,11 @@ object ParallelToolExecutor {
         val needsPrompt = approvalMeta != null && approvalMeta.requiresApproval && approvalMeta.serverId !in sessionTrustedServers
         if (needsPrompt) {
             val req = ToolApprovalRequest(
-                serverId = approvalMeta!!.serverId,
-                serverName = approvalMeta.serverName,
-                toolName = call.name,
-                remoteToolName = approvalMeta.remoteToolName,
+                serverId = approvalMeta!!.serverId, serverName = approvalMeta.serverName,
+                toolName = call.name, remoteToolName = approvalMeta.remoteToolName,
                 argumentsPreview = formatArgumentsPreview(argsObj)
             )
-            val decision = onApprovalRequired?.invoke(req) ?: ToolApprovalDecision.DENY
-            when (decision) {
+            when (onApprovalRequired?.invoke(req) ?: ToolApprovalDecision.DENY) {
                 ToolApprovalDecision.ALLOW_ONCE -> Unit
                 ToolApprovalDecision.TRUST_SERVER -> sessionTrustedServers.add(approvalMeta.serverId)
                 ToolApprovalDecision.DENY -> {
@@ -192,7 +193,8 @@ object ParallelToolExecutor {
                     return PreparedCall.Immediate(
                         call = call,
                         output = ToolCallOutput(call.id, call.name, deniedMsg, isError = true),
-                        traceLine = "**${call.name}**: Kullanıcı tarafından reddedildi"
+                        traceLine = "**${call.name}**: Kullanıcı tarafından reddedildi",
+                        traceStep = failedStep(call, tool.traceType, "Kullanıcı tarafından reddedildi")
                     )
                 }
             }
@@ -203,12 +205,15 @@ object ParallelToolExecutor {
             return PreparedCall.Immediate(
                 call = call,
                 output = ToolCallOutput(call.id, call.name, budgetBlock, isError = true),
-                traceLine = "**${call.name}**: Bütçe/hata koruması nedeniyle durduruldu"
+                traceLine = "**${call.name}**: Bütçe/hata koruması nedeniyle durduruldu",
+                traceStep = failedStep(call, tool.traceType, "Bütçe sınırı nedeniyle durduruldu")
             )
         }
 
         val parallelSafe = tool.isReadOnly && !needsPrompt
-        if (needsPrompt) onTraceUpdate(AgentTraceUpdate(turn.traceMarkdown, turn.sourceCount, isRunningTool = true))
+        if (needsPrompt) {
+            onTraceUpdate(AgentTraceUpdate(turn.traceMarkdown, turn.sourceCount, isRunningTool = true, steps = turn.traceSteps, inFlightToolCount = 1))
+        }
         return PreparedCall.Runnable(call, tool, argsObj, canRunParallel = parallelSafe)
     }
 
@@ -218,22 +223,23 @@ object ParallelToolExecutor {
         budget: AgentBudgetTracker,
         onTraceUpdate: (AgentTraceUpdate) -> Unit
     ): Pair<ToolCallOutput, List<AppTool>> {
+        val running = runningStepFor(item.call, item.tool.traceType)
         onTraceUpdate(
             AgentTraceUpdate(
                 traceMarkdown = turn.previewTraceWith("**${item.call.name}** çalıştırılıyor..."),
                 sourceCount = turn.sourceCount,
-                isRunningTool = true
+                isRunningTool = true,
+                steps = turn.previewStepsWith(listOf(running)),
+                inFlightToolCount = 1
             )
         )
         val raw = runToolSafely(item.call, item.tool, item.argsObj)
         val clipped = budget.recordAndClip(item.call.name, raw)
-        appendTrace(turn, item.call.name, clipped)
-        onTraceUpdate(AgentTraceUpdate(turn.traceMarkdown, turn.sourceCount, isRunningTool = true))
+        appendTrace(turn, item.call, item.tool.traceType, clipped)
+        onTraceUpdate(AgentTraceUpdate(turn.traceMarkdown, turn.sourceCount, isRunningTool = false, steps = turn.traceSteps, inFlightToolCount = 0))
         return ToolCallOutput(
-            callId = item.call.id,
-            toolName = item.call.name,
-            content = clipped.content,
-            isError = clipped.isError
+            callId = item.call.id, toolName = item.call.name,
+            content = clipped.content, isError = clipped.isError
         ) to clipped.discoveredTools
     }
 
@@ -248,26 +254,47 @@ object ParallelToolExecutor {
     } catch (err: Throwable) {
         ToolExecutionResult(
             content = "Araç çalıştırma hatası (${call.name}): ${err.message ?: "Bilinmeyen hata"}",
-            summary = "${call.name} hatası: ${err.message ?: "Bilinmeyen hata"}",
-            isError = true
+            summary = "${humanTitle(call.name, tool.traceType)} hatası",
+            isError = true,
+            traceType = tool.traceType
         )
     }
 
-    private fun appendTrace(turn: AgentTurn, toolName: String, result: ToolExecutionResult) {
-        val formattedTrace = buildString {
-            append("**$toolName**: ${result.summary}")
-            if (result.sources.isNotEmpty()) {
-                result.sources.forEach { src -> append("\n- ").append(src) }
-            }
-        }
-        turn.addTraceLine(formattedTrace)
-        turn.recordToolSources(result.sources, result.isError)
+    private fun appendTrace(turn: AgentTurn, call: ToolCallRequest, fallbackType: TraceStepType, result: ToolExecutionResult) {
+        val resolvedType = if (result.traceType != TraceStepType.TOOL) result.traceType else fallbackType
+        val title = humanTitle(call.name, resolvedType)
+        val summary = result.summary.trim().ifBlank { title }
+        val step = TraceStep(
+            id = call.id,
+            type = resolvedType,
+            title = title,
+            summary = summary,
+            status = if (result.isError) TraceStepStatus.FAILED else TraceStepStatus.COMPLETED,
+            sources = result.traceSources
+        )
+        turn.addTraceStep(step)
+        turn.addTraceLine("**${call.name}**: $summary")
+        turn.recordToolSources(result.traceSources, result.sources, resolvedType, result.isError)
+    }
+
+    private fun runningStepFor(call: ToolCallRequest, type: TraceStepType): TraceStep {
+        val title = humanTitle(call.name, type)
+        return TraceStep(call.id, type, title, "$title çalışıyor...", TraceStepStatus.RUNNING)
+    }
+
+    private fun failedStep(call: ToolCallRequest, type: TraceStepType, summary: String): TraceStep =
+        TraceStep(call.id, type, humanTitle(call.name, type), summary, TraceStepStatus.FAILED)
+
+    private fun humanTitle(toolName: String, type: TraceStepType): String = when (type) {
+        TraceStepType.WEB_SEARCH -> "Web araması"
+        TraceStepType.GITHUB -> "GitHub"
+        TraceStepType.MCP -> "MCP"
+        TraceStepType.CAPABILITY -> "Yetenek"
+        TraceStepType.TOOL -> toolName
     }
 
     private fun formatArgumentsPreview(args: JsonObject): String {
         if (args.isEmpty()) return "{}"
-        return args.entries.joinToString("\n") { (k, v) ->
-            "$k: ${v.toString().take(120)}"
-        }.take(360)
+        return args.entries.joinToString("\n") { (k, v) -> "$k: ${v.toString().take(120)}" }.take(360)
     }
 }

@@ -3,6 +3,7 @@ package com.titaniumai.app.data
 import com.titaniumai.app.ai.capabilities.ReasoningCapabilities
 import com.titaniumai.app.ai.capabilities.ReasoningMode
 import com.titaniumai.app.ai.capabilities.defaultEffortsForMode
+import com.titaniumai.app.ai.trace.TraceStep
 import kotlinx.serialization.Serializable
 import java.util.UUID
 
@@ -215,7 +216,8 @@ data class ChatMessage(
     val contextOptimized: Boolean = false,
     val contextDroppedCount: Int = 0,
     val thinkingForcedByModel: Boolean = false,
-    val cachedInputTokens: Int = 0
+    val cachedInputTokens: Int = 0,
+    val traceSteps: List<TraceStep> = emptyList()
 )
 
 data class ChatSession(

@@ -3,11 +3,14 @@ package com.titaniumai.app.ai
 import com.titaniumai.app.ai.agent.AgentBudgetConfig
 import com.titaniumai.app.ai.agent.AgentBudgetTracker
 import com.titaniumai.app.ai.agent.ParallelToolExecutor
+import com.titaniumai.app.ai.trace.TraceStep
 
 data class AgentTraceUpdate(
     val traceMarkdown: String,
     val sourceCount: Int,
-    val isRunningTool: Boolean
+    val isRunningTool: Boolean,
+    val steps: List<TraceStep> = emptyList(),
+    val inFlightToolCount: Int = 0
 )
 
 data class AgentLoopResult(
@@ -19,7 +22,8 @@ data class AgentLoopResult(
     val stepsExecuted: Int,
     val isTruncated: Boolean = false,
     val accumulatedToolChars: Int = 0,
-    val recoveryAttempted: Boolean = false
+    val recoveryAttempted: Boolean = false,
+    val traceSteps: List<TraceStep> = emptyList()
 )
 
 typealias AgentStepRunner = suspend (
@@ -71,7 +75,7 @@ class AgentLoop(
         }
 
         if (turn.hasTrace) {
-            onTraceUpdate(AgentTraceUpdate(turn.traceMarkdown, turn.sourceCount, isRunningTool = false))
+            onTraceUpdate(AgentTraceUpdate(turn.traceMarkdown, turn.sourceCount, isRunningTool = false, steps = turn.traceSteps, inFlightToolCount = 0))
         }
 
         while (turn.canRunNextStep()) {
@@ -134,12 +138,12 @@ class AgentLoop(
                     results = batch.outputs
                 )
             )
-            onTraceUpdate(AgentTraceUpdate(turn.traceMarkdown, turn.sourceCount, isRunningTool = false))
+            onTraceUpdate(AgentTraceUpdate(turn.traceMarkdown, turn.sourceCount, isRunningTool = false, steps = turn.traceSteps, inFlightToolCount = 0))
         }
 
         // Step budget exhausted while tools were still requested: force one final answer without tools
         turn.addTraceLine("Maksimum araç adımı (${turn.maxSteps}) sınırına ulaşıldı; toplanan verilerle yanıt derleniyor.")
-        onTraceUpdate(AgentTraceUpdate(turn.traceMarkdown, turn.sourceCount, isRunningTool = false))
+        onTraceUpdate(AgentTraceUpdate(turn.traceMarkdown, turn.sourceCount, isRunningTool = false, steps = turn.traceSteps, inFlightToolCount = 0))
 
         val synthesis = runStep(emptyList(), turn.toolTurns, chunkHandler)
         turn.commitStepUsage(synthesis.usage)

@@ -11,9 +11,16 @@ enum class NoticeTone {
     ERROR
 }
 
+enum class NoticeScope {
+    TURN,
+    SESSION,
+    GLOBAL
+}
+
 data class UiNotice(
     val message: String,
-    val tone: NoticeTone = NoticeTone.ERROR
+    val tone: NoticeTone = NoticeTone.ERROR,
+    val scope: NoticeScope = NoticeScope.TURN
 )
 
 data class ChatDraft(

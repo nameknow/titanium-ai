@@ -102,7 +102,8 @@ class ChatDatabase(
                    thinking_seconds, search_sources, attachments, attachment_paths,
                    model_name, created_at, is_error, is_interrupted, is_truncated,
                    error_message, input_tokens, output_tokens, context_optimized,
-                   context_dropped_count, cached_input_tokens, thinking_forced
+                   context_dropped_count, cached_input_tokens, thinking_forced,
+                   trace_steps_json
             FROM messages WHERE session_id = ? ORDER BY created_at ASC
             """.trimIndent(),
             arrayOf(sessionId)
@@ -277,6 +278,6 @@ class ChatDatabase(
 
     companion object {
         private const val DB_NAME = "titanium_ai.db"
-        const val DB_VERSION = 5
+        const val DB_VERSION = 6
     }
 }

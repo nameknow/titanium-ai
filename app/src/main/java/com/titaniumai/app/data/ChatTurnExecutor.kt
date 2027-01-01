@@ -14,11 +14,14 @@ import com.titaniumai.app.ai.ToolApprovalDecision
 import com.titaniumai.app.ai.ToolApprovalRequest
 import com.titaniumai.app.ai.WebSearcher
 import com.titaniumai.app.ai.capabilities.ReasoningFallbackOverride
+import com.titaniumai.app.ai.capabilities.ReasoningMode
 import com.titaniumai.app.ai.prompt.DynamicTurnContextBuilder
 import com.titaniumai.app.ai.prompt.StaticPromptBuilder
 import com.titaniumai.app.ai.tools.McpToolSelector
 import com.titaniumai.app.ai.tools.SkillResolver
 import com.titaniumai.app.ai.tools.SlashCommandParser
+import com.titaniumai.app.ai.trace.ProcessPhaseResolver
+import com.titaniumai.app.ai.trace.TraceStep
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
@@ -26,49 +29,36 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
 
 internal class ChatTurnExecutor(
-    private val db: ChatStore,
-    private val vault: SecretStore,
-    private val aiClient: AiGateway,
-    private val webSearcher: WebSearcher,
-    private val repoInspector: GitHubRepoInspector,
-    private val mcpSessionManager: McpSessionManager,
-    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    private val db: ChatStore, private val vault: SecretStore, private val aiClient: AiGateway,
+    private val webSearcher: WebSearcher, private val repoInspector: GitHubRepoInspector,
+    private val mcpSessionManager: McpSessionManager, private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
     private val clockMs: () -> Long = { System.nanoTime() / 1_000_000L }
 ) {
     private val agentLoop = AgentLoop(maxSteps = AgentLoop.DEFAULT_MAX_STEPS)
 
     suspend fun executeTurn(
-        model: ModelSpec,
-        settings: AppSettings,
-        activeSkills: List<SkillItem>,
-        activeMcpServers: List<McpServerConfig>,
-        historyForModel: List<ChatMessage>,
-        targetAssistant: ChatMessage,
-        preloadedAttachments: Map<String, List<AttachmentItem>>,
-        detectedRepo: Pair<String, String>?,
-        isContinuation: Boolean,
-        explicitMcpIds: List<String> = emptyList(),
-        explicitSkillIds: List<String> = emptyList(),
-        onUpdate: (ChatMessage) -> Unit,
-        onDiscard: (String) -> Unit = {},
-        onNotice: (String) -> Unit = {},
+        model: ModelSpec, settings: AppSettings, activeSkills: List<SkillItem>, activeMcpServers: List<McpServerConfig>,
+        historyForModel: List<ChatMessage>, targetAssistant: ChatMessage, preloadedAttachments: Map<String, List<AttachmentItem>>,
+        detectedRepo: Pair<String, String>?, isContinuation: Boolean, explicitMcpIds: List<String> = emptyList(),
+        explicitSkillIds: List<String> = emptyList(), onUpdate: (ChatMessage) -> Unit, onDiscard: (String) -> Unit = {},
+        onNotice: (String, NoticeTone, NoticeScope) -> Unit = { _, _, _ -> },
         onApprovalRequired: (suspend (ToolApprovalRequest) -> ToolApprovalDecision)? = null
     ) {
         var current = targetAssistant
         val startMs = clockMs()
         val textBuf = StringBuilder(if (isContinuation) targetAssistant.content else "")
         val thinkBuf = StringBuilder(if (isContinuation) targetAssistant.thinking else "")
+        val effectiveRequestedEffort = if (model.reasoningCapabilities.mode == ReasoningMode.NONE) ReasoningEffort.OFF else settings.reasoningEffort
+        var latestSteps: List<TraceStep> = current.traceSteps
+        var inFlightTools = 0
         var thinkingStartedMs = 0L
         var thinkingDoneSec = targetAssistant.thinkingSeconds
         var thinkingForced = targetAssistant.thinkingForcedByModel
         val turn = AgentTurn(
             maxSteps = AgentLoop.DEFAULT_MAX_STEPS,
-            baseUsage = TokenUsage(
-                inputTokens = targetAssistant.inputTokens,
-                outputTokens = targetAssistant.outputTokens,
-                cachedInputTokens = targetAssistant.cachedInputTokens
-            ),
-            initialSourceCount = current.searchSourceCount
+            baseUsage = TokenUsage(targetAssistant.inputTokens, targetAssistant.outputTokens, targetAssistant.cachedInputTokens),
+            initialSourceCount = current.searchSourceCount,
+            initialTraceSteps = current.traceSteps
         )
 
         try {
@@ -76,46 +66,28 @@ internal class ChatTurnExecutor(
             val parsedSlash = SlashCommandParser.parseInlineCommands(latestUserText, activeMcpServers, activeSkills)
             val resolvedMcpIds = (explicitMcpIds + parsedSlash.matchedMcpIds).distinct()
             val resolvedSkillIds = (explicitSkillIds + parsedSlash.matchedSkillIds).distinct()
-            val resolvedSkills = SkillResolver.resolveForTurn(
-                prompt = parsedSlash.cleanedPrompt,
-                enabledSkills = activeSkills,
-                explicitSkillIds = resolvedSkillIds
-            )
+            val resolvedSkills = SkillResolver.resolveForTurn(parsedSlash.cleanedPrompt, activeSkills, resolvedSkillIds)
             val (tools, preloadedMcpNames) = assembleTools(
-                prompt = parsedSlash.cleanedPrompt,
-                settings = settings,
-                activeMcpServers = activeMcpServers,
-                explicitMcpIds = resolvedMcpIds,
-                detectedRepo = detectedRepo,
-                isContinuation = isContinuation,
-                turn = turn,
+                prompt = parsedSlash.cleanedPrompt, settings = settings, activeMcpServers = activeMcpServers,
+                explicitMcpIds = resolvedMcpIds, detectedRepo = detectedRepo, isContinuation = isContinuation, turn = turn,
                 onSearching = {
-                    current = current.copy(activePhase = ProcessPhase.SEARCHING)
+                    val phase = ProcessPhaseResolver.resolve(effectiveRequestedEffort, 1, thinkBuf.isNotEmpty(), true, textBuf.isNotEmpty(), false)
+                    current = current.copy(activePhase = phase)
                     onUpdate(current)
                 }
             )
             val hydratedMap = withContext(ioDispatcher) {
-                AttachmentProcessor.hydrateHistoryAttachments(
-                    history = historyForModel,
-                    preloaded = preloadedAttachments,
-                    imageLimit = settings.historyImageLimit
-                )
+                AttachmentProcessor.hydrateHistoryAttachments(historyForModel, preloadedAttachments, settings.historyImageLimit)
             }
             val rawSystem = StaticPromptBuilder.build(settings.systemPrompt, activeMcpServers)
-            val dynamicCtx = DynamicTurnContextBuilder.build(
-                detectedRepo = detectedRepo,
-                resolvedSkills = resolvedSkills,
-                hasWebTool = !isContinuation && settings.webSearchEnabled,
-                preloadedMcpNames = preloadedMcpNames
-            )
+            val dynamicCtx = DynamicTurnContextBuilder.build(detectedRepo, resolvedSkills, !isContinuation && settings.webSearchEnabled, preloadedMcpNames)
             val dynamicTokens = ContextWindowManager.estimateTokens(dynamicCtx)
+            val warningNotice: (String) -> Unit = { msg -> onNotice(msg, NoticeTone.WARNING, NoticeScope.TURN) }
 
             var lastFlushMs = 0L
             var truncationNotified = false
             val loopResult = agentLoop.run(
-                tools = tools,
-                turn = turn,
-                onApprovalRequired = onApprovalRequired,
+                tools = tools, turn = turn, onApprovalRequired = onApprovalRequired,
                 onChunk = { chunk ->
                     if (chunk.thinkingDelta.isNotEmpty()) {
                         if (thinkingStartedMs == 0L) thinkingStartedMs = clockMs()
@@ -132,30 +104,29 @@ internal class ChatTurnExecutor(
                     if (lastFlushMs == 0L || now - lastFlushMs >= 40L) {
                         lastFlushMs = now
                         val usageNow = turn.totalUsage
-                        val phase = when {
-                            textBuf.isNotEmpty() -> ProcessPhase.IDLE
-                            chunk.thinkingDelta.isNotEmpty() || thinkBuf.isNotEmpty() -> ProcessPhase.THINKING
-                            else -> ProcessPhase.RESPONDING
-                        }
+                        val phase = ProcessPhaseResolver.resolve(
+                            effectiveRequestedEffort, inFlightTools, thinkBuf.isNotEmpty(),
+                            latestSteps.isNotEmpty() || turn.hasTrace, textBuf.isNotEmpty(), false
+                        )
                         val snap = current.copy(
-                            content = textBuf.toString(),
-                            thinking = thinkBuf.toString(),
-                            thinkingSeconds = thinkingDoneSec,
-                            thinkingForcedByModel = thinkingForced,
-                            activePhase = phase,
-                            inputTokens = usageNow.inputTokens,
-                            outputTokens = usageNow.outputTokens,
-                            cachedInputTokens = usageNow.cachedInputTokens
+                            content = textBuf.toString(), thinking = thinkBuf.toString(), thinkingSeconds = thinkingDoneSec,
+                            thinkingForcedByModel = thinkingForced, activePhase = phase, traceSteps = latestSteps,
+                            inputTokens = usageNow.inputTokens, outputTokens = usageNow.outputTokens, cachedInputTokens = usageNow.cachedInputTokens
                         )
                         current = snap
                         onUpdate(snap)
                     }
                 },
                 onTraceUpdate = { update ->
+                    latestSteps = update.steps
+                    inFlightTools = update.inFlightToolCount
+                    val phase = ProcessPhaseResolver.resolve(
+                        effectiveRequestedEffort, inFlightTools, thinkBuf.isNotEmpty(),
+                        latestSteps.isNotEmpty() || update.traceMarkdown.isNotBlank(), textBuf.isNotEmpty(), false
+                    )
                     val snap = current.copy(
-                        searchTrace = update.traceMarkdown,
-                        searchSourceCount = update.sourceCount,
-                        activePhase = if (update.isRunningTool) ProcessPhase.SEARCHING else ProcessPhase.RESPONDING
+                        searchTrace = update.traceMarkdown, searchSourceCount = update.sourceCount,
+                        traceSteps = latestSteps, activePhase = phase
                     )
                     current = snap
                     onUpdate(snap)
@@ -177,7 +148,7 @@ internal class ChatTurnExecutor(
                         model = model, history = plan.messages, systemPrompt = plan.systemPrompt,
                         effort = ReasoningEffort.OFF, attachmentsByMessageId = plan.attachmentsByMessageId,
                         tools = emptyList(), toolTurns = toolTurns,
-                        options = StreamOptions(recCtx, targetAssistant.sessionId, ReasoningFallbackOverride.DROP_REASONING, onNotice),
+                        options = StreamOptions(recCtx, targetAssistant.sessionId, ReasoningFallbackOverride.DROP_REASONING, warningNotice),
                         onChunk = stepChunk
                     )
                 },
@@ -192,13 +163,13 @@ internal class ChatTurnExecutor(
                     }
                     if (!truncationNotified && !plan.truncationNotice.isNullOrBlank()) {
                         truncationNotified = true
-                        onNotice(plan.truncationNotice)
+                        onNotice(plan.truncationNotice, NoticeTone.INFO, NoticeScope.TURN)
                     }
                     aiClient.streamReply(
                         model = model, history = plan.messages, systemPrompt = plan.systemPrompt,
                         effort = settings.reasoningEffort, attachmentsByMessageId = plan.attachmentsByMessageId,
                         tools = stepTools, toolTurns = toolTurns,
-                        options = StreamOptions(dynamicCtx, targetAssistant.sessionId, onFallbackNotice = onNotice),
+                        options = StreamOptions(dynamicCtx, targetAssistant.sessionId, onFallbackNotice = warningNotice),
                         onChunk = stepChunk
                     )
                 }
@@ -223,6 +194,7 @@ internal class ChatTurnExecutor(
                 thinking = resolvedThinking,
                 searchTrace = loopResult.traceMarkdown.ifBlank { current.searchTrace },
                 searchSourceCount = loopResult.sourceCount.coerceAtLeast(current.searchSourceCount),
+                traceSteps = loopResult.traceSteps.ifEmpty { latestSteps },
                 thinkingSeconds = elapsedSec,
                 thinkingForcedByModel = thinkingForced,
                 activePhase = ProcessPhase.IDLE,
@@ -238,21 +210,16 @@ internal class ChatTurnExecutor(
             withContext(ioDispatcher) { db.upsertMessage(finalMsg) }
         } catch (_: CancellationException) {
             val hasText = textBuf.isNotBlank()
-            if (!hasText && thinkBuf.isBlank() && !isContinuation) {
+            if (!hasText && thinkBuf.isBlank() && latestSteps.isEmpty() && !isContinuation) {
                 onDiscard(current.id)
                 return
             }
             val usageNow = turn.totalUsage
             val stopped = current.copy(
-                content = textBuf.toString(),
-                thinking = thinkBuf.toString(),
-                activePhase = ProcessPhase.IDLE,
-                isInterrupted = hasText,
-                isTruncated = false,
+                content = textBuf.toString(), thinking = thinkBuf.toString(), traceSteps = latestSteps,
+                activePhase = ProcessPhase.IDLE, isInterrupted = hasText, isTruncated = false,
                 errorMessage = if (hasText) "Kullanıcı tarafından durduruldu" else "",
-                inputTokens = usageNow.inputTokens,
-                outputTokens = usageNow.outputTokens,
-                cachedInputTokens = usageNow.cachedInputTokens
+                inputTokens = usageNow.inputTokens, outputTokens = usageNow.outputTokens, cachedInputTokens = usageNow.cachedInputTokens
             )
             onUpdate(stopped)
             withContext(NonCancellable + ioDispatcher) { db.upsertMessage(stopped) }
@@ -261,16 +228,10 @@ internal class ChatTurnExecutor(
             val hasPartial = textBuf.isNotEmpty()
             val usageNow = turn.totalUsage
             val failed = current.copy(
-                content = if (hasPartial) textBuf.toString() else reason,
-                thinking = thinkBuf.toString(),
-                activePhase = ProcessPhase.IDLE,
-                isError = !hasPartial,
-                isInterrupted = hasPartial,
-                isTruncated = false,
-                errorMessage = reason,
-                inputTokens = usageNow.inputTokens,
-                outputTokens = usageNow.outputTokens,
-                cachedInputTokens = usageNow.cachedInputTokens
+                content = if (hasPartial) textBuf.toString() else reason, thinking = thinkBuf.toString(),
+                traceSteps = latestSteps, activePhase = ProcessPhase.IDLE, isError = !hasPartial,
+                isInterrupted = hasPartial, isTruncated = false, errorMessage = reason,
+                inputTokens = usageNow.inputTokens, outputTokens = usageNow.outputTokens, cachedInputTokens = usageNow.cachedInputTokens
             )
             onUpdate(failed)
             withContext(ioDispatcher) { db.upsertMessage(failed) }

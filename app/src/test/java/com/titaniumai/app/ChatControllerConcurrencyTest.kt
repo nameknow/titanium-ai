@@ -186,8 +186,8 @@ class ChatControllerConcurrencyTest {
 
         // Busy send while Turn 1 is active shows clear notice instead of silently dropping
         controller.sendMessage("Meşgul mesaj", emptyList())
-        assertNotNull(controller.notice.value)
-        assertTrue(controller.notice.value!!.contains("durdurun", ignoreCase = true))
+        assertNotNull(controller.uiNotice.value?.message)
+        assertTrue(controller.uiNotice.value!!.message.contains("durdurun", ignoreCase = true))
 
         // Stop Turn 1 and immediately start Turn 2 before Turn 1's finally finishes
         controller.stopGeneration()

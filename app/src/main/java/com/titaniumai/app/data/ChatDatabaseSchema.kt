@@ -39,7 +39,8 @@ internal object ChatDatabaseSchema {
                 context_optimized INTEGER NOT NULL DEFAULT 0,
                 context_dropped_count INTEGER NOT NULL DEFAULT 0,
                 cached_input_tokens INTEGER NOT NULL DEFAULT 0,
-                thinking_forced INTEGER NOT NULL DEFAULT 0
+                thinking_forced INTEGER NOT NULL DEFAULT 0,
+                trace_steps_json TEXT NOT NULL DEFAULT ''
             )
             """.trimIndent()
         )
@@ -111,6 +112,9 @@ internal object ChatDatabaseSchema {
             addColumnIfMissing(db, "messages", "cached_input_tokens", "INTEGER NOT NULL DEFAULT 0")
             addColumnIfMissing(db, "messages", "thinking_forced", "INTEGER NOT NULL DEFAULT 0")
             addColumnIfMissing(db, "custom_models", "reasoning_mode", "TEXT NOT NULL DEFAULT ''")
+        }
+        if (oldVersion < 6) {
+            addColumnIfMissing(db, "messages", "trace_steps_json", "TEXT NOT NULL DEFAULT ''")
         }
     }
 
