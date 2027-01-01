@@ -11,16 +11,11 @@ import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -41,7 +36,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
@@ -167,38 +164,38 @@ fun ThinkingInlineRow(
             enter = expandVertically(tween(200)) + fadeIn(tween(180)),
             exit = shrinkVertically(tween(180)) + fadeOut(tween(140))
         ) {
-            Row(
+            val barColor = palette.onSurfaceVariant.copy(alpha = 0.28f)
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(IntrinsicSize.Min)
                     .padding(top = 4.dp, bottom = 10.dp)
+                    .drawBehind {
+                        drawLine(
+                            color = barColor,
+                            start = Offset(1.dp.toPx(), 0f),
+                            end = Offset(1.dp.toPx(), size.height),
+                            strokeWidth = 2.dp.toPx()
+                        )
+                    }
+                    .padding(start = 14.dp)
             ) {
-                Box(
-                    modifier = Modifier
-                        .width(2.dp)
-                        .fillMaxHeight()
-                        .background(palette.onSurfaceVariant.copy(alpha = 0.28f))
-                )
-                Spacer(modifier = Modifier.width(12.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                    if (traceSteps.isNotEmpty()) {
-                        TraceStepRenderer(steps = traceSteps)
-                    } else if (searchTrace.isNotBlank()) {
-                        MarkdownText(markdown = searchTrace.trim())
-                    }
-                    if (hasTrace && hasThinking) {
-                        HorizontalDivider(
-                            color = palette.outlineVariant,
-                            modifier = Modifier.padding(vertical = 8.dp)
-                        )
-                    }
-                    if (hasThinking) {
-                        Text(
-                            text = thinking.trim(),
-                            style = MaterialTheme.typography.bodySmall.copy(lineHeight = 19.sp),
-                            color = palette.onSurfaceVariant.copy(alpha = 0.86f)
-                        )
-                    }
+                if (traceSteps.isNotEmpty()) {
+                    TraceStepRenderer(steps = traceSteps)
+                } else if (searchTrace.isNotBlank()) {
+                    MarkdownText(markdown = searchTrace.trim())
+                }
+                if (hasTrace && hasThinking) {
+                    HorizontalDivider(
+                        color = palette.outlineVariant,
+                        modifier = Modifier.padding(vertical = 8.dp)
+                    )
+                }
+                if (hasThinking) {
+                    Text(
+                        text = thinking.trim(),
+                        style = MaterialTheme.typography.bodySmall.copy(lineHeight = 19.sp),
+                        color = palette.onSurfaceVariant.copy(alpha = 0.86f)
+                    )
                 }
             }
         }
