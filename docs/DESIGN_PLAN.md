@@ -1,4 +1,4 @@
-# Titanium AI — Tasarım Planı (v3.5.0)
+# Titanium AI — Tasarım Planı (v4.0.0)
 
 Bu belge, **Titanium AI** Android uygulamasının mevcut görsel dilini, bileşen kurallarını ve ekran mimarisini tanımlar. Yalnızca kodda **şu an bulunan** özellikler mevcut mimari altında yer alır; henüz uygulanmayan fikirler ayrı olarak **Gelecek Yol Haritası** bölümünde listelenir.
 
@@ -17,11 +17,11 @@ Referans noktaları: **Claude Android**, **Google Gemini Android** ve açık kay
 | Rol | Hex | Kullanım |
 | :--- | :--- | :--- |
 | `background` | `#141413` | Ana tuval ve sohbet zemini |
-| `surfaceContainer` | `#1E1E1C` | Alt giriş kapsülü, yan menü zemini |
+| `surfaceContainer` | `#1E1E1C` | Alt giriş kapsülü, yan menü zemini, tablo/kart yüzeyi |
 | `surfaceContainerHigh` | `#262624` | Kullanıcı mesaj balonu, seçili öğe, kaynak çipi |
 | `codeSurface` | `#1A1A18` | Markdown kod bloğu zemini |
 | `onBackground` | `#ECEBE6` | Ana metin ve başlıklar |
-| `onSurfaceVariant` | `#9E9C94` | İkincil metin, `Düşünüyor... >` durumu |
+| `onSurfaceVariant` | `#9E9C94` | İkincil metin, `Düşünüyor... >` / `Yanıt hazırlanıyor... >` durumu |
 | `outlineVariant` | `#2C2B28` | İnce `1dp` ayırıcı |
 | `primaryAction` | `#ECEBE6` | Gönder butonu zemini (`#141413` ikon) |
 
@@ -29,38 +29,37 @@ Referans noktaları: **Claude Android**, **Google Gemini Android** ve açık kay
 | Rol | Hex | Kullanım |
 | :--- | :--- | :--- |
 | `background` | `#FAF8F5` | Ana tuval ve sohbet zemini |
-| `surfaceContainer` | `#FFFFFF` | Kart yüzeyleri, yüzen alt giriş kapsülü, yan menü (`titaniumCardBorder` `1dp` kenarlıklı) |
+| `surfaceContainer` | `#FFFFFF` | Kart yüzeyleri, tablolar, yüzen alt giriş kapsülü, yan menü (`titaniumCardBorder` `1dp` kenarlıklı) |
 | `surfaceContainerHigh` | `#EFECE6` | Kullanıcı mesaj balonu, seçili öğe, kaynak çipi |
 | `codeSurface` | `#F3EFE8` | Markdown kod bloğu zemini |
 | `onBackground` | `#1A1917` | Ana metin ve başlıklar |
-| `onSurfaceVariant` | `#6F6C65` | İkincil metin, `Düşünüyor... >` durumu |
+| `onSurfaceVariant` | `#6F6C65` | İkincil metin, durum satırları |
 | `outlineVariant` | `#E6E2D8` | İnce `1dp` kenarlık ve ayırıcı |
 | `primaryAction` | `#1A1917` | Gönder butonu zemini (`#FAF8F5` ikon) |
 
-## 3. Tipografi ve Markdown
+## 3. Tipografi, Markdown, `[1]` Atıflar ve Duyarlı Tablolar
 
 - **Ölçek:** `headlineSmall` (`22sp/29sp`), `titleLarge` (`19sp/26sp`), `titleMedium` (`16sp/22sp`), `bodyLarge` (`16sp/24sp`), `bodyMedium` (`14sp/20sp`), `bodySmall` (`12sp/16sp`), `labelMedium` (`12sp/16sp`), `labelSmall` (`11sp/14sp`). Açık temada isteğe bağlı editöryal serif başlıklar.
-- **Markdown kapsamı:** Başlıklar (`#`, `##`, `###`), kalın, italik, üstü çizili, satır içi kod, sıralı/sırasız listeler, yumuşak köşeli kod blokları (`Check` + Snackbar kopyalama), birleşik alıntılar (`>`), yatay kaydırılabilir tablolar ve tıklanabilir bağlantılar.
+- **Özyinelemeli inline ayrıştırıcı:** `MarkdownParser` kalın (`**`), italik (`*`) ve üstü çizili (`~~`) blokların içini özyinelemeli ayrıştırır; vurgu içindeki `[Başlık](URL)`, `` `kod` `` ve `[1]` atıfları kayıpsız ve tıklanabilir çalışır.
+- **Tıklanabilir `[1]` rozetleri:** `MarkdownText`, mesajın `traceSteps` (veya eski `searchTrace`) kaynak listesinden eşleşen `TraceSource` için kompakt vurgulu `[1]` bağlantısı çizer.
+- **Duyarlı tablolar (`TableView`):** Yuvarlatılmış `surfaceContainer` + `titaniumCardBorder` konteyner; `<= 3` sütunlarda esnek `weight` + `softWrap` (yatay kesilme yok), `4+` sütunlarda yatay kaydırma + sağ üst `"Kaydır"` vektör ipucu.
+- **Sıfır `IntrinsicSize`:** Alıntı (`>`) sol çizgisi `Modifier.drawBehind { drawLine(...) }` ile çizilir.
 
-## 4. Birleşik Satır İçi Düşünme & Yapısal `TraceStep` Çipleri
+## 4. Birleşik Durum Makinesi & Yapısal `TraceStep` Çipleri
 
-- **Tek durum makinesi (`ProcessPhaseResolver`):**
-  - Efor `Kapalı` iken ve aktif düşünme yokken: araç/web araması sırasında **`Araştırılıyor... >`**, tamamlandığında **`4 kaynak araştırıldı >`** (veya araç özeti).
-  - Efor açıkken veya model aktif düşünüyorken: ayrı bir `Araştırılıyor...` başlığı gösterilmez; başlık birleşik **`Düşünüyor... >`** olarak kalır (tamamlandığında **`N sn düşünüldü >`** veya **`4 kaynak · N sn düşünüldü >`**). Yürütülen web, GitHub, MCP ve yetenek adımları bu tek açılır panelin içinde yer alır.
-  - **`Yanıtlanıyor...`** yalnızca hiç araç ve hiç düşünme yokken ilk `textDelta` gelmeden önce gösterilir (chevron gizlidir). Araç tamamlandıktan sonra faz asla erken `RESPONDING` olmaz.
-- **Yapısal `TraceStepRenderer`:**
-  - Açılan panelde ham URL duvarı yerine her adım için 14dp Material ikon + 1 satırlık sade başlık/özet gösterilir.
-  - Kaynaklar altında yatay kaydırılabilir (`LazyRow`) kompakt **`SourceChip`** kapsülleri (varsayılan en fazla 4 çip + `+N` genişletme, dış 48dp dokunma alanı) yer alır. Düşünme metni varsa adımların altında ince `HorizontalDivider` sonrası küçük puntolu (`bodySmall`) sakin metinle çizilir.
-  - Eski SQLite v5 mesajları (`trace_steps_json` boş, `search_trace` dolu) güvenli Markdown fallback olarak okunur.
+- **`ProcessPhaseResolver` önceliği:** `IDLE` -> `THINKING` -> `SEARCHING` (`inFlightToolCount > 0`) -> **`SYNTHESIZING`** (`hasAnyToolTrace`, etiket `"Yanıt hazırlanıyor..."`) -> `RESPONDING`.
+- **Geri uyumluluk:** Eski SQLite v5 `search_trace` Markdown kayıtları `TraceStepCodec.fromLegacyMarkdown(...)` ile yapısal `TraceStep` + `SourceChip` satırlarına dönüştürülerek açılır.
+- **Konsey adımları:** `TraceStepType.COUNCIL`, `Icons.Outlined.Hub` ikonuyla her ajan rolünün ve modelinin canlı durumunu gösterir.
 
-## 5. Sol Yan Menü (Yarıya Bölünmüş Navigation Drawer)
+## 5. Sol Yan Menü & Modeller Konseyi (`Orkestra (Ad)`)
 
 ```text
 +-------------------------------+
 |  [T] Titanium AI         [+]  |  <- Üst başlık + Yeni Sohbet
 +-------------------------------+
-|  SAYFALAR                     |
+|  SAYFALAR (kaydırılabilir)    |
 |  • Modeller                   |
+|  • Modeller Konseyi           |
 |  • API                        |
 |  • MCP & Skills               |
 |  • Docs                       |
@@ -68,28 +67,21 @@ Referans noktaları: **Claude Android**, **Google Gemini Android** ve açık kay
 +-------------------------------+  <- İnce 1dp yatay ayırıcı
 |  SOHBETLER                    |
 |  [Sohbetlerde ara...]         |  <- 250ms debounce + FTS5 + sonuç sayısı
-|  • Sabitlenmiş / Son sohbetler|  <- ⋮ menüsü veya uzun basma:
-|                               |     Sabitle, Yeniden Adlandır, Sil (Onay + 5sn Geri Al)
+|  • Sabitlenmiş / Son sohbetler|
 +-------------------------------+
 ```
 
-## 6. Ana Sohbet Ekranı ve Bildirim Yaşam Döngüsü
+- **`CouncilScreen`:** Kayıtlı ekipleri `Orkestra (<Ad>)` başlığı, strateji rozeti, rol başına `BrandIcon` satırları ve `48dp` Kullan / Düzenle / Sil aksiyonlarıyla listeler; boş durumda `"Hazır Şablonla Başla"` 3 hazır ekip ekler.
+- **`CouncilEditorSheet`:** Ekip adı canlı önizlemesi, `Akıllı Yönlendirme` / `Paralel Konsey` seçici, 4 ana rol + opsiyonel `Eleştirmen / Doğrulayıcı` anahtarı ve arama destekli `ModelPickerInsideSheet` (açıkken `scrollable = false`).
+- **Üst bar & model seçici:** Aktif seçim `COUNCIL:<id>` iken üst hapta ve `+` panelinde `Icons.Outlined.Hub` + `Orkestra (<Ad>)` gösterilir; `ModelPickerInsideSheet` üstte orkestraları, altta tekil modelleri listeler.
 
-- **Üst Bar:** Sol `≡` menü, orta 48dp model seçici hapı, sağ Yeni Sohbet.
-- **Kapsamlı Bildirim Bandı (`NoticeController` + `NoticeScope`):**
-  - `TURN`: reasoning fallback (`WARNING`), bağlam kısaltma (`INFO`) ve tek turluk hatalar; yeni tur, yeniden deneme, devam etme ve model değişiminde otomatik temizlenir.
-  - `SESSION`: sohbet veya yeni sohbet geçişinde `TURN` ile birlikte temizlenir.
-  - `GLOBAL`: sohbet geri yükleme gibi çapraz durum bildirimleri.
-  - `INFO` bildirimleri 6 saniye sonra iptal-korumalı zamanlayıcıyla otomatik kapanır; `WARNING` ve `ERROR` kullanıcı kapatana veya yaşam döngüsü sınırına kadar kalır.
-- **Boş Ekran, Akış & Composer:** 3 durumlu async Keystore kontrolü, oturum bazlı izole taslak ve `/mcp` `/skill` chip'leri, akıllı kaydırma, önbellek token alt bilgisi, sade `+` paneli ve `/` slash otomatik tamamlama.
+## 6. Zero-Waste Araştırma & Çok-Modelli Yürütme (v4.0.0)
 
-## 7. Uygulama Mimarisi & v3.5.0 İyileştirmeleri
+- **`Kapalı | Hızlı | Derin` Web Araması:** `+` kontrol panelinde 3'lü `TitaniumSegmentedRow` seçici. `Hızlı` modda `SearchFirstRunner` 0 LLM tokenıyla 1–2 paralel arama yapar, `EvidencePacker` en iyi 5 kanıtı `[1]`..`[N]` (primacy/recency) olarak paketler ve model tam 1 çağrıda yanıtlar. `Derin` modda `web_search` + `web_read_page` araçları etkindir.
+- **`ToolTurnCompactor`:** Çok adımlı turlarda son araç adımı tam kalır, eski 500+ karakterlik araç çıktıları yalnızca sonraki isteğin kopyasında ~320 karakterlik özete sıkıştırılır.
+- **DB v7:** `councils` tablosu `ChatDatabase` (`DB_VERSION = 7`) içinde saklanır; aktif konsey silindiğinde varsayılan tekil modele geri düşülür.
 
-- **Gemini `thoughtSignature` & `providerCallId`:** `GeminiHistoryBuilder`, imzayı `part` düzeyinde `functionCall` ile kardeş olarak geri gönderir ve sentetik ID üretip `functionResponse.id`'ye yazmaz.
-- **GLM / Boş Yanıt Kurtarma:** `OpenAiProtocol` boş `reasoning_content` gölgelemesini ve `reasoning_details` okumasını düzeltir; `ThinkTagSplitter` kapanmamış `<think>` içeriğini metin olarak kurtarır; `AgentLoop` 1 otomatik araçsız/düşünmesiz kurtarma turu çalıştırır ve hâlâ boşsa `isError = true` kaydeder.
-- **Token Bütçesi & Birleşik `activate_capability`:** Merkezi `AgentBudgetConfig` (`6.000`/`18.000`/`4` web/`180` özet), GitHub `start_line`/`end_line`, çift MCP listesi kaldırılmış `StaticPromptBuilder`, `800` karakter Skill sınırı, salt `/komut` yönlendirmesi ve tek `activate_capability(type, id)` meta-aracı.
-
-## 8. Gelecek Yol Haritası (Henüz Uygulanmayanlar)
+## 7. Gelecek Yol Haritası (Henüz Uygulanmayanlar)
 
 - Alt giriş çubuğunda sesle dikte (**mikrofon butonu**).
 - Ayarlar ekranında kullanıcı kontrollü **yazı boyutu ayarı**.

@@ -39,48 +39,50 @@ private data class DocSection(
 
 private val TitaniumDocs = listOf(
     DocSection(
-        title = "Protokol Güvenilirliği, Gemini İmza ve Boş Yanıt Kurtarma",
-        summary = "Araç çağrısı imzaları ve kapanmayan düşünme akışları kayıpsız yönetilir.",
+        title = "Modeller Konseyi (Orkestra Sistemi)",
+        summary = "Farklı modelleri rollere atayarak kendi çok-modelli ajan ekibinizi kurabilirsiniz.",
         bullets = listOf(
-            "Gemini İmza Round-Trip: Gemini 3/3.5/4 tool çağrılarındaki thoughtSignature alanı part düzeyinde functionCall ile kardeş olarak geri gönderilir; sahte ID functionResponse içine yazılmaz.",
-            "GLM / OpenRouter Kurtarma: Boş reasoning_content alanı reasoning bilgisini gölgelemez; reasoning_details okunur. Kapanmayan <think> bloğu metin olarak kurtarılır ve boş yanıt için 1 otomatik araçsız kurtarma turu çalışır.",
-            "Bağımsız Fallback ve Anthropic Bütçesi: stream_options, cache ve reasoning fallback sayaçları ayrıdır; extended thinking açıkken max_tokens en az max(budget + 8192, 12288) olarak ayarlanır."
+            "Roller: Yönlendirici / Hızlı Ajan, Araştırmacı Ajan, Uzman Ajan, Baş Sentezci ve isteğe bağlı Eleştirmen / Doğrulayıcı.",
+            "Akıllı Yönlendirme: Basit soruları tek hızlı model çağrısıyla, araştırma/fiyat sorularını en fazla 2 çağrıyla, kod/analiz işlerini uzman hattıyla çözer.",
+            "Paralel Konsey: Atanan uzmanlar paralel görüş üretir; Baş Sentezci çelişkileri belirtip tek yanıtı akışla yazar. Alt ajan hatasında sistem yedek modele düşer.",
+            "Veritabanı v7: Orkestralar councils tablosunda saklanır; aktif orkestra silindiğinde varsayılan tekil modele geri dönülür."
         )
     ),
     DocSection(
-        title = "Birleşik Durum Makinesi, TraceStep Çipleri ve Bildirimler",
-        summary = "Araç ve düşünme adımları sade, tek satırlı yapısal iz ve kaynak çipleriyle gösterilir.",
+        title = "Zero-Waste Akıllı Araştırma (Hızlı / Derin)",
+        summary = "Daha az token ve çağrı ile daha güncel, yüksek sinyalli sonuçlar üretilir.",
         bullets = listOf(
-            "Birleşik Faz Akışı: Düşünme açık veya aktifken araç adımları tek 'Düşünüyor... >' panelinde toplanır; düşünme kapalıyken 'Araştırılıyor... >' görünür. Araç bitince erken 'Yanıtlanıyor...' geçişi yapılmaz.",
-            "Yapısal TraceStep ve DB v6: Ham URL listesi yerine 14dp Material ikon, 1 satır özet ve 48dp dokunma alanlı yatay kaynak çipleri çizilir. Eski v5 search_trace kayıtları geri uyumlu okunur.",
-            "Kapsamlı Bildirimler: Fallback uyarısı WARNING/TURN olarak gösterilir; yeni tur veya model değişiminde TURN bildirimleri temizlenir, INFO bildirimleri 6 saniye sonra kapanır."
+            "Kapalı | Hızlı | Derin Seçici: '+' kontrol panelinde tek dokunuşla web arama modu değiştirilir.",
+            "Hızlı Mod (SearchFirstRunner): 0 LLM tokenıyla 1–2 paralel arama yapılır; EvidencePacker en iyi 5 kanıtı [1]..[N] olarak paketler ve model tam 1 çağrıda yanıtlar.",
+            "Yerel Yeniden Sıralama: Fiyat/mağaza sorgularında canlı TL fiyatları öne alınır, eski lansman haberleri ve 6+ ay eski sonuçlar alta itilir; en iyi 2 kaynak [1] ve [N] uçlarına konur.",
+            "Derin Mod & Doğrusal Bellek: Derin modda web_search + web_read_page araçları etkindir; ToolTurnCompactor eski 500+ karakterlik araç çıktılarını ~320 karakterlik özete sıkıştırır."
         )
     ),
     DocSection(
-        title = "Token Bütçesi, Prompt Caching ve activate_capability",
-        summary = "Tek merkezi bütçe ve tekrarsız prompt yapısı her turda token kullanımını düşürür.",
+        title = "Tıklanabilir [1] Atıflar, Markdown ve Duyarlı Tablolar",
+        summary = "İç içe biçimlendirme, kaynak atıfları ve tablolar mobil ekrana tam uyum sağlar.",
         bullets = listOf(
-            "Merkezi Bütçe: Tek araç çıktısı 6.000, tur toplamı 18.000 karakterle sınırlıdır. Web araması benzersiz domainlerden en fazla 4 sonuç (180 karakter özet) döndürür; GitHub dosya okuması start_line/end_line destekler.",
-            "Birleşik activate_capability: Yüklenmemiş aktif MCP sunucuları ve Skill'ler tek deterministik katalogda sunulur; hiçbiri yoksa 0 token gönderilir. Skill gövdesi 800 karakterle sınırlanır.",
-            "Prompt Caching ve Paralel Ajan: Statik sistem promptunda çift MCP listesi ve dinamik bağlamda tekrarlı web paragrafı bulunmaz; bağımsız salt-okunur araçlar en fazla 3 eşzamanlı yürütülür."
+            "Özyinelemeli Inline Ayrıştırıcı: Kalın, italik ve üstü çizili metinler içindeki bağlantılar, kodlar ve [1] atıfları kayıpsız ayrıştırılır.",
+            "Tıklanabilir [1] Rozetleri: TraceStep (veya eski search_trace) kaynaklarıyla eşleşen [1], [2] atıfları doğrudan ilgili kaynağı tarayıcıda açar.",
+            "Duyarlı Tablolar: 2–3 sütunlu tablolar esnek sütun genişliğiyle kesilmeden sığar; 4+ sütunda yatay kaydırma ve 'Kaydır' ipucu gösterilir."
         )
     ),
     DocSection(
-        title = "Çekmece Yönetimi, Bağımsız Geri Al ve Taslak İzolasyonu",
-        summary = "Sohbet geçmişinizi güvenle yönetin; başka bildirime geçseniz bile Geri Al süresi bozulmaz.",
+        title = "Stabilizasyon, Durum Makinesi ve Token Bütçesi",
+        summary = "Araç ve düşünme durumları tek akışta tutarlı ve güvenilir yönetilir.",
         bullets = listOf(
-            "Bağımsız 5 Saniye Undo: Kopyalama veya bilgi bildirimi bekleyen sohbet silmesini erken kalıcılaştırmaz; başka sohbete geçtiyseniz geri yükleme aktif ekranı değiştirmez ve taslağı korur.",
-            "FTS5 Arama ve Menüler: 250 ms debounce arama, sabitlenmiş sohbet sıralaması, görünür 48dp taşma menüsü ve boş ad doğrulaması bulunur.",
-            "Hızlı ve Güvenli Başlangıç: API anahtarı kontrolü arka planda yüklenir; üretim sürerken mesaj silme uyarıyla engellenir."
+            "SYNTHESIZING Fazı: Araçlar bittikten sonra ilk yanıt metni gelene kadar 'Yanıt hazırlanıyor...' gösterilir; kaynak sayacı yalnızca gerçek URL/kaynakları sayar.",
+            "Kilitler ve Geri Uyumluluk: CapabilityActivator sunucu bazlı Mutex ve hata izolasyonu kullanır; eski v5 search_trace kayıtları TraceStep çipleriyle açılır.",
+            "Bildirim ve Bütçe: Model değişiminde TURN bildirimleri ChatController içinde temizlenir; tek araç çıktısı 6.000, tur toplamı 18.000 karakterle sınırlıdır."
         )
     ),
     DocSection(
-        title = "BYOK Güvenliği, MCP Onayı ve Dışa Aktarma",
-        summary = "Tüm anahtarlar cihazda şifreli saklanır; dış ağ MCP bağlantıları TLS ile korunur.",
+        title = "BYOK Güvenliği, Protokol ve Dışa Aktarma",
+        summary = "Tüm anahtarlar cihazda şifreli saklanır; protokol kurtarma ve yedekleme korunur.",
         bullets = listOf(
-            "Android Keystore (AES-256-GCM) ve FLAG_SECURE koruması API, Kurulum Rehberi ve MCP token düzenleyicilerinde etkindir.",
-            "McpUrlValidator dış ağda yalnızca https:// kabul eder; yerel ağda .local (mDNS) veya https:// kullanılması önerilir.",
-            "GitHub PAT ve Brave/Tavily testleri dostça Türkçe hata mesajları döndürür; dışa aktarma yalnızca metin sohbetlerini ve ek dosya adlarını içerir."
+            "Gemini thoughtSignature kardeş yerleşimi, GLM/kapanmayan <think> kurtarma, Prompt Caching ve bağımsız 5 saniye Geri Al zamanlayıcısı etkindir.",
+            "Android Keystore (AES-256-GCM) ve FLAG_SECURE koruması API, Kurulum Rehberi ve MCP token düzenleyicilerinde aktiftir.",
+            "Gemini istekleri x-goog-api-key başlığı kullanır; McpUrlValidator dış ağda yalnızca https:// kabul eder."
         )
     )
 )
@@ -126,7 +128,7 @@ fun DocsScreen(onOpenDrawer: () -> Unit) {
                 )
                 Spacer(modifier = Modifier.height(4.dp))
                 Text(
-                    text = "Taslak izolasyonu, onaylı yönetim, MCP güven politikası, arama API'leri ve güvenlik özeti.",
+                    text = "Modeller Konseyi, Hızlı/Derin web araması, tıklanabilir atıflar, güvenlik ve token optimizasyonu.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = palette.onSurfaceVariant
                 )
