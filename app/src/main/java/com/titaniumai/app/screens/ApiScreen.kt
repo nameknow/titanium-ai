@@ -215,33 +215,37 @@ fun ApiScreen(
                         )
                     }
                     if (hasWebSearch) {
-                        val braveErr = vault.readBraveKeyStatus() is SecretReadStatus.DecryptFailed
-                        val tavilyErr = vault.readTavilyKeyStatus() is SecretReadStatus.DecryptFailed
-                        val parts = buildList {
-                            if (vault.hasTavilyApiKey()) add("Tavily")
-                            if (vault.hasBraveApiKey()) add("Brave")
+                        item(key = "row_web_search") {
+                            val braveErr = vault.readBraveKeyStatus() is SecretReadStatus.DecryptFailed
+                            val tavilyErr = vault.readTavilyKeyStatus() is SecretReadStatus.DecryptFailed
+                            val parts = buildList {
+                                if (vault.hasTavilyApiKey()) add("Tavily")
+                                if (vault.hasBraveApiKey()) add("Brave")
+                            }
+                            ConnectedApiRow(
+                                brand = BrandKey.TAVILY,
+                                title = "Web Arama API",
+                                statusText = when {
+                                    braveErr || tavilyErr -> "Çözülemedi — yeniden girin"
+                                    parts.isNotEmpty() -> parts.joinToString(" · ")
+                                    else -> "Kayıtlı"
+                                },
+                                isError = braveErr || tavilyErr,
+                                onClick = { activeEditor = ApiEditorTarget.WebSearch }
+                            )
                         }
-                        ConnectedApiRow(
-                            brand = BrandKey.TAVILY,
-                            title = "Web Arama API",
-                            statusText = when {
-                                braveErr || tavilyErr -> "Çözülemedi — yeniden girin"
-                                parts.isNotEmpty() -> parts.joinToString(" · ")
-                                else -> "Kayıtlı"
-                            },
-                            isError = braveErr || tavilyErr,
-                            onClick = { activeEditor = ApiEditorTarget.WebSearch }
-                        )
                     }
                     if (hasGitHub) {
-                        val ghErr = vault.readGitHubTokenStatus() is SecretReadStatus.DecryptFailed
-                        ConnectedApiRow(
-                            brand = BrandKey.GITHUB,
-                            title = "GitHub Repo Token",
-                            statusText = if (ghErr) "Çözülemedi — yeniden girin" else "Kayıtlı",
-                            isError = ghErr,
-                            onClick = { activeEditor = ApiEditorTarget.GitHub }
-                        )
+                        item(key = "row_github") {
+                            val ghErr = vault.readGitHubTokenStatus() is SecretReadStatus.DecryptFailed
+                            ConnectedApiRow(
+                                brand = BrandKey.GITHUB,
+                                title = "GitHub Repo Token",
+                                statusText = if (ghErr) "Çözülemedi — yeniden girin" else "Kayıtlı",
+                                isError = ghErr,
+                                onClick = { activeEditor = ApiEditorTarget.GitHub }
+                            )
+                        }
                     }
                 }
             }
