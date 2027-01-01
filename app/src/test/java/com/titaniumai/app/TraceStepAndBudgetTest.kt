@@ -294,7 +294,7 @@ class TraceStepAndBudgetTest {
     @Test
     fun agentBudgetDefaultsAndGitHubReadFileRespectUnifiedLimitsAndLineRange() = runTest {
         assertEquals(6_000, AgentBudgetConfig.DEFAULT_MAX_SINGLE_OUTPUT_CHARS)
-        assertEquals(18_000, AgentBudgetConfig.DEFAULT_MAX_TOTAL_OUTPUT_CHARS)
+        assertEquals(32_000, AgentBudgetConfig.DEFAULT_MAX_TOTAL_OUTPUT_CHARS)
         assertEquals(4, AgentBudgetConfig.DEFAULT_MAX_WEB_RESULTS)
         assertEquals(520, AgentBudgetConfig.DEFAULT_MAX_WEB_SNIPPET_CHARS)
         assertEquals(6_000, GitHubRepoInspector.SINGLE_FILE_CHAR_BUDGET)

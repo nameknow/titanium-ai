@@ -1,28 +1,31 @@
-# Titanium AI
+# Titanium AI v5.0.0
 
-Sade, hızlı ve çoklu-model destekli Android AI uygulaması (**Kotlin + Jetpack Compose**).
+Android için Claude tarzı sıcak editorial tasarımlı, BYOK (kendi anahtarını getir), çoklu API havuzlu, görsel üretim destekli ve MCP uyumlu yapay zeka istemcisi.
 
-## v4.0.0 Özellikleri
+## v5.0.0 Yenilikleri
 
-- **Modeller Konseyi (`Orkestra (Ad)`):** Kullanıcıların farklı modelleri **Yönlendirici / Hızlı Ajan**, **Araştırmacı Ajan**, **Uzman Ajan**, **Baş Sentezci** ve isteğe bağlı **Eleştirmen / Doğrulayıcı** rollerine atayabildiği çok-modelli orkestra sistemi. Sol çekmeceden `Modeller Konseyi` ekranına erişilir; tek tıkla 3 hazır şablon (`Hızlı & Ekonomik`, `Kod & Mimari`, `Derin Konsey`) eklenebilir veya özel ekip oluşturulabilir.
-  - **`Akıllı Yönlendirme`:** Sıfır-token yerel sınıflandırıcı (`CouncilTaskClassifier`) basit sohbetleri tek çağrıda hızlı ajana, güncel araştırma/fiyat sorularını en fazla 2 çağrıyla araştırmacı/sentezciye, kod ve analiz görevlerini uzman (isteğe bağlı eleştirmen + sentezci) hattına yönlendirir.
-  - **`Paralel Konsey`:** Atanmış uzmanlar `coroutineScope { async { ... } }` ile paralel görüş üretir; Baş Sentezci çelişkileri belirterek tek akışlı nihai yanıtı derler. Alt ajan hatası/eksik anahtar durumunda sohbet çökmez ve yedek modele düşülür.
-  - **DB v7 (`councils`):** SQLite `DB_VERSION = 7` migrasyonu yeni `councils` tablosunu ekler; aktif konsey silindiğinde varsayılan tekil modele geri dönülür.
-- **Zero-Waste Akıllı Araştırma Motoru (`EvidencePacker` + `Hızlı` / `Derin` Web Araması):**
-  - **`Kapalı | Hızlı | Derin` 3'lü Seçici:** `Hızlı` modda istemci sıfır LLM tokenıyla 1–2 paralel arama yapar (`SearchFirstRunner`), `EvidencePacker` ile niyeti sınıflandırıp (`PRICE_SHOPPING`, `NEWS_RECENCY`, `CODE_DOCS`, `GENERAL`) yerel olarak yeniden sıralar (perakende fiyat ve mağaza bonusu, eski lansman haberi/6+ ay cezası, lost-in-the-middle koruması için en iyi 2 kaynağın `[1]` ve `[N]` uçlarına yerleşimi) ve modele tek LLM çağrısında yanıt ürettirir. `Derin` modda `web_search` ve `web_read_page` araçları açıktır ve arama çıktıları yine `EvidencePacker` sıralamasından geçer.
-  - **Doğrusal Ajan Belleği (`ToolTurnCompactor`):** Çok adımlı ajan döngüsünde son araç adımı tam korunur; daha eski 500 karakter üzeri araç çıktıları yalnızca giden istek kopyasında ~320 karakterlik yüksek-sinyalli özete sıkıştırılır (orijinal `AgentTurn` kayıtları, `thoughtSignature` ve `thinkingBlocks` dokunulmaz).
-- **Tıklanabilir `[1]` Atıflar, Özyinelemeli Inline Markdown & Duyarlı Tablolar:** `MarkdownParser` kalın/italik/üstü çizili bloklar içindeki link, kod ve `[1]` atıf tokenlarını özyinelemeli ayrıştırır. `MarkdownText` eşleşen kaynakları tıklanabilir kompakt `[1]` rozeti olarak çizer. `TableView` `<= 3` sütunlu tabloları esnek `weight` düzeniyle kesmeden ekrana sığdırır, `4+` sütunlarda yatay kaydırma + `"Kaydır"` yönlendirme ipucu gösterir.
-- **v3.6.0 Stabilizasyon Kilitleri:** `ProcessPhase.SYNTHESIZING` (`"Yanıt hazırlanıyor..."`), yalnızca gerçek kaynakları sayan `AgentTurn.recordToolSources`, `ChatController` içinde `activeModelId` gözlemleyerek model değişiminde `TURN` bildirimlerini temizleme, genişletilmiş `streamLength` kaydırma anahtarı, `CapabilityActivator` sunucu bazlı `Mutex` kilidi + hata izolasyonu, `AgentLoop` kurtarma/sentez `beginStep()` sayımı, eski `search_trace` Markdown kayıtları için `TraceStepCodec.fromLegacyMarkdown`, sıfır `IntrinsicSize` (`drawBehind` alıntı çizgisi).
-- **Korunan Çekirdek:** Gemini `thoughtSignature` kardeş yerleşimi, GLM/kapanmayan `<think>` kurtarma, `UndoTracker`, taslak izolasyonu, Prompt Caching, `AgentBudgetConfig` (`6.000`/`18.000`), `activate_capability`, Android Keystore `AES-256-GCM`, `FLAG_SECURE`, Gemini `x-goog-api-key` başlığı, `McpUrlValidator`, FTS5 arama ve 48dp erişilebilirlik.
+- **Claude Warm Editorial Material 3 Yeniden Tasarımı:** Sıcak krem/kömür palet (`#FAF9F5` / `#1B1A18`), terracotta vurgu (`#C96442` / `#DE7E5B`), serif başlıklar ve yeni alt-çizgili editorial sekme bileşeni (`TitaniumEditorialTabs`).
+- **Çoklu API Havuzu & Otomatik Kota Devri (`KeyRotationPool`):** Tek sağlayıcıya birden fazla API anahtarı ekleyin; `429`, `402`, `401/403` veya `503` hatalarında otomatik olarak sıradaki aktif anahtara geçilir.
+- **Modele Özel API (`ModelApiBinding`):** Herhangi bir model için sağlayıcı havuzundan bağımsız özel API anahtarı, proxy Base URL ve protokol biçimi tanımlayın.
+- **Çok-Kategorili Modeller & Görsel Üretimi (`ImageGenProtocol` + `generate_image`):**
+  - Hugging Face Inference Providers (`FLUX.1-schnell`, `SDXL`), Cloudflare Workers AI, Google Gemini Imagen 3 ve OpenAI Images (`gpt-image-1` / `DALL-E 3`).
+  - Sohbet modelleri `generate_image` aracıyla Modeller ekranında yıldızladığınız varsayılan görsel modeline aracılık eder; üretilen görseller sohbet içinde `GeneratedImageCard` ile tam ekran açılır, galeriye kaydedilir veya paylaşılır.
+- **Keşif Motoru (`ThinkingStyle.INVENTION`):** Sohbet kontrol panelinde Dengeli / Keşif (İlk İlkeler) seçici — yalnızca dinamik tur bağlamına eklenerek Prompt Caching önbelleğini sıcak tutar.
+- **v4.0 Canlı & Denetim Hata Kilitleri:** Çoklu atıf `[1, 2, 3]` desteği, kod içi `|` koruyan tablo ayrıştırıcısı, GitHub/MCP aktifken akıllı Hızlı Arama atlaması, `WebPageReader` SSRF IP ve yönlendirme koruması, 8 adım / 32.000 karakter ajan bütçesi ve CI `IntrinsicSize = 0` statik kapısı.
 
-## Derleme ve Doğrulama
+## Mimari & CI Kalite Kapıları
+
+- Tek Gradle modülü (`:app`), AGP 9.5.3 built-in Kotlin, `compileSdk = 37`, Compose BOM `2026.12.00`.
+- Her `.kt` dosyası `<= 350` satır.
+- `JsonSafe.kt` dışında `.jsonObject` / `.jsonArray` / `.jsonPrimitive` yasak.
+- UI katmanında sıfır Unicode emoji ve sıfır `IntrinsicSize.Min` / `IntrinsicSize.Max`.
+- Gemini / Discovery / ImageGen isteklerinde `?key=` yasak (yalnızca `x-goog-api-key` başlığı).
+- Android Keystore (`AES-256-GCM`) şifreleme + API/ayar sayfalarında `FLAG_SECURE` koruması.
+
+## Derleme ve Test
 
 ```bash
-gradle testDebugUnitTest lintDebug assembleDebug --no-daemon
+gradle testDebugUnitTest --no-daemon
+gradle lintDebug --no-daemon
+gradle assembleDebug --no-daemon
 ```
-
-GitHub Actions iş akışı [`.github/workflows/build-apk.yml`](.github/workflows/build-apk.yml) hem `push` hem `pull_request` üzerinde en az ayrıcalık (`contents: read`) ile çalışır; statik kalite kapısı, birim/entegrasyon testleri (`testDebugUnitTest`) ve Android Lint (`lintDebug`) geçmeden APK üretmez.
-
-## Lisans
-
-Bu proje [MIT Lisansı](LICENSE) altında lisanslanmıştır.
