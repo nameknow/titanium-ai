@@ -43,7 +43,7 @@ object MarkdownParser {
     private val TABLE_SEP_REGEX = Regex("^\\|?[\\s:|-]+\\|?$")
     private val ESCAPE_REGEX = Regex("""\\([*_`~\\\[\]])""")
     private val LINK_PREFIX_REGEX = Regex("""^\[([^\]\n]+)]\((https?://[^\s)]+)\)""")
-    private val CITATION_PREFIX_REGEX = Regex("""^\[([1-9]\d?)](?!\()""")
+    private val CITATION_PREFIX_REGEX = Regex("""^\[([1-9]\d?(?:\s*,\s*[1-9]\d?)*)](?!\()""")
     private const val MAX_INLINE_DEPTH = 4
     private const val ESCAPABLE_CHARS = "*_`~\\[]"
 
@@ -172,7 +172,8 @@ object MarkdownParser {
                 }
                 val citMatch = CITATION_PREFIX_REGEX.find(tail)
                 if (citMatch != null) {
-                    tokens.add(InlineToken.Citation(citMatch.groupValues[1].toInt()))
+                    val indices = citMatch.groupValues[1].split(",").mapNotNull { it.trim().toIntOrNull() }
+                    indices.forEach { idx -> tokens.add(InlineToken.Citation(idx)) }
                     i += citMatch.value.length
                     continue
                 }
@@ -262,5 +263,40 @@ object MarkdownParser {
     }
 
     private fun isTableSeparator(line: String): Boolean = line.contains("---") && TABLE_SEP_REGEX.matches(line)
-    private fun splitTableRow(row: String): List<String> = row.trim().removePrefix("|").removeSuffix("|").split("|").map { it.trim() }
+    private fun splitTableRow(row: String): List<String> {
+        val inner = row.trim().removePrefix("|").removeSuffix("|")
+        val cells = mutableListOf<String>()
+        val buf = StringBuilder()
+        var inCode = false
+        var bracketDepth = 0
+        var parenDepth = 0
+        var i = 0
+        while (i < inner.length) {
+            val ch = inner[i]
+            if (ch == '\\' && i + 1 < inner.length && inner[i + 1] == '|') {
+                buf.append('|')
+                i += 2
+                continue
+            }
+            if (ch == '`') { inCode = !inCode; buf.append(ch); i++; continue }
+            if (!inCode) {
+                when (ch) {
+                    '[' -> bracketDepth++
+                    ']' -> if (bracketDepth > 0) bracketDepth--
+                    '(' -> if (bracketDepth == 0) parenDepth++
+                    ')' -> if (parenDepth > 0) parenDepth--
+                    '|' -> if (bracketDepth == 0 && parenDepth == 0) {
+                        cells.add(buf.toString().trim())
+                        buf.clear()
+                        i++
+                        continue
+                    }
+                }
+            }
+            buf.append(ch)
+            i++
+        }
+        cells.add(buf.toString().trim())
+        return cells
+    }
 }

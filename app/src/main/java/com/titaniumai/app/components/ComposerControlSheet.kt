@@ -12,11 +12,13 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Description
-import androidx.compose.material.icons.outlined.Hub
 import androidx.compose.material.icons.outlined.Image
+import androidx.compose.material.icons.outlined.Lightbulb
 import androidx.compose.material.icons.outlined.Memory
 import androidx.compose.material.icons.outlined.PhotoCamera
 import androidx.compose.material.icons.outlined.Public
@@ -37,11 +39,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.titaniumai.app.data.AgentCouncil
 import com.titaniumai.app.data.AppSettings
 import com.titaniumai.app.data.DefaultCatalog
 import com.titaniumai.app.data.ModelSpec
 import com.titaniumai.app.data.ReasoningEffort
+import com.titaniumai.app.data.ThinkingStyle
 import com.titaniumai.app.data.WebSearchMode
 import com.titaniumai.app.ui.LocalTitaniumPalette
 
@@ -51,27 +53,25 @@ fun ComposerControlSheet(
     settings: AppSettings,
     models: List<ModelSpec>,
     initialPickingModel: Boolean = false,
-    councils: List<AgentCouncil> = emptyList(),
-    activeCouncil: AgentCouncil? = null,
     onDismiss: () -> Unit,
     onPickImage: () -> Unit,
     onTakePhoto: () -> Unit,
     onPickFile: () -> Unit,
     onVisionUnsupported: (String) -> Unit,
     onSelectModel: (ModelSpec) -> Unit,
-    onSelectCouncil: ((AgentCouncil) -> Unit)? = null,
     onSelectEffort: (ReasoningEffort) -> Unit,
+    onSelectThinkingStyle: (ThinkingStyle) -> Unit,
     onSelectWebSearchMode: (WebSearchMode) -> Unit
 ) {
     val palette = LocalTitaniumPalette.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var pickingModel by remember(initialPickingModel) { mutableStateOf(initialPickingModel) }
 
-    val activeModel = remember(models, settings.activeModelId, activeCouncil) {
-        activeCouncil?.leaderModel(models) ?: DefaultCatalog.resolveModel(models, settings.activeModelId)
+    val activeModel = remember(models, settings.activeModelId) {
+        DefaultCatalog.resolveModel(models, settings.activeModelId)
     }
-    val supportsVision = activeCouncil?.supportsVision(models) ?: activeModel.supportsVision
-    val selectionLabel = activeCouncil?.displayChipName ?: activeModel.displayName
+    val supportsVision = activeModel.supportsVision
+    val selectionLabel = activeModel.displayName
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -83,14 +83,7 @@ fun ComposerControlSheet(
         if (pickingModel) {
             ModelPickerInsideSheet(
                 models = models,
-                activeModelKey = activeCouncil?.activeSelectionKey ?: activeModel.uniqueKey,
-                councils = councils,
-                onSelectCouncil = onSelectCouncil?.let { handler ->
-                    { chosen ->
-                        handler(chosen)
-                        if (initialPickingModel) onDismiss() else pickingModel = false
-                    }
-                },
+                activeModelKey = activeModel.uniqueKey,
                 onBack = { if (initialPickingModel) onDismiss() else pickingModel = false },
                 onSelect = {
                     onSelectModel(it)
@@ -101,6 +94,7 @@ fun ComposerControlSheet(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
                     .navigationBarsPadding()
                     .padding(horizontal = 20.dp)
                     .padding(bottom = 20.dp)
@@ -163,11 +157,7 @@ fun ComposerControlSheet(
                     Icon(Icons.Outlined.Memory, null, tint = palette.onSurfaceVariant, modifier = Modifier.size(20.dp))
                     Spacer(modifier = Modifier.width(12.dp))
                     Text("Model", style = MaterialTheme.typography.bodyLarge, color = palette.onBackground, modifier = Modifier.weight(1f))
-                    if (activeCouncil != null) {
-                        Icon(Icons.Outlined.Hub, null, tint = palette.onBackground, modifier = Modifier.size(16.dp))
-                    } else {
-                        BrandIcon(brand = resolveModelBrand(activeModel), size = 16.dp)
-                    }
+                    BrandIcon(brand = resolveModelBrand(activeModel), size = 16.dp)
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
                         text = selectionLabel,
@@ -222,6 +212,36 @@ fun ComposerControlSheet(
                             )
                         }
                     }
+                }
+
+                HorizontalDivider(color = palette.outlineVariant)
+
+                val styleHint = when (settings.thinkingStyle) {
+                    ThinkingStyle.BALANCED -> "Hızlı, doğrudan ve dengeli problem çözme."
+                    ThinkingStyle.INVENTION -> "İlk İlkeler + Tersine Çevirme + Doğrulanabilir mekanizma disiplini."
+                }
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 12.dp)
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Outlined.Lightbulb, null, tint = palette.onSurfaceVariant, modifier = Modifier.size(20.dp))
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Text("Düşünme Stili", style = MaterialTheme.typography.bodyLarge, color = palette.onBackground)
+                    }
+                    TitaniumSegmentedRow(
+                        options = ThinkingStyle.entries,
+                        selected = settings.thinkingStyle,
+                        labelOf = { it.label },
+                        onSelect = onSelectThinkingStyle
+                    )
+                    Text(
+                        text = styleHint,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = palette.onSurfaceVariant
+                    )
                 }
 
                 HorizontalDivider(color = palette.outlineVariant)

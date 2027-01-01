@@ -203,7 +203,7 @@ private fun AnnotatedString.Builder.appendInlineTokens(
                 withLink(annotation) { append(token.label) }
             }
             is InlineToken.Citation -> {
-                val target = citations.getOrNull(token.index - 1)
+                val target = (citations.firstOrNull { it.citationIndex == token.index } ?: citations.getOrNull(token.index - 1))
                     ?.takeIf { it.url.startsWith("http://", ignoreCase = true) || it.url.startsWith("https://", ignoreCase = true) }
                 if (target != null) {
                     val badgeStyle = SpanStyle(

@@ -20,7 +20,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.ErrorOutline
-import androidx.compose.material.icons.outlined.Hub
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.WarningAmber
 import androidx.compose.material.icons.rounded.Close
@@ -41,7 +40,6 @@ import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.titaniumai.app.data.AgentCouncil
 import com.titaniumai.app.data.AttachmentItem
 import com.titaniumai.app.data.ModelSpec
 import com.titaniumai.app.data.NoticeTone
@@ -52,13 +50,12 @@ import com.titaniumai.app.ui.titaniumCardBorder
 @Composable
 internal fun ChatTopHeaderBar(
     activeModel: ModelSpec,
-    activeCouncil: AgentCouncil? = null,
     onOpenDrawer: () -> Unit,
     onOpenModelPicker: () -> Unit,
     onNewChat: () -> Unit
 ) {
     val palette = LocalTitaniumPalette.current
-    val pillLabel = activeCouncil?.displayChipName ?: activeModel.displayName
+    val pillLabel = activeModel.displayName
     Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween,
@@ -84,11 +81,7 @@ internal fun ChatTopHeaderBar(
                 .clickable(onClick = onOpenModelPicker)
                 .padding(start = 10.dp, end = 10.dp, top = 7.dp, bottom = 7.dp)
         ) {
-            if (activeCouncil != null) {
-                Icon(Icons.Outlined.Hub, contentDescription = null, tint = palette.onBackground, modifier = Modifier.size(16.dp))
-            } else {
-                BrandIcon(brand = resolveModelBrand(activeModel), size = 16.dp)
-            }
+            BrandIcon(brand = resolveModelBrand(activeModel), size = 16.dp)
             Spacer(modifier = Modifier.width(8.dp))
             Text(
                 text = pillLabel,

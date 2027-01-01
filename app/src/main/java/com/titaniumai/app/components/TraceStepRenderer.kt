@@ -22,7 +22,7 @@ import androidx.compose.material.icons.outlined.Build
 import androidx.compose.material.icons.outlined.Code
 import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.Extension
-import androidx.compose.material.icons.outlined.Hub
+import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.Public
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.CircularProgressIndicator
@@ -83,7 +83,7 @@ private fun TraceStepRow(step: TraceStep) {
                     step.type == TraceStepType.GITHUB -> Icons.Outlined.Code
                     step.type == TraceStepType.MCP -> Icons.Outlined.Extension
                     step.type == TraceStepType.CAPABILITY -> Icons.Outlined.AutoAwesome
-                    step.type == TraceStepType.COUNCIL -> Icons.Outlined.Hub
+                    step.type == TraceStepType.IMAGE_GEN -> Icons.Outlined.Image
                     else -> Icons.Outlined.Build
                 }
                 Icon(imageVector = icon, contentDescription = null, tint = textColor, modifier = Modifier.size(14.dp))

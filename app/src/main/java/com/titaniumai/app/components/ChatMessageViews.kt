@@ -76,10 +76,7 @@ fun UserMessageBubble(
         ) {
             if (!isGenerating) {
                 Box {
-                    IconButton(
-                        onClick = { showMenu = true },
-                        modifier = Modifier.size(48.dp)
-                    ) {
+                    IconButton(onClick = { showMenu = true }, modifier = Modifier.size(48.dp)) {
                         Icon(
                             imageVector = Icons.Rounded.MoreHoriz,
                             contentDescription = "Mesaj seçenekleri",
@@ -229,12 +226,26 @@ fun AssistantFlowItem(
             traceSteps = msg.traceSteps
         )
 
+        val imageAttachments = remember(msg.attachments) {
+            msg.attachments.filter { it.mimeType.startsWith("image/", ignoreCase = true) }
+        }
+        if (imageAttachments.isNotEmpty()) {
+            Column(
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.padding(top = 6.dp, bottom = 4.dp)
+            ) {
+                imageAttachments.forEach { img -> GeneratedImageCard(attachment = img) }
+            }
+        }
+
         if (msg.content.isNotBlank()) {
             Spacer(modifier = Modifier.height(4.dp))
             if (msg.isError) Text(msg.content, style = MaterialTheme.typography.bodyLarge, color = palette.errorText)
             else {
                 val citations = remember(msg.traceSteps, msg.searchTrace) {
-                    msg.traceSteps.ifEmpty { com.titaniumai.app.ai.trace.TraceStepCodec.fromLegacyMarkdown(msg.searchTrace) }.flatMap { it.sources }.distinctBy { it.url }
+                    msg.traceSteps.ifEmpty { com.titaniumai.app.ai.trace.TraceStepCodec.fromLegacyMarkdown(msg.searchTrace) }
+                        .flatMap { it.sources }
+                        .distinctBy { it.url }
                 }
                 MarkdownText(markdown = msg.content, citations = citations)
             }
@@ -280,7 +291,7 @@ fun AssistantFlowItem(
                         Icon(
                             imageVector = if (copied) Icons.Rounded.Check else Icons.Outlined.ContentCopy,
                             contentDescription = if (copied) "Kopyalandı" else "Kopyala",
-                            tint = if (copied) palette.onBackground else palette.onSurfaceVariant,
+                            tint = if (copied) palette.accent else palette.onSurfaceVariant,
                             modifier = Modifier.size(18.dp)
                         )
                     }
