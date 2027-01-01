@@ -298,7 +298,7 @@ class TraceStepAndBudgetTest {
         assertEquals(4, AgentBudgetConfig.DEFAULT_MAX_WEB_RESULTS)
         assertEquals(520, AgentBudgetConfig.DEFAULT_MAX_WEB_SNIPPET_CHARS)
         assertEquals(6_000, GitHubRepoInspector.SINGLE_FILE_CHAR_BUDGET)
-        assertEquals(18_000, GitHubRepoInspector.TOTAL_CHAR_BUDGET)
+        assertEquals(32_000, GitHubRepoInspector.TOTAL_CHAR_BUDGET)
 
         val fiftyLines = (1..50).joinToString("\n") { "line-$it" }
         val rangeInspector = GitHubRepoInspector.withFetcher { _, _, _ -> fiftyLines }

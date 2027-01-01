@@ -174,10 +174,8 @@ class AiClient(
             try {
                 return AiError.withRetry(maxRetries = if (allowRetries) 2 else 0, canRetry = { !emitted }) {
                     protocol.stream(request) { chunk ->
-                        if (chunk.textDelta.isNotEmpty() || chunk.thinkingDelta.isNotEmpty()) {
-                            emitted = true
-                            onOutputEmitted()
-                        }
+                        if (chunk.textDelta.isNotEmpty()) emitted = true
+                        if (chunk.textDelta.isNotEmpty() || chunk.thinkingDelta.isNotEmpty()) onOutputEmitted()
                         onChunk(chunk)
                     }
                 }
