@@ -1,8 +1,7 @@
 package com.titaniumai.app.screens
 
-import android.app.Activity
-import android.view.WindowManager
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -21,12 +20,13 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Menu
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -35,20 +35,89 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
 import com.titaniumai.app.components.BrandKey
+import com.titaniumai.app.components.SecureScreenEffect
 import com.titaniumai.app.components.TitaniumTonalButton
 import com.titaniumai.app.components.resolveProviderBrand
 import com.titaniumai.app.data.KeystoreVault
 import com.titaniumai.app.data.ProviderId
 import com.titaniumai.app.data.SecretReadStatus
 import com.titaniumai.app.ui.LocalTitaniumPalette
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 internal sealed interface ApiEditorTarget {
     data class Provider(val provider: ProviderId) : ApiEditorTarget
     data object GitHub : ApiEditorTarget
     data object WebSearch : ApiEditorTarget
+}
+
+internal data class ConnectedProviderUi(
+    val provider: ProviderId,
+    val statusText: String,
+    val isError: Boolean
+)
+
+internal data class ApiScreenState(
+    val loaded: Boolean = false,
+    val failedLabels: List<String> = emptyList(),
+    val connectedProviders: List<ConnectedProviderUi> = emptyList(),
+    val connectedProviderIds: Set<ProviderId> = emptySet(),
+    val hasGitHub: Boolean = false,
+    val gitHubError: Boolean = false,
+    val hasWebSearch: Boolean = false,
+    val webSearchStatus: String = "Kayıtlı",
+    val webSearchError: Boolean = false
+) {
+    val hasAnyConnected: Boolean get() = connectedProviders.isNotEmpty() || hasGitHub || hasWebSearch
+}
+
+private fun loadApiScreenState(vault: KeystoreVault): ApiScreenState {
+    val failedLabels = vault.listDecryptFailureLabels()
+    val providers = mutableListOf<ConnectedProviderUi>()
+    val providerIds = mutableSetOf<ProviderId>()
+    ProviderId.entries.forEach { provider ->
+        val status = if (provider.requiresApiKey) vault.readApiKeyStatus(provider) else null
+        val isConnected = if (provider.requiresApiKey) status !is SecretReadStatus.Missing else vault.hasCustomBaseUrl(provider)
+        if (isConnected) {
+            providerIds.add(provider)
+            val isErr = status is SecretReadStatus.DecryptFailed
+            val subtitle = when {
+                isErr -> "Çözülemedi — yeniden girin"
+                !provider.requiresApiKey -> vault.getBaseUrl(provider).ifBlank { "Yerel" }
+                vault.hasCustomBaseUrl(provider) -> "Kayıtlı · Özel URL"
+                else -> "Kayıtlı"
+            }
+            providers.add(ConnectedProviderUi(provider, subtitle, isErr))
+        }
+    }
+    val ghStatus = vault.readGitHubTokenStatus()
+    val hasGitHub = ghStatus !is SecretReadStatus.Missing
+    val braveStatus = vault.readBraveKeyStatus()
+    val tavilyStatus = vault.readTavilyKeyStatus()
+    val hasWebSearch = braveStatus !is SecretReadStatus.Missing || tavilyStatus !is SecretReadStatus.Missing
+    val webErr = braveStatus is SecretReadStatus.DecryptFailed || tavilyStatus is SecretReadStatus.DecryptFailed
+    val webParts = buildList {
+        if (tavilyStatus is SecretReadStatus.Ok) add("Tavily")
+        if (braveStatus is SecretReadStatus.Ok) add("Brave")
+    }
+    val webSubtitle = when {
+        webErr -> "Çözülemedi — yeniden girin"
+        webParts.isNotEmpty() -> webParts.joinToString(" · ")
+        else -> "Kayıtlı"
+    }
+    return ApiScreenState(
+        loaded = true,
+        failedLabels = failedLabels,
+        connectedProviders = providers,
+        connectedProviderIds = providerIds,
+        hasGitHub = hasGitHub,
+        gitHubError = ghStatus is SecretReadStatus.DecryptFailed,
+        hasWebSearch = hasWebSearch,
+        webSearchStatus = webSubtitle,
+        webSearchError = webErr
+    )
 }
 
 @Composable
@@ -57,36 +126,16 @@ fun ApiScreen(
     onOpenDrawer: () -> Unit
 ) {
     val palette = LocalTitaniumPalette.current
-    val view = LocalView.current
     var refreshTick by remember { mutableIntStateOf(0) }
+    var state by remember { mutableStateOf(ApiScreenState()) }
     var showAddPicker by remember { mutableStateOf(false) }
     var activeEditor by remember { mutableStateOf<ApiEditorTarget?>(null) }
 
-    DisposableEffect(view) {
-        val window = (view.context as? Activity)?.window
-        val hadSecure = window != null && (window.attributes.flags and WindowManager.LayoutParams.FLAG_SECURE) != 0
-        if (window != null && !hadSecure) window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
-        onDispose {
-            if (window != null && !hadSecure) window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
-        }
-    }
+    SecureScreenEffect(enabled = true)
 
-    val failedLabels = remember(refreshTick) { vault.listDecryptFailureLabels() }
-    val connectedProviders = remember(refreshTick) {
-        ProviderId.entries.filter { provider ->
-            if (provider.requiresApiKey) {
-                vault.readApiKeyStatus(provider) !is SecretReadStatus.Missing
-            } else {
-                vault.hasCustomBaseUrl(provider)
-            }
-        }
+    LaunchedEffect(refreshTick) {
+        state = withContext(Dispatchers.IO) { loadApiScreenState(vault) }
     }
-    val hasGitHub = remember(refreshTick) { vault.readGitHubTokenStatus() !is SecretReadStatus.Missing }
-    val hasWebSearch = remember(refreshTick) {
-        vault.readBraveKeyStatus() !is SecretReadStatus.Missing ||
-            vault.readTavilyKeyStatus() !is SecretReadStatus.Missing
-    }
-    val hasAnyConnected = connectedProviders.isNotEmpty() || hasGitHub || hasWebSearch
 
     Column(
         modifier = Modifier
@@ -130,121 +179,104 @@ fun ApiScreen(
                 )
             }
 
-            if (failedLabels.isNotEmpty()) {
-                item(key = "keystore_decrypt_warning") {
-                    Text(
-                        text = "Şifre çözme uyarısı: ${failedLabels.joinToString(", ")} çözülemedi. İlgili satıra dokunup anahtarı yeniden kaydedin.",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = palette.errorText,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(palette.surfaceContainerHigh)
-                            .padding(12.dp)
-                    )
-                }
-            }
-
-            if (!hasAnyConnected) {
-                item(key = "empty_api_state") {
-                    Column(
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(top = 8.dp)
-                            .clip(RoundedCornerShape(18.dp))
-                            .background(palette.surfaceContainer)
-                            .padding(18.dp)
+            if (!state.loaded) {
+                item(key = "loading_state") {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.padding(vertical = 12.dp)
                     ) {
-                        Text(
-                            text = "Henüz bağlı API yok",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = palette.onBackground
-                        )
-                        Text(
-                            text = "Sağ üstteki + düğmesiyle OpenRouter, Gemini, Anthropic, OpenAI veya yerel Ollama ekleyebilirsiniz.",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = palette.onSurfaceVariant
-                        )
-                        Spacer(modifier = Modifier.height(2.dp))
-                        TitaniumTonalButton(
-                            label = "API Ekle",
-                            onClick = { showAddPicker = true },
-                            leading = {
-                                Icon(Icons.Rounded.Add, null, tint = palette.onBackground, modifier = Modifier.size(18.dp))
-                            }
-                        )
+                        CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                        Text("Anahtar durumu kontrol ediliyor...", style = MaterialTheme.typography.bodyMedium, color = palette.onSurfaceVariant)
                     }
                 }
             } else {
-                if (connectedProviders.isNotEmpty()) {
-                    item(key = "hdr_providers") {
+                if (state.failedLabels.isNotEmpty()) {
+                    item(key = "keystore_decrypt_warning") {
                         Text(
-                            text = "Bağlı Sağlayıcılar",
+                            text = "Şifre çözme uyarısı: ${state.failedLabels.joinToString(", ")} çözülemedi. İlgili satıra dokunup anahtarı yeniden kaydedin.",
                             style = MaterialTheme.typography.labelMedium,
-                            color = palette.onSurfaceVariant,
-                            modifier = Modifier.padding(top = 4.dp, start = 4.dp)
-                        )
-                    }
-                    items(connectedProviders, key = { it.name }) { provider ->
-                        val status = vault.readApiKeyStatus(provider)
-                        val isErr = status is SecretReadStatus.DecryptFailed
-                        val subtitle = when {
-                            isErr -> "Çözülemedi — yeniden girin"
-                            !provider.requiresApiKey -> vault.getBaseUrl(provider).ifBlank { "Yerel" }
-                            vault.hasCustomBaseUrl(provider) -> "Kayıtlı · Özel URL"
-                            else -> "Kayıtlı"
-                        }
-                        ConnectedApiRow(
-                            brand = resolveProviderBrand(provider),
-                            title = provider.displayName,
-                            statusText = subtitle,
-                            isError = isErr,
-                            onClick = { activeEditor = ApiEditorTarget.Provider(provider) }
+                            color = palette.errorText,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(palette.surfaceContainerHigh)
+                                .padding(12.dp)
                         )
                     }
                 }
 
-                if (hasGitHub || hasWebSearch) {
-                    item(key = "hdr_integrations") {
-                        Text(
-                            text = "Araç ve Arama Anahtarları",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = palette.onSurfaceVariant,
-                            modifier = Modifier.padding(top = 6.dp, start = 4.dp)
-                        )
-                    }
-                    if (hasWebSearch) {
-                        item(key = "row_web_search") {
-                            val braveErr = vault.readBraveKeyStatus() is SecretReadStatus.DecryptFailed
-                            val tavilyErr = vault.readTavilyKeyStatus() is SecretReadStatus.DecryptFailed
-                            val parts = buildList {
-                                if (vault.hasTavilyApiKey()) add("Tavily")
-                                if (vault.hasBraveApiKey()) add("Brave")
-                            }
-                            ConnectedApiRow(
-                                brand = BrandKey.TAVILY,
-                                title = "Web Arama API",
-                                statusText = when {
-                                    braveErr || tavilyErr -> "Çözülemedi — yeniden girin"
-                                    parts.isNotEmpty() -> parts.joinToString(" · ")
-                                    else -> "Kayıtlı"
-                                },
-                                isError = braveErr || tavilyErr,
-                                onClick = { activeEditor = ApiEditorTarget.WebSearch }
+                if (!state.hasAnyConnected) {
+                    item(key = "empty_api_state") {
+                        val cardShape = RoundedCornerShape(18.dp)
+                        Column(
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 8.dp)
+                                .clip(cardShape)
+                                .background(palette.surfaceContainer)
+                                .then(
+                                    if (!palette.isDark) Modifier.border(1.dp, palette.outlineVariant, cardShape)
+                                    else Modifier
+                                )
+                                .padding(18.dp)
+                        ) {
+                            Text("Henüz bağlı API yok", style = MaterialTheme.typography.titleMedium, color = palette.onBackground)
+                            Text(
+                                text = "Sağ üstteki + düğmesiyle OpenRouter, Gemini, Anthropic, OpenAI veya yerel Ollama ekleyebilirsiniz.",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = palette.onSurfaceVariant
+                            )
+                            Spacer(modifier = Modifier.height(2.dp))
+                            TitaniumTonalButton(
+                                label = "API Ekle",
+                                onClick = { showAddPicker = true },
+                                leading = { Icon(Icons.Rounded.Add, null, tint = palette.onBackground, modifier = Modifier.size(18.dp)) }
                             )
                         }
                     }
-                    if (hasGitHub) {
-                        item(key = "row_github") {
-                            val ghErr = vault.readGitHubTokenStatus() is SecretReadStatus.DecryptFailed
+                } else {
+                    if (state.connectedProviders.isNotEmpty()) {
+                        item(key = "hdr_providers") {
+                            Text("Bağlı Sağlayıcılar", style = MaterialTheme.typography.labelMedium, color = palette.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp, start = 4.dp))
+                        }
+                        items(state.connectedProviders, key = { it.provider.name }) { item ->
                             ConnectedApiRow(
-                                brand = BrandKey.GITHUB,
-                                title = "GitHub Repo Token",
-                                statusText = if (ghErr) "Çözülemedi — yeniden girin" else "Kayıtlı",
-                                isError = ghErr,
-                                onClick = { activeEditor = ApiEditorTarget.GitHub }
+                                brand = resolveProviderBrand(item.provider),
+                                title = item.provider.displayName,
+                                statusText = item.statusText,
+                                isError = item.isError,
+                                onClick = { activeEditor = ApiEditorTarget.Provider(item.provider) }
                             )
+                        }
+                    }
+
+                    if (state.hasGitHub || state.hasWebSearch) {
+                        item(key = "hdr_integrations") {
+                            Text("Araç ve Arama Anahtarları", style = MaterialTheme.typography.labelMedium, color = palette.onSurfaceVariant, modifier = Modifier.padding(top = 6.dp, start = 4.dp))
+                        }
+                        if (state.hasWebSearch) {
+                            item(key = "row_web_search") {
+                                ConnectedApiRow(
+                                    brand = BrandKey.TAVILY,
+                                    title = "Web Arama API",
+                                    statusText = state.webSearchStatus,
+                                    isError = state.webSearchError,
+                                    onClick = { activeEditor = ApiEditorTarget.WebSearch }
+                                )
+                            }
+                        }
+                        if (state.hasGitHub) {
+                            item(key = "row_github") {
+                                ConnectedApiRow(
+                                    brand = BrandKey.GITHUB,
+                                    title = "GitHub Repo Token",
+                                    statusText = if (state.gitHubError) "Çözülemedi — yeniden girin" else "Kayıtlı",
+                                    isError = state.gitHubError,
+                                    onClick = { activeEditor = ApiEditorTarget.GitHub }
+                                )
+                            }
                         }
                     }
                 }
@@ -254,7 +286,7 @@ fun ApiScreen(
 
     if (showAddPicker) {
         AddApiPickerSheet(
-            vault = vault,
+            state = state,
             onDismiss = { showAddPicker = false },
             onSelect = { target ->
                 showAddPicker = false
@@ -268,26 +300,17 @@ fun ApiScreen(
             provider = target.provider,
             vault = vault,
             onDismiss = { activeEditor = null },
-            onSaved = {
-                refreshTick++
-                activeEditor = null
-            }
+            onSaved = { refreshTick++; activeEditor = null }
         )
         ApiEditorTarget.GitHub -> GitHubConfigSheet(
             vault = vault,
             onDismiss = { activeEditor = null },
-            onSaved = {
-                refreshTick++
-                activeEditor = null
-            }
+            onSaved = { refreshTick++; activeEditor = null }
         )
         ApiEditorTarget.WebSearch -> WebSearchConfigSheet(
             vault = vault,
             onDismiss = { activeEditor = null },
-            onSaved = {
-                refreshTick++
-                activeEditor = null
-            }
+            onSaved = { refreshTick++; activeEditor = null }
         )
         null -> Unit
     }

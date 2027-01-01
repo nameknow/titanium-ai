@@ -175,7 +175,11 @@ private fun TitaniumApp(container: AppContainer) {
                             AppScreen.SETTINGS -> SettingsScreen(
                                 controller = container.chatController,
                                 settingsStore = container.settingsStore,
-                                onOpenDrawer = openDrawer
+                                onOpenDrawer = openDrawer,
+                                onReplayOnboarding = {
+                                    container.settingsStore.update { it.copy(onboardingDismissed = false) }
+                                    showOnboarding = true
+                                }
                             )
                         }
                     }

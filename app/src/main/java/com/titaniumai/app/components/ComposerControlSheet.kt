@@ -1,15 +1,13 @@
 package com.titaniumai.app.components
 
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -37,10 +35,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.titaniumai.app.data.AppSettings
+import com.titaniumai.app.data.DefaultCatalog
 import com.titaniumai.app.data.ModelSpec
 import com.titaniumai.app.data.ReasoningEffort
 import com.titaniumai.app.ui.LocalTitaniumPalette
@@ -66,7 +64,7 @@ fun ComposerControlSheet(
     var pickingModel by remember(initialPickingModel) { mutableStateOf(initialPickingModel) }
 
     val activeModel = remember(models, settings.activeModelId) {
-        com.titaniumai.app.data.DefaultCatalog.resolveModel(models, settings.activeModelId)
+        DefaultCatalog.resolveModel(models, settings.activeModelId)
     }
 
     ModalBottomSheet(
@@ -80,9 +78,7 @@ fun ComposerControlSheet(
             ModelPickerInsideSheet(
                 models = models,
                 activeModelKey = activeModel.uniqueKey,
-                onBack = {
-                    if (initialPickingModel) onDismiss() else pickingModel = false
-                },
+                onBack = { if (initialPickingModel) onDismiss() else pickingModel = false },
                 onSelect = {
                     onSelectModel(it)
                     if (initialPickingModel) onDismiss() else pickingModel = false
@@ -103,33 +99,27 @@ fun ComposerControlSheet(
                     AttachmentTile(
                         label = "Görsel",
                         icon = Icons.Outlined.Image,
-                        enabledVisual = activeModel.supportsVision,
+                        enabled = activeModel.supportsVision,
                         modifier = Modifier.weight(1f)
                     ) {
                         onDismiss()
-                        if (activeModel.supportsVision) {
-                            onPickImage()
-                        } else {
-                            onVisionUnsupported("${activeModel.displayName} görsel desteklemiyor. Vision destekli bir model seçin.")
-                        }
+                        if (activeModel.supportsVision) onPickImage()
+                        else onVisionUnsupported("${activeModel.displayName} görsel desteklemiyor.")
                     }
                     AttachmentTile(
                         label = "Kamera",
                         icon = Icons.Outlined.PhotoCamera,
-                        enabledVisual = activeModel.supportsVision,
+                        enabled = activeModel.supportsVision,
                         modifier = Modifier.weight(1f)
                     ) {
                         onDismiss()
-                        if (activeModel.supportsVision) {
-                            onTakePhoto()
-                        } else {
-                            onVisionUnsupported("${activeModel.displayName} görsel desteklemiyor. Vision destekli bir model seçin.")
-                        }
+                        if (activeModel.supportsVision) onTakePhoto()
+                        else onVisionUnsupported("${activeModel.displayName} görsel desteklemiyor.")
                     }
                     AttachmentTile(
                         label = "Dosya",
                         icon = Icons.Outlined.Description,
-                        enabledVisual = true,
+                        enabled = true,
                         modifier = Modifier.weight(1f)
                     ) {
                         onDismiss()
@@ -153,8 +143,9 @@ fun ComposerControlSheet(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier
                         .fillMaxWidth()
+                        .heightIn(min = 48.dp)
                         .clickable { pickingModel = true }
-                        .padding(vertical = 14.dp)
+                        .padding(vertical = 12.dp)
                 ) {
                     Icon(Icons.Outlined.Memory, null, tint = palette.onSurfaceVariant, modifier = Modifier.size(20.dp))
                     Spacer(modifier = Modifier.width(12.dp))
@@ -174,40 +165,19 @@ fun ComposerControlSheet(
 
                 HorizontalDivider(color = palette.outlineVariant)
 
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(vertical = 14.dp)
+                        .padding(vertical = 12.dp)
                 ) {
                     Text("Efor", style = MaterialTheme.typography.bodyLarge, color = palette.onBackground)
-                    Spacer(modifier = Modifier.width(12.dp))
-                    Row(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(999.dp))
-                            .border(1.dp, palette.outlineVariant, RoundedCornerShape(999.dp))
-                            .padding(3.dp),
-                        horizontalArrangement = Arrangement.spacedBy(2.dp)
-                    ) {
-                        ReasoningEffort.entries.forEach { effort ->
-                            val selected = settings.reasoningEffort == effort
-                            Box(
-                                contentAlignment = Alignment.Center,
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(999.dp))
-                                    .background(if (selected) palette.primaryAction else palette.surfaceContainer)
-                                    .clickable { onSelectEffort(effort) }
-                                    .padding(horizontal = 10.dp, vertical = 6.dp)
-                            ) {
-                                Text(
-                                    text = effort.label,
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = if (selected) palette.onPrimaryAction else palette.onSurfaceVariant
-                                )
-                            }
-                        }
-                    }
+                    TitaniumSegmentedRow(
+                        options = ReasoningEffort.entries,
+                        selected = settings.reasoningEffort,
+                        labelOf = { it.label },
+                        onSelect = onSelectEffort
+                    )
                 }
 
                 HorizontalDivider(color = palette.outlineVariant)

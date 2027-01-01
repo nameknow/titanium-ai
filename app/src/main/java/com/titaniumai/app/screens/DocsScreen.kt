@@ -1,6 +1,7 @@
 package com.titaniumai.app.screens
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -27,6 +28,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.unit.dp
+import com.titaniumai.app.BuildConfig
 import com.titaniumai.app.ui.LocalTitaniumPalette
 
 private data class DocSection(
@@ -37,49 +39,49 @@ private data class DocSection(
 
 private val TitaniumDocs = listOf(
     DocSection(
-        title = "Sohbet, Model Seçici & + Kontrol Paneli",
+        title = "Sohbet, Taslak İzolasyonu ve + Kontrol Paneli",
         summary = "Üst çubuktaki model hapı veya alt çubuktaki + düğmesiyle model, düşünme ve ekleri tek yerden yönetin.",
         bullets = listOf(
-            "Bileşik Model Seçimi (provider:id): OpenRouter, Gemini, Anthropic, OpenAI, DeepSeek, xAI, Groq, Mistral, Perplexity, Together, Fireworks, Ollama ve özel sağlayıcılarda aynı model kimlikleri çakışmadan seçilir.",
-            "Efor (Reasoning Effort): Kapalı, Düşük, Orta ve Yüksek seviyeleriyle akıl yürütme bütçesini belirler.",
-            "Taslak ve Güvenli Ek İşleme: Gönderilmemiş ekler geçici önbellekte tutulur; görseller 1536 px / %85 JPEG'e küçültülür, 40.000 karakter sınırı aşıldığında uyarı gösterilir ve Ayarlar'dan geçmişte gönderilecek görsel sayısı seçilebilir.",
-            "Vision Kontrolü: Görsel desteklemeyen bir model seçiliyken görsel ekleme/gönderme engellenir."
+            "Oturumlar Arası Taslak İzolasyonu: Her sohbet kendi taslak metin ve dosya eklerini bağımsız saklar; bir sohbete eklenen dosya başka sohbete taşınmaz.",
+            "Akıllı Kaydırma ve Boş Ekran: Geçmiş okurken otomatik kaydırma zorlamaz; anahtar yokken doğrudan API kurulumu, anahtar varken örnek istem çipleri sunulur.",
+            "Bileşik Model Seçimi ve Arama: Modeller ekranı ve + panelinde model adı, kimlik veya sağlayıcıya göre arama yapabilir, bağlam penceresi ve Vision/Akıl Yürütme etiketlerini görebilirsiniz.",
+            "Vision Kontrolü: Görsel desteklemeyen model seçiliyken Görsel ve Kamera kutuları devre dışı bırakılır."
+        )
+    ),
+    DocSection(
+        title = "Çekmece Yönetimi, Onaylı Silme ve Geri Alma",
+        summary = "Sohbet geçmişinizi güvenle düzenleyin; yıkıcı işlemler yanlışlıkla tek dokunuşla tetiklenmez.",
+        bullets = listOf(
+            "Sabitleme ve Yeniden Adlandırma: Sohbet satırındaki menüden veya uzun basarak sohbeti sabitleyebilir, yeniden adlandırabilir veya silebilirsiniz.",
+            "Onay ve 5 Saniye Geri Al: Sohbet silmede onay diyalogu açılır ve ardından 5 saniyelik Geri Al bildirimi gösterilir; mesaj, model, MCP ve Skill silme işlemleri de onaylıdır.",
+            "FTS5 Arama: Çekmecedeki arama alanı 250 ms debounce ve klavye uyumuyla çalışır, sonuç sayısını gösterir."
         )
     ),
     DocSection(
         title = "Anında İptal, Kesilme Koruması ve Bağlam Yönetimi",
         summary = "Durdur'a basıldığında ağ akışı anında kesilir; uzunluk veya bağlantı kesintilerinde tek dokunuşla devam edilir.",
         bullets = listOf(
-            "max_tokens veya ağ kesintisi durumunda biriken yanıt korunur ve altında Devam et aksiyonu sunulur.",
-            "Bağlam bütçesi dolduğunda eski mesajlar user/assistant sınırından sıkıştırılır, güvenilmeyen özet sistem prompt'undan ayrı aktarılır ve 'Önceki N mesaj özetlendi' olarak gösterilir.",
-            "Çok adımlı ajan turlarında tüm adımların toplam giriş/çıkış token sayısı hesaplanır."
+            "max_tokens veya ağ kesintisi durumunda biriken yanıt korunur ve altında 48dp erişilebilir Devam et / Yeniden dene düğmeleri sunulur.",
+            "Çok adımlı ajan turlarında tüm adımların toplam giriş/çıkış token sayısı hesaplanır.",
+            "Bağlam bütçesi dolduğunda eski mesajlar sıkıştırılır ve 'Önceki N mesaj özetlendi' bilgisi gösterilir."
         )
     ),
     DocSection(
-        title = "Tool-Calling: Web Araması (Brave/Tavily/DDG) & GitHub",
-        summary = "Modeller döngü korumalı çok adımlı ajan çekirdeğiyle (maks. 6 adım) web ve GitHub araçlarını çağırır.",
+        title = "MCP Güven Onayı, Otomatik Keşif ve Skills",
+        summary = "Harici araç çağrıları şeffaf özet, kaydırılabilir parametre önizlemesi ve çift kademeli güven onayıyla korunur.",
         bullets = listOf(
-            "API ekranından isteğe bağlı Brave Search veya Tavily API anahtarı ekleyebilir, Ayarlar'dan arama sağlayıcısını (Otomatik / Brave / Tavily / DuckDuckGo) seçebilirsiniz.",
-            "Sohbete https://github.com/kullanici/repo yapıştırdığınızda model github_repo_tree ve github_read_file ile depoyu inceler; özel repolar için şifreli GitHub PAT desteklenir.",
-            "Araştırılıyor... > satırında tıklanabilir kaynak URL'leri ve araç çalışma adımları özetlenir."
+            "Araç Onay Paneli: Sunucu ve araç adını sade dille açıklar; 'Bu sunucuya güven' seçeneği ikinci bir onay diyaloguyla korunur.",
+            "URL Doğrulama ve Otomatik Keşif: Özel MCP adreslerinde dış ağda yalnızca https:// kabul edilir; katalogdan eklenen sunucular otomatik keşfe geçer.",
+            "Skills Sekmesi: Uzun talimatlar 2 satırla özetlenir, karta dokununca tam metin açılır."
         )
     ),
     DocSection(
-        title = "MCP Güven Politikası, Oturum Önbelleği ve Skills",
-        summary = "Streamable HTTP MCP sunucuları sunucu bazlı güven politikası, oturum önbelleği ve 1 MB yanıt korumasıyla çalışır.",
+        title = "BYOK Güvenliği, Doğrulama ve Dışa Aktarma",
+        summary = "Tüm anahtarlar cihazda şifreli kalır; hassas ekranlarda ekran görüntüsü koruması aktiftir.",
         bullets = listOf(
-            "Her MCP sunucusunda 'Her zaman sor' (varsayılan) veya 'Güvenilen' modu doğrudan kart üzerinden değiştirilebilir; onay bekleyen araçlarda İzin ver / Bu sunucuya güven / Reddet seçenekleri sunulur.",
-            "initialize ve tools/list keşfi oturum boyunca önbelleklenir; değişiklik olduğunda sunucu kartından 'Araçları Yenile' ile güncellenebilir.",
-            "Skills sekmesinden İlk İlkeler, Eleştirel Analiz ve kendi özel talimatlarınızı yönetebilirsiniz."
-        )
-    ),
-    DocSection(
-        title = "BYOK Güvenliği, FTS5 Arama ve Dışa Aktarma",
-        summary = "Tüm anahtarlar cihazınızda şifreli kalır; API ekranı ekran görüntüsüne karşı korunur.",
-        bullets = listOf(
-            "API anahtarları, Brave/Tavily arama anahtarları, GitHub PAT ve MCP token'ları Android Keystore (AES-256-GCM) ile şifrelenir; API sayfası açıkken FLAG_SECURE etkindir.",
-            "Gemini API anahtarları URL yerine x-goog-api-key başlığıyla gönderilir; Ollama için ham LAN IP girildiğinde cleartext güvenlik uyarısı gösterilir.",
-            "Sol çekmecedeki arama çubuğu FTS5 ile tam metin arama yapar; sohbetler Markdown veya JSON olarak dışa aktarılabilir."
+            "API anahtarları, GitHub PAT, Brave/Tavily ve MCP token'ları Android Keystore (AES-256-GCM) ile arka planda (UI dışı thread) işlenir.",
+            "FLAG_SECURE koruması API ekranında, Kurulum Rehberinde ve MCP Bearer token düzenleyicileri açıkken etkindir.",
+            "GitHub PAT ve Brave/Tavily anahtarları API ekranından doğrudan test edilebilir; dışa aktarma yalnızca metin sohbetlerini ve ek dosya adlarını içerir."
         )
     )
 )
@@ -119,37 +121,34 @@ fun DocsScreen(onOpenDrawer: () -> Unit) {
         ) {
             item {
                 Text(
-                    text = "Titanium AI v3.1 Kullanım Rehberi",
+                    text = "Titanium AI v${BuildConfig.VERSION_NAME} Kullanım Rehberi",
                     style = MaterialTheme.typography.headlineSmall,
                     color = palette.onBackground
                 )
                 Spacer(modifier = Modifier.height(4.dp))
                 Text(
-                    text = "Ajan çekirdeği, MCP güven politikası ve oturum önbelleği, arama API'leri, bağlam ve güvenlik özeti.",
+                    text = "Taslak izolasyonu, onaylı yönetim, MCP güven politikası, arama API'leri ve güvenlik özeti.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = palette.onSurfaceVariant
                 )
             }
 
             items(TitaniumDocs, key = { it.title }) { section ->
+                val shape = RoundedCornerShape(16.dp)
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(16.dp))
+                        .clip(shape)
                         .background(palette.surfaceContainer)
+                        .then(
+                            if (!palette.isDark) Modifier.border(1.dp, palette.outlineVariant, shape)
+                            else Modifier
+                        )
                         .padding(16.dp)
                 ) {
-                    Text(
-                        text = section.title,
-                        style = MaterialTheme.typography.titleMedium,
-                        color = palette.onBackground
-                    )
+                    Text(section.title, style = MaterialTheme.typography.titleMedium, color = palette.onBackground)
                     Spacer(modifier = Modifier.height(4.dp))
-                    Text(
-                        text = section.summary,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = palette.onSurfaceVariant
-                    )
+                    Text(section.summary, style = MaterialTheme.typography.bodyMedium, color = palette.onSurfaceVariant)
                     Spacer(modifier = Modifier.height(8.dp))
                     section.bullets.forEach { bullet ->
                         Text(

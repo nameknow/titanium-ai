@@ -2,17 +2,19 @@ package com.titaniumai.app.screens
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -28,6 +30,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.titaniumai.app.components.BrandIcon
@@ -60,14 +63,15 @@ internal fun ProviderPillSelector(
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier
+                        .heightIn(min = 48.dp)
                         .clip(shape)
                         .background(if (active) palette.surfaceContainerHigh else palette.surfaceContainer)
                         .border(
                             width = 1.dp,
-                            color = if (active) palette.primaryAction else Color.Transparent,
+                            color = if (active) palette.primaryAction else if (!palette.isDark) palette.outlineVariant else Color.Transparent,
                             shape = shape
                         )
-                        .clickable { onSelect(provider) }
+                        .selectable(selected = active, role = Role.Tab) { onSelect(provider) }
                         .padding(horizontal = 12.dp, vertical = 9.dp)
                 ) {
                     BrandIcon(brand = resolveProviderBrand(provider), size = 16.dp)
@@ -94,8 +98,8 @@ internal fun AddCustomModelSheet(
     var modelId by remember { mutableStateOf("") }
     var displayName by remember { mutableStateOf("") }
     var provider by remember { mutableStateOf(ProviderId.OPENROUTER) }
-    var reasoning by remember { mutableStateOf(true) }
-    var vision by remember { mutableStateOf(true) }
+    var reasoning by remember { mutableStateOf(false) }
+    var vision by remember { mutableStateOf(false) }
 
     TitaniumSheetSurface(
         title = "Özel Model Ekle",
@@ -117,31 +121,14 @@ internal fun AddCustomModelSheet(
             placeholder = "ör. Qwen4 Max"
         )
 
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(14.dp))
-                .background(palette.surfaceContainerHigh)
-                .padding(horizontal = 14.dp, vertical = 6.dp)
-        ) {
-            Text("Akıl yürütme (Reasoning)", style = MaterialTheme.typography.bodyMedium, color = palette.onBackground)
-            Switch(checked = reasoning, onCheckedChange = { reasoning = it })
-        }
+        Text(
+            text = "Yetenekler varsayılan olarak kapalıdır; modelin gerçekten desteklediklerini açın.",
+            style = MaterialTheme.typography.labelMedium,
+            color = palette.onSurfaceVariant
+        )
 
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(14.dp))
-                .background(palette.surfaceContainerHigh)
-                .padding(horizontal = 14.dp, vertical = 6.dp)
-        ) {
-            Text("Görsel desteği (Vision)", style = MaterialTheme.typography.bodyMedium, color = palette.onBackground)
-            Switch(checked = vision, onCheckedChange = { vision = it })
-        }
+        SingleTargetToggleCard("Akıl yürütme (Reasoning)", reasoning) { reasoning = it }
+        SingleTargetToggleCard("Görsel desteği (Vision)", vision) { vision = it }
 
         TitaniumSheetActions(
             confirmLabel = "Ekle",
@@ -165,22 +152,46 @@ internal fun AddCustomModelSheet(
 }
 
 @Composable
+private fun SingleTargetToggleCard(
+    label: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit
+) {
+    val palette = LocalTitaniumPalette.current
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 48.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .background(palette.surfaceContainerHigh)
+            .toggleable(value = checked, role = Role.Switch, onValueChange = onCheckedChange)
+            .padding(horizontal = 14.dp, vertical = 6.dp)
+    ) {
+        Text(label, style = MaterialTheme.typography.bodyMedium, color = palette.onBackground)
+        Switch(checked = checked, onCheckedChange = null)
+    }
+}
+
+@Composable
 internal fun SyncProviderModelsSheet(
     controller: ChatController,
     onDismiss: () -> Unit,
-    onDone: (String) -> Unit
+    onSuccess: (String) -> Unit
 ) {
     val palette = LocalTitaniumPalette.current
     val scope = rememberCoroutineScope()
     var selected by remember { mutableStateOf(ProviderId.OPENROUTER) }
     var loading by remember { mutableStateOf(false) }
+    var errorMessage by remember { mutableStateOf<String?>(null) }
 
     TitaniumSheetSurface(
         title = "Canlı Modelleri Çek",
         subtitle = "Seçili sağlayıcının /models uç noktasından güncel modelleri ekler.",
         onDismiss = { if (!loading) onDismiss() }
     ) {
-        ProviderPillSelector(selected = selected, onSelect = { if (!loading) selected = it })
+        ProviderPillSelector(selected = selected, onSelect = { if (!loading) { selected = it; errorMessage = null } })
 
         if (loading) {
             Row(
@@ -193,18 +204,27 @@ internal fun SyncProviderModelsSheet(
             }
         }
 
+        if (!errorMessage.isNullOrBlank()) {
+            Text(
+                text = errorMessage.orEmpty(),
+                style = MaterialTheme.typography.labelMedium,
+                color = palette.errorText
+            )
+        }
+
         TitaniumSheetActions(
             confirmLabel = "Modelleri Çek",
             confirmEnabled = !loading,
             onCancel = { if (!loading) onDismiss() },
             onConfirm = {
                 loading = true
+                errorMessage = null
                 scope.launch {
                     val res = controller.syncProviderModels(selected)
                     loading = false
                     res.fold(
-                        onSuccess = { count -> onDone("${selected.displayName}: $count yeni model eklendi.") },
-                        onFailure = { err -> onDone("${selected.displayName} hatası: ${err.message ?: "Bilinmeyen hata"}") }
+                        onSuccess = { count -> onSuccess("${selected.displayName}: $count yeni model eklendi.") },
+                        onFailure = { err -> errorMessage = "${selected.displayName} hatası: ${err.message ?: "Bilinmeyen hata"}" }
                     )
                 }
             }

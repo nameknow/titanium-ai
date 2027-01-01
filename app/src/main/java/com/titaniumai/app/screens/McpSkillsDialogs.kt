@@ -10,6 +10,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.unit.dp
+import com.titaniumai.app.ai.McpUrlValidator
+import com.titaniumai.app.components.SecureScreenEffect
 import com.titaniumai.app.components.TitaniumSegmentedRow
 import com.titaniumai.app.components.TitaniumSheetActions
 import com.titaniumai.app.components.TitaniumSheetSurface
@@ -28,6 +30,13 @@ internal fun AddMcpDialog(
     var token by remember { mutableStateOf("") }
     var trustMode by remember { mutableStateOf(McpTrustMode.ASK_ALWAYS) }
 
+    SecureScreenEffect(enabled = true)
+
+    val urlError = remember(url) {
+        if (url.isBlank()) null else McpUrlValidator.validate(url)
+    }
+    val canSave = name.isNotBlank() && url.isNotBlank() && urlError == null
+
     TitaniumSheetSurface(
         title = "Özel MCP Sunucusu Ekle",
         subtitle = "Streamable HTTP JSON-RPC 2.0 uç noktasını bağlayın.",
@@ -43,7 +52,9 @@ internal fun AddMcpDialog(
             value = url,
             onValueChange = { url = it },
             label = "Endpoint URL",
-            placeholder = "https://mcp.example.com/mcp"
+            placeholder = "https://mcp.example.com/mcp",
+            supportingText = urlError,
+            isError = urlError != null
         )
         TitaniumTextField(
             value = token,
@@ -67,7 +78,7 @@ internal fun AddMcpDialog(
         }
         TitaniumSheetActions(
             confirmLabel = "Ekle",
-            confirmEnabled = name.isNotBlank() && url.isNotBlank(),
+            confirmEnabled = canSave,
             onCancel = onDismiss,
             onConfirm = { onSave(name.trim(), url.trim(), token.trim(), trustMode) }
         )

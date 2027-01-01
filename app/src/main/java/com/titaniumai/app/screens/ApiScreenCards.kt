@@ -1,11 +1,13 @@
 package com.titaniumai.app.screens
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -18,7 +20,9 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -34,6 +38,8 @@ import com.titaniumai.app.ai.ConnectionTestResult
 import com.titaniumai.app.ai.ModelDiscoveryClient
 import com.titaniumai.app.components.BrandIcon
 import com.titaniumai.app.components.BrandKey
+import com.titaniumai.app.components.ConfirmDestructiveDialog
+import com.titaniumai.app.components.LocalTitaniumFeedback
 import com.titaniumai.app.components.TitaniumSheetActions
 import com.titaniumai.app.components.TitaniumSheetSurface
 import com.titaniumai.app.components.TitaniumTextField
@@ -41,7 +47,9 @@ import com.titaniumai.app.components.TitaniumTonalButton
 import com.titaniumai.app.data.KeystoreVault
 import com.titaniumai.app.data.ProviderId
 import com.titaniumai.app.ui.LocalTitaniumPalette
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 private val ipv4HostRegex = Regex("""^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$""")
 
@@ -67,12 +75,18 @@ internal fun ConnectedApiRow(
     onClick: () -> Unit
 ) {
     val palette = LocalTitaniumPalette.current
+    val shape = RoundedCornerShape(14.dp)
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
+            .heightIn(min = 48.dp)
+            .clip(shape)
             .background(palette.surfaceContainer)
+            .then(
+                if (!palette.isDark) Modifier.border(1.dp, palette.outlineVariant, shape)
+                else Modifier
+            )
             .clickable(onClick = onClick)
             .padding(horizontal = 14.dp, vertical = 12.dp)
     ) {
@@ -111,31 +125,48 @@ internal fun ProviderConfigSheet(
     onSaved: () -> Unit
 ) {
     val palette = LocalTitaniumPalette.current
+    val feedback = LocalTitaniumFeedback.current
     val scope = rememberCoroutineScope()
-    var apiKey by remember(provider) { mutableStateOf(vault.getApiKey(provider)) }
-    var baseUrl by remember(provider) { mutableStateOf(vault.getBaseUrl(provider)) }
+    var apiKey by remember(provider) { mutableStateOf("") }
+    var baseUrl by remember(provider) { mutableStateOf(provider.defaultBaseUrl) }
+    var hasExisting by remember(provider) { mutableStateOf(false) }
     val showUrlDirectly = provider == ProviderId.OLLAMA || provider == ProviderId.CUSTOM
-    var showAdvanced by remember(provider) {
-        mutableStateOf(showUrlDirectly || vault.hasCustomBaseUrl(provider))
-    }
+    var showAdvanced by remember(provider) { mutableStateOf(showUrlDirectly) }
     var testing by remember(provider) { mutableStateOf(false) }
     var testResult by remember(provider) { mutableStateOf<ConnectionTestResult?>(null) }
+    var confirmRemove by remember(provider) { mutableStateOf(false) }
 
+    LaunchedEffect(provider) {
+        val (loadedKey, loadedUrl, customUrl) = withContext(Dispatchers.IO) {
+            Triple(vault.getApiKey(provider), vault.getBaseUrl(provider), vault.hasCustomBaseUrl(provider))
+        }
+        apiKey = loadedKey
+        baseUrl = loadedUrl
+        hasExisting = loadedKey.isNotBlank() || customUrl
+        if (customUrl) showAdvanced = true
+    }
+
+    val guide = OnboardingGuide.forProvider(provider)
     val successColor = if (palette.isDark) Color(0xFF81C784) else Color(0xFF2E7D32)
     val showLanWarning = provider == ProviderId.OLLAMA && isRawLanIpv4HttpUrl(baseUrl)
+    val canSave = if (provider.requiresApiKey) apiKey.isNotBlank() else baseUrl.isNotBlank()
 
     TitaniumSheetSurface(
         title = provider.displayName,
         subtitle = if (provider.requiresApiKey) {
-            "Anahtarı boş bırakıp kaydederseniz sağlayıcı kaldırılır."
+            "API anahtarınız Android Keystore ile şifrelenerek saklanır."
         } else {
             "Yerel sunucu adresini girin."
         },
         onDismiss = onDismiss
     ) {
+        if (guide != null) {
+            KeyLinkRow(label = guide.linkLabel, url = guide.keyUrl)
+        }
+
         TitaniumTextField(
             value = apiKey,
-            onValueChange = { apiKey = it },
+            onValueChange = { apiKey = it; testResult = null },
             label = if (provider.requiresApiKey) "API Anahtarı" else "API Anahtarı (İsteğe bağlı)",
             placeholder = provider.keyHint,
             isSecret = true
@@ -145,9 +176,10 @@ internal fun ProviderConfigSheet(
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier
+                    .heightIn(min = 48.dp)
                     .clip(RoundedCornerShape(10.dp))
                     .clickable { showAdvanced = !showAdvanced }
-                    .padding(vertical = 4.dp, horizontal = 2.dp)
+                    .padding(horizontal = 4.dp, vertical = 8.dp)
             ) {
                 Text(
                     text = "Gelişmiş (Özel Base URL)",
@@ -176,7 +208,7 @@ internal fun ProviderConfigSheet(
             }
             TitaniumTextField(
                 value = baseUrl,
-                onValueChange = { baseUrl = it },
+                onValueChange = { baseUrl = it; testResult = null },
                 label = "Base URL",
                 placeholder = if (provider == ProviderId.OLLAMA) "http://bilgisayar.local:11434/v1" else provider.defaultBaseUrl,
                 supportingText = ollamaNote,
@@ -194,7 +226,7 @@ internal fun ProviderConfigSheet(
 
         TitaniumTonalButton(
             label = if (testing) "Test ediliyor..." else "Bağlantıyı Test Et",
-            enabled = !testing,
+            enabled = !testing && canSave,
             onClick = {
                 testing = true
                 testResult = null
@@ -210,24 +242,57 @@ internal fun ProviderConfigSheet(
             },
             leading = if (testing) {
                 { CircularProgressIndicator(modifier = Modifier.size(15.dp), strokeWidth = 2.dp) }
-            } else {
-                null
-            },
+            } else null,
             modifier = Modifier.fillMaxWidth()
         )
 
+        if (hasExisting) {
+            TextButton(
+                onClick = { confirmRemove = true },
+                modifier = Modifier.heightIn(min = 48.dp)
+            ) {
+                Text("Bağlantıyı Kaldır", color = palette.errorText)
+            }
+        }
+
         TitaniumSheetActions(
             confirmLabel = "Kaydet",
+            confirmEnabled = canSave,
             onCancel = onDismiss,
             onConfirm = {
-                vault.saveApiKey(provider, apiKey)
-                val normalizedUrl = baseUrl.trim().trimEnd('/')
-                if (normalizedUrl.isBlank() || normalizedUrl == provider.defaultBaseUrl) {
-                    vault.saveBaseUrl(provider, "")
-                } else {
-                    vault.saveBaseUrl(provider, normalizedUrl)
+                scope.launch {
+                    withContext(Dispatchers.IO) {
+                        vault.saveApiKey(provider, apiKey)
+                        val normalizedUrl = baseUrl.trim().trimEnd('/')
+                        if (normalizedUrl.isBlank() || normalizedUrl == provider.defaultBaseUrl) {
+                            vault.saveBaseUrl(provider, "")
+                        } else {
+                            vault.saveBaseUrl(provider, normalizedUrl)
+                        }
+                    }
+                    feedback.showInfo("${provider.displayName} kaydedildi")
+                    onSaved()
                 }
-                onSaved()
+            }
+        )
+    }
+
+    if (confirmRemove) {
+        ConfirmDestructiveDialog(
+            title = "${provider.displayName} kaldırılsın mı?",
+            message = "Kayıtlı API anahtarı ve özel Base URL cihazdan silinecek.",
+            confirmLabel = "Kaldır",
+            onDismiss = { confirmRemove = false },
+            onConfirm = {
+                confirmRemove = false
+                scope.launch {
+                    withContext(Dispatchers.IO) {
+                        vault.saveApiKey(provider, "")
+                        vault.saveBaseUrl(provider, "")
+                    }
+                    feedback.showInfo("${provider.displayName} kaldırıldı", haptic = true)
+                    onSaved()
+                }
             }
         )
     }

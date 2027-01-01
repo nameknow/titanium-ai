@@ -1,6 +1,7 @@
 package com.titaniumai.app.components
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -15,6 +16,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
@@ -26,37 +28,54 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.titaniumai.app.data.ModelSpec
 import com.titaniumai.app.ui.LocalTitaniumPalette
 
+internal fun formatContextWindow(tokens: Int): String = when {
+    tokens >= 1_000_000 -> "${tokens / 1_000_000}M"
+    tokens >= 1_000 -> "${tokens / 1_000}K"
+    else -> "$tokens"
+}
+
 @Composable
 internal fun AttachmentTile(
     label: String,
     icon: ImageVector,
-    enabledVisual: Boolean = true,
+    enabled: Boolean = true,
     modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
     val palette = LocalTitaniumPalette.current
-    val contentTint = if (enabledVisual) palette.onBackground else palette.onSurfaceVariant.copy(alpha = 0.55f)
+    val contentTint = if (enabled) palette.onBackground else palette.onSurfaceVariant.copy(alpha = 0.45f)
+    val shape = RoundedCornerShape(16.dp)
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
         modifier = modifier
-            .clip(RoundedCornerShape(16.dp))
-            .background(palette.surfaceContainerHigh)
-            .clickable(onClick = onClick)
+            .heightIn(min = 48.dp)
+            .clip(shape)
+            .background(palette.surfaceContainerHigh.copy(alpha = if (enabled) 1f else 0.55f))
+            .then(
+                if (!palette.isDark) Modifier.border(1.dp, palette.outlineVariant, shape)
+                else Modifier
+            )
+            .clickable(enabled = enabled, onClick = onClick)
             .padding(vertical = 16.dp)
     ) {
         Icon(
             imageVector = icon,
-            contentDescription = label,
+            contentDescription = null,
             tint = contentTint,
             modifier = Modifier.size(22.dp)
         )
@@ -81,7 +100,8 @@ internal fun ToggleControlRow(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier
             .fillMaxWidth()
-            .clickable { onCheckedChange(!checked) }
+            .heightIn(min = 48.dp)
+            .toggleable(value = checked, role = Role.Switch, onValueChange = onCheckedChange)
             .padding(vertical = 8.dp)
     ) {
         Icon(
@@ -99,7 +119,7 @@ internal fun ToggleControlRow(
         )
         Switch(
             checked = checked,
-            onCheckedChange = onCheckedChange,
+            onCheckedChange = null,
             colors = SwitchDefaults.colors(
                 checkedThumbColor = palette.onPrimaryAction,
                 checkedTrackColor = palette.primaryAction,
@@ -119,6 +139,17 @@ internal fun ModelPickerInsideSheet(
     onSelect: (ModelSpec) -> Unit
 ) {
     val palette = LocalTitaniumPalette.current
+    var searchQuery by remember { mutableStateOf("") }
+    val filtered = remember(models, searchQuery) {
+        val q = searchQuery.trim().lowercase()
+        if (q.isEmpty()) models
+        else models.filter {
+            it.displayName.lowercase().contains(q) ||
+                it.id.lowercase().contains(q) ||
+                it.provider.displayName.lowercase().contains(q)
+        }
+    }
+
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -127,7 +158,7 @@ internal fun ModelPickerInsideSheet(
             .padding(bottom = 16.dp)
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = onBack) {
+            IconButton(onClick = onBack, modifier = Modifier.size(48.dp)) {
                 Icon(
                     imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
                     contentDescription = "Geri",
@@ -140,18 +171,41 @@ internal fun ModelPickerInsideSheet(
                 color = palette.onBackground
             )
         }
+        TitaniumTextField(
+            value = searchQuery,
+            onValueChange = { searchQuery = it },
+            label = "Model ara",
+            placeholder = "Ad, kimlik veya sağlayıcı...",
+            modifier = Modifier.padding(horizontal = 4.dp, vertical = 6.dp)
+        )
         LazyColumn(
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(max = 380.dp),
+                .heightIn(max = 360.dp),
             verticalArrangement = Arrangement.spacedBy(2.dp)
         ) {
-            items(models, key = { it.uniqueKey }) { model ->
+            if (filtered.isEmpty()) {
+                item(key = "empty") {
+                    Text(
+                        text = "Eşleşen model bulunamadı.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = palette.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 14.dp)
+                    )
+                }
+            }
+            items(filtered, key = { it.uniqueKey }) { model ->
                 val selected = model.uniqueKey == activeModelKey
+                val capabilities = buildList {
+                    add(formatContextWindow(model.contextWindow))
+                    if (model.supportsVision) add("Vision")
+                    if (model.supportsReasoning) add("Akıl Yürütme")
+                }.joinToString(" · ")
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier
                         .fillMaxWidth()
+                        .heightIn(min = 48.dp)
                         .clip(RoundedCornerShape(12.dp))
                         .background(if (selected) palette.surfaceContainerHigh else palette.surfaceContainer)
                         .clickable { onSelect(model) }
@@ -169,7 +223,8 @@ internal fun ModelPickerInsideSheet(
                                 style = MaterialTheme.typography.bodyLarge,
                                 color = palette.onBackground,
                                 maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false)
                             )
                             if (model.badge.isNotBlank()) {
                                 Text(
@@ -180,7 +235,7 @@ internal fun ModelPickerInsideSheet(
                             }
                         }
                         Text(
-                            text = "${model.provider.displayName} · ${model.id}",
+                            text = "${model.provider.displayName} · $capabilities",
                             style = MaterialTheme.typography.labelMedium,
                             color = palette.onSurfaceVariant,
                             maxLines = 1,

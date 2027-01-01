@@ -3,6 +3,7 @@ package com.titaniumai.app.data
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import com.titaniumai.app.BuildConfig
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
@@ -51,7 +52,7 @@ object ChatExporter {
     fun toJson(sessions: List<Pair<ChatSession, List<ChatMessage>>>): String {
         val root = buildJsonObject {
             put("app", "Titanium AI")
-            put("version", "3.1.0")
+            put("version", BuildConfig.VERSION_NAME)
             put("exportedAt", System.currentTimeMillis())
             put("sessions", buildJsonArray {
                 sessions.forEach { (session, messages) ->

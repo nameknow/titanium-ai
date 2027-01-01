@@ -44,7 +44,7 @@ object ModelDiscoveryClient {
                 success = true,
                 latencyMs = elapsed,
                 modelCount = models.size,
-                message = "Bağlantı başarılı (${elapsed} ms · ${models.size} model)"
+                message = "Yetkilendirme ve model listesi doğrulandı (${elapsed} ms · ${models.size} model)"
             )
         }.getOrElse { err ->
             val elapsed = (System.currentTimeMillis() - started).coerceAtLeast(1L)

@@ -1,6 +1,7 @@
 package com.titaniumai.app.screens
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -9,6 +10,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -39,10 +41,15 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.titaniumai.app.components.BrandIcon
+import com.titaniumai.app.components.ConfirmDestructiveDialog
+import com.titaniumai.app.components.LocalTitaniumFeedback
+import com.titaniumai.app.components.TitaniumTextField
+import com.titaniumai.app.components.formatContextWindow
 import com.titaniumai.app.components.resolveModelBrand
 import com.titaniumai.app.components.resolveProviderBrand
 import com.titaniumai.app.data.ChatController
 import com.titaniumai.app.data.DefaultCatalog
+import com.titaniumai.app.data.ModelSpec
 import com.titaniumai.app.data.SettingsStore
 import com.titaniumai.app.ui.LocalTitaniumPalette
 
@@ -53,16 +60,29 @@ fun ModelsScreen(
     onOpenDrawer: () -> Unit
 ) {
     val palette = LocalTitaniumPalette.current
+    val feedback = LocalTitaniumFeedback.current
     val settings by settingsStore.settings.collectAsState()
     val customModels by controller.customModels.collectAsState()
     val allModels = remember(customModels) { controller.allModels() }
     val activeModel = remember(allModels, settings.activeModelId) {
         DefaultCatalog.resolveModel(allModels, settings.activeModelId)
     }
-    val grouped = remember(allModels) { allModels.groupBy { it.provider } }
+
+    var searchQuery by remember { mutableStateOf("") }
     var showAddSheet by remember { mutableStateOf(false) }
     var showSyncSheet by remember { mutableStateOf(false) }
-    var syncNotice by remember { mutableStateOf<String?>(null) }
+    var deletingModel by remember { mutableStateOf<ModelSpec?>(null) }
+
+    val filtered = remember(allModels, searchQuery) {
+        val q = searchQuery.trim().lowercase()
+        if (q.isEmpty()) allModels
+        else allModels.filter {
+            it.displayName.lowercase().contains(q) ||
+                it.id.lowercase().contains(q) ||
+                it.provider.displayName.lowercase().contains(q)
+        }
+    }
+    val grouped = remember(filtered) { filtered.groupBy { it.provider } }
 
     Column(
         modifier = Modifier
@@ -96,25 +116,29 @@ fun ModelsScreen(
             }
         }
 
-        if (!syncNotice.isNullOrBlank()) {
-            Text(
-                text = syncNotice.orEmpty(),
-                style = MaterialTheme.typography.labelMedium,
-                color = palette.onSurfaceVariant,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 4.dp)
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(palette.surfaceContainerHigh)
-                    .padding(horizontal = 12.dp, vertical = 8.dp)
-            )
-        }
+        TitaniumTextField(
+            value = searchQuery,
+            onValueChange = { searchQuery = it },
+            label = "Model ara",
+            placeholder = "Ad, kimlik veya sağlayıcı...",
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
+        )
 
         LazyColumn(
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
             modifier = Modifier.fillMaxSize()
         ) {
+            if (grouped.isEmpty()) {
+                item(key = "no_models") {
+                    Text(
+                        text = "Aramayla eşleşen model bulunamadı.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = palette.onSurfaceVariant,
+                        modifier = Modifier.padding(top = 12.dp, start = 4.dp)
+                    )
+                }
+            }
             grouped.forEach { (provider, models) ->
                 item(key = "hdr_${provider.name}") {
                     Row(
@@ -132,12 +156,23 @@ fun ModelsScreen(
                 }
                 items(models, key = { it.uniqueKey }) { model ->
                     val isSelected = model.uniqueKey == activeModel.uniqueKey
+                    val shape = RoundedCornerShape(14.dp)
+                    val meta = buildList {
+                        add(formatContextWindow(model.contextWindow))
+                        if (model.supportsVision) add("Vision")
+                        if (model.supportsReasoning) add("Akıl Yürütme")
+                    }.joinToString(" · ")
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(14.dp))
+                            .heightIn(min = 48.dp)
+                            .clip(shape)
                             .background(if (isSelected) palette.surfaceContainerHigh else palette.surfaceContainer)
+                            .then(
+                                if (!palette.isDark) Modifier.border(1.dp, palette.outlineVariant, shape)
+                                else Modifier
+                            )
                             .clickable { settingsStore.update { it.copy(activeModelId = model.uniqueKey) } }
                             .padding(horizontal = 14.dp, vertical = 12.dp)
                     ) {
@@ -175,15 +210,22 @@ fun ModelsScreen(
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
+                            Text(
+                                text = meta,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = palette.onSurfaceVariant.copy(alpha = 0.85f),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
                         }
                         if (model.isCustom) {
                             IconButton(
-                                onClick = { controller.deleteCustomModel(model.provider, model.id) },
+                                onClick = { deletingModel = model },
                                 modifier = Modifier.size(48.dp)
                             ) {
                                 Icon(
                                     imageVector = Icons.Outlined.DeleteOutline,
-                                    contentDescription = "Sil",
+                                    contentDescription = "${model.displayName} sil",
                                     tint = palette.onSurfaceVariant,
                                     modifier = Modifier.size(18.dp)
                                 )
@@ -210,6 +252,7 @@ fun ModelsScreen(
                 controller.addCustomModel(model)
                 settingsStore.update { it.copy(activeModelId = model.uniqueKey) }
                 showAddSheet = false
+                feedback.showInfo("${model.displayName} eklendi")
             }
         )
     }
@@ -218,9 +261,23 @@ fun ModelsScreen(
         SyncProviderModelsSheet(
             controller = controller,
             onDismiss = { showSyncSheet = false },
-            onDone = { msg ->
-                syncNotice = msg
+            onSuccess = { msg ->
                 showSyncSheet = false
+                feedback.showInfo(msg)
+            }
+        )
+    }
+
+    deletingModel?.let { target ->
+        ConfirmDestructiveDialog(
+            title = "Özel model silinsin mi?",
+            message = "\"${target.displayName}\" kaldırılacak. Aktif modelse varsayılan bir modele geçilir.",
+            confirmLabel = "Sil",
+            onDismiss = { deletingModel = null },
+            onConfirm = {
+                deletingModel = null
+                controller.deleteCustomModel(target.provider, target.id)
+                feedback.showInfo("${target.displayName} silindi", haptic = true)
             }
         )
     }
