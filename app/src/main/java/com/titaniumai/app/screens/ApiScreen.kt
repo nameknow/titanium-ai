@@ -26,6 +26,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -36,105 +37,53 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.unit.dp
 import com.titaniumai.app.components.BrandKey
+import com.titaniumai.app.components.EditorialTabItem
 import com.titaniumai.app.components.SecureScreenEffect
+import com.titaniumai.app.components.TitaniumEditorialTabs
 import com.titaniumai.app.components.TitaniumTonalButton
+import com.titaniumai.app.components.resolveModelBrand
 import com.titaniumai.app.components.resolveProviderBrand
+import com.titaniumai.app.data.ChatController
 import com.titaniumai.app.data.KeystoreVault
-import com.titaniumai.app.data.ProviderId
-import com.titaniumai.app.data.SecretReadStatus
+import com.titaniumai.app.data.ModelApiBinding
 import com.titaniumai.app.ui.LocalTitaniumPalette
 import com.titaniumai.app.ui.titaniumCardBorder
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-internal sealed interface ApiEditorTarget {
-    data class Provider(val provider: ProviderId) : ApiEditorTarget
-    data object GitHub : ApiEditorTarget
-    data object WebSearch : ApiEditorTarget
-}
-
-internal data class ConnectedProviderUi(
-    val provider: ProviderId,
-    val statusText: String,
-    val isError: Boolean
-)
-
-internal data class ApiScreenState(
-    val loaded: Boolean = false,
-    val failedLabels: List<String> = emptyList(),
-    val connectedProviders: List<ConnectedProviderUi> = emptyList(),
-    val connectedProviderIds: Set<ProviderId> = emptySet(),
-    val hasGitHub: Boolean = false,
-    val gitHubError: Boolean = false,
-    val hasWebSearch: Boolean = false,
-    val webSearchStatus: String = "Kayıtlı",
-    val webSearchError: Boolean = false
-) {
-    val hasAnyConnected: Boolean get() = connectedProviders.isNotEmpty() || hasGitHub || hasWebSearch
-}
-
-private fun loadApiScreenState(vault: KeystoreVault): ApiScreenState {
-    val failedLabels = vault.listDecryptFailureLabels()
-    val providers = mutableListOf<ConnectedProviderUi>()
-    val providerIds = mutableSetOf<ProviderId>()
-    ProviderId.entries.forEach { provider ->
-        val status = if (provider.requiresApiKey) vault.readApiKeyStatus(provider) else null
-        val isConnected = if (provider.requiresApiKey) status !is SecretReadStatus.Missing else vault.hasCustomBaseUrl(provider)
-        if (isConnected) {
-            providerIds.add(provider)
-            val isErr = status is SecretReadStatus.DecryptFailed
-            val subtitle = when {
-                isErr -> "Çözülemedi — yeniden girin"
-                !provider.requiresApiKey -> vault.getBaseUrl(provider).ifBlank { "Yerel" }
-                vault.hasCustomBaseUrl(provider) -> "Kayıtlı · Özel URL"
-                else -> "Kayıtlı"
-            }
-            providers.add(ConnectedProviderUi(provider, subtitle, isErr))
-        }
-    }
-    val ghStatus = vault.readGitHubTokenStatus()
-    val hasGitHub = ghStatus !is SecretReadStatus.Missing
-    val braveStatus = vault.readBraveKeyStatus()
-    val tavilyStatus = vault.readTavilyKeyStatus()
-    val hasWebSearch = braveStatus !is SecretReadStatus.Missing || tavilyStatus !is SecretReadStatus.Missing
-    val webErr = braveStatus is SecretReadStatus.DecryptFailed || tavilyStatus is SecretReadStatus.DecryptFailed
-    val webParts = buildList {
-        if (tavilyStatus is SecretReadStatus.Ok) add("Tavily")
-        if (braveStatus is SecretReadStatus.Ok) add("Brave")
-    }
-    val webSubtitle = when {
-        webErr -> "Çözülemedi — yeniden girin"
-        webParts.isNotEmpty() -> webParts.joinToString(" · ")
-        else -> "Kayıtlı"
-    }
-    return ApiScreenState(
-        loaded = true,
-        failedLabels = failedLabels,
-        connectedProviders = providers,
-        connectedProviderIds = providerIds,
-        hasGitHub = hasGitHub,
-        gitHubError = ghStatus is SecretReadStatus.DecryptFailed,
-        hasWebSearch = hasWebSearch,
-        webSearchStatus = webSubtitle,
-        webSearchError = webErr
-    )
+private enum class ApiTab(val label: String) {
+    POOLS("Sağlayıcı Havuzları"),
+    MODEL_BINDINGS("Modele Özel API")
 }
 
 @Composable
 fun ApiScreen(
     vault: KeystoreVault,
+    controller: ChatController,
     onOpenDrawer: () -> Unit
 ) {
     val palette = LocalTitaniumPalette.current
+    val customModels by controller.customModels.collectAsState()
+    val allModels = remember(customModels) { controller.allModels() }
+    var activeTab by remember { mutableStateOf(ApiTab.POOLS) }
     var refreshTick by remember { mutableIntStateOf(0) }
     var state by remember { mutableStateOf(ApiScreenState()) }
     var showAddPicker by remember { mutableStateOf(false) }
     var activeEditor by remember { mutableStateOf<ApiEditorTarget?>(null) }
+    var editingBinding by remember { mutableStateOf<ModelApiBinding?>(null) }
+    var showNewBinding by remember { mutableStateOf(false) }
 
     SecureScreenEffect(enabled = true)
 
     LaunchedEffect(refreshTick) {
         state = withContext(Dispatchers.IO) { loadApiScreenState(vault) }
+    }
+
+    val tabs = remember(state.connectedProviders.size, state.bindings.size) {
+        listOf(
+            EditorialTabItem(ApiTab.POOLS, ApiTab.POOLS.label, state.connectedProviders.size),
+            EditorialTabItem(ApiTab.MODEL_BINDINGS, ApiTab.MODEL_BINDINGS.label, state.bindings.size)
+        )
     }
 
     Column(
@@ -161,20 +110,28 @@ fun ApiScreen(
                     .weight(1f)
                     .padding(horizontal = 10.dp)
             )
-            IconButton(onClick = { showAddPicker = true }, modifier = Modifier.size(48.dp)) {
-                Icon(Icons.Rounded.Add, contentDescription = "API Ekle", tint = palette.onBackground)
+            IconButton(
+                onClick = {
+                    if (activeTab == ApiTab.POOLS) showAddPicker = true
+                    else showNewBinding = true
+                },
+                modifier = Modifier.size(48.dp)
+            ) {
+                Icon(Icons.Rounded.Add, contentDescription = "Ekle", tint = palette.onBackground)
             }
         }
 
+        TitaniumEditorialTabs(items = tabs, selected = activeTab, onSelect = { activeTab = it })
+
         LazyColumn(
-            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
             modifier = Modifier.fillMaxSize()
         ) {
             item(key = "vault_note") {
                 Text(
                     text = "Anahtarlar cihazda Android Keystore (AES-256-GCM) ile şifrelenir. Ekran görüntüsü koruması etkindir.",
-                    style = MaterialTheme.typography.bodyMedium,
+                    style = MaterialTheme.typography.bodySmall,
                     color = palette.onSurfaceVariant
                 )
             }
@@ -188,6 +145,49 @@ fun ApiScreen(
                     ) {
                         CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
                         Text("Anahtar durumu kontrol ediliyor...", style = MaterialTheme.typography.bodyMedium, color = palette.onSurfaceVariant)
+                    }
+                }
+            } else if (activeTab == ApiTab.MODEL_BINDINGS) {
+                if (state.bindings.isEmpty()) {
+                    item(key = "empty_bindings") {
+                        val cardShape = RoundedCornerShape(18.dp)
+                        Column(
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(cardShape)
+                                .background(palette.surfaceContainer)
+                                .titaniumCardBorder(palette, cardShape)
+                                .padding(18.dp)
+                        ) {
+                            Text("Modele özel API yok", style = MaterialTheme.typography.titleMedium, color = palette.onBackground)
+                            Text(
+                                text = "Belirli bir model için farklı bir API anahtarı veya özel proxy Base URL tanımlayabilirsiniz.",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = palette.onSurfaceVariant
+                            )
+                            TitaniumTonalButton(
+                                label = "Modele Özel API Ekle",
+                                onClick = { showNewBinding = true },
+                                leading = { Icon(Icons.Rounded.Add, null, tint = palette.onBackground, modifier = Modifier.size(18.dp)) }
+                            )
+                        }
+                    }
+                } else {
+                    items(state.bindings, key = { it.modelUniqueKey }) { binding ->
+                        val model = allModels.firstOrNull { it.uniqueKey == binding.modelUniqueKey }
+                        val title = model?.displayName ?: binding.modelUniqueKey
+                        val sub = buildList {
+                            if (binding.label.isNotBlank()) add(binding.label)
+                            if (binding.customApiKey.isNotBlank()) add("Özel Anahtar")
+                            if (binding.customBaseUrl.isNotBlank()) add(binding.customBaseUrl)
+                        }.joinToString(" · ").ifBlank { "Özel API" }
+                        ConnectedApiRow(
+                            brand = model?.let { resolveModelBrand(it) } ?: BrandKey.GENERIC,
+                            title = title,
+                            statusText = sub,
+                            onClick = { editingBinding = binding }
+                        )
                     }
                 }
             } else {
@@ -205,7 +205,6 @@ fun ApiScreen(
                         )
                     }
                 }
-
                 if (!state.hasAnyConnected) {
                     item(key = "empty_api_state") {
                         val cardShape = RoundedCornerShape(18.dp)
@@ -213,7 +212,6 @@ fun ApiScreen(
                             verticalArrangement = Arrangement.spacedBy(10.dp),
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(top = 8.dp)
                                 .clip(cardShape)
                                 .background(palette.surfaceContainer)
                                 .titaniumCardBorder(palette, cardShape)
@@ -221,7 +219,7 @@ fun ApiScreen(
                         ) {
                             Text("Henüz bağlı API yok", style = MaterialTheme.typography.titleMedium, color = palette.onBackground)
                             Text(
-                                text = "Sağ üstteki + düğmesiyle OpenRouter, Gemini, Anthropic, OpenAI veya yerel Ollama ekleyebilirsiniz.",
+                                text = "Sağ üstteki + düğmesiyle OpenRouter, Gemini, Hugging Face, Cloudflare, Anthropic, OpenAI veya Ollama ekleyebilirsiniz.",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = palette.onSurfaceVariant
                             )
@@ -236,7 +234,7 @@ fun ApiScreen(
                 } else {
                     if (state.connectedProviders.isNotEmpty()) {
                         item(key = "hdr_providers") {
-                            Text("Bağlı Sağlayıcılar", style = MaterialTheme.typography.labelMedium, color = palette.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp, start = 4.dp))
+                            Text("Sağlayıcı Havuzları", style = MaterialTheme.typography.labelMedium, color = palette.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp, start = 4.dp))
                         }
                         items(state.connectedProviders, key = { it.provider.name }) { item ->
                             ConnectedApiRow(
@@ -248,7 +246,6 @@ fun ApiScreen(
                             )
                         }
                     }
-
                     if (state.hasGitHub || state.hasWebSearch) {
                         item(key = "hdr_integrations") {
                             Text("Araç ve Arama Anahtarları", style = MaterialTheme.typography.labelMedium, color = palette.onSurfaceVariant, modifier = Modifier.padding(top = 6.dp, start = 4.dp))
@@ -285,10 +282,17 @@ fun ApiScreen(
         AddApiPickerSheet(
             state = state,
             onDismiss = { showAddPicker = false },
-            onSelect = { target ->
-                showAddPicker = false
-                activeEditor = target
-            }
+            onSelect = { target -> showAddPicker = false; activeEditor = target }
+        )
+    }
+
+    if (showNewBinding || editingBinding != null) {
+        ModelApiBindingSheet(
+            models = allModels,
+            existing = editingBinding,
+            vault = vault,
+            onDismiss = { showNewBinding = false; editingBinding = null },
+            onSaved = { refreshTick++; showNewBinding = false; editingBinding = null }
         )
     }
 

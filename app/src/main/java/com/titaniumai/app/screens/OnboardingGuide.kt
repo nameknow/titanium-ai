@@ -59,6 +59,16 @@ internal object OnboardingGuide {
             keyUrl = "https://platform.openai.com/api-keys",
             linkLabel = "OpenAI Anahtar Al"
         )
+        ProviderId.HUGGINGFACE -> ProviderGuide(
+            description = "FLUX.1-schnell ve SDXL dahil açık kaynaklı görsel üretim modellerini çalıştırın.",
+            keyUrl = "https://huggingface.co/settings/tokens",
+            linkLabel = "Hugging Face Token Al"
+        )
+        ProviderId.CLOUDFLARE -> ProviderGuide(
+            description = "Cloudflare Workers AI günlük ücretsiz görsel üretim kotasıyla FLUX ve SDXL kullanın.",
+            keyUrl = "https://dash.cloudflare.com/profile/api-tokens",
+            linkLabel = "Cloudflare API Token Al"
+        )
         ProviderId.OLLAMA -> ProviderGuide(
             description = "Yerel kurulum için mDNS adresi (http://bilgisayar.local:11434/v1) veya HTTPS reverse proxy kullanın.",
             keyUrl = "https://ollama.com/download",
@@ -100,12 +110,12 @@ internal fun KeyLinkRow(
                 fontWeight = FontWeight.SemiBold,
                 textDecoration = TextDecoration.Underline
             ),
-            color = palette.onBackground
+            color = palette.accent
         )
         Icon(
             imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
             contentDescription = null,
-            tint = palette.onSurfaceVariant,
+            tint = palette.accent,
             modifier = Modifier.size(14.dp)
         )
     }

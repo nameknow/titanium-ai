@@ -36,6 +36,7 @@ import com.titaniumai.app.components.BrandIcon
 import com.titaniumai.app.components.BrandKey
 import com.titaniumai.app.components.ConfirmDestructiveDialog
 import com.titaniumai.app.components.LocalTitaniumFeedback
+import com.titaniumai.app.components.SecureScreenEffect
 import com.titaniumai.app.components.TitaniumSheetActions
 import com.titaniumai.app.components.TitaniumSheetSurface
 import com.titaniumai.app.components.TitaniumTextField
@@ -141,6 +142,7 @@ internal fun GitHubConfigSheet(
     onDismiss: () -> Unit,
     onSaved: () -> Unit
 ) {
+    SecureScreenEffect(enabled = true)
     val palette = LocalTitaniumPalette.current
     val feedback = LocalTitaniumFeedback.current
     val scope = rememberCoroutineScope()
@@ -230,6 +232,7 @@ internal fun WebSearchConfigSheet(
     onDismiss: () -> Unit,
     onSaved: () -> Unit
 ) {
+    SecureScreenEffect(enabled = true)
     val palette = LocalTitaniumPalette.current
     val feedback = LocalTitaniumFeedback.current
     val scope = rememberCoroutineScope()

@@ -16,6 +16,7 @@ import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -39,10 +40,12 @@ import com.titaniumai.app.components.BrandIcon
 import com.titaniumai.app.components.BrandKey
 import com.titaniumai.app.components.ConfirmDestructiveDialog
 import com.titaniumai.app.components.LocalTitaniumFeedback
+import com.titaniumai.app.components.SecureScreenEffect
 import com.titaniumai.app.components.TitaniumSheetActions
 import com.titaniumai.app.components.TitaniumSheetSurface
 import com.titaniumai.app.components.TitaniumTextField
 import com.titaniumai.app.components.TitaniumTonalButton
+import com.titaniumai.app.data.ApiKeyEntry
 import com.titaniumai.app.data.KeystoreVault
 import com.titaniumai.app.data.ProviderId
 import com.titaniumai.app.ui.LocalTitaniumPalette
@@ -121,11 +124,14 @@ internal fun ProviderConfigSheet(
     onDismiss: () -> Unit,
     onSaved: () -> Unit
 ) {
+    SecureScreenEffect(enabled = true)
     val palette = LocalTitaniumPalette.current
     val feedback = LocalTitaniumFeedback.current
     val scope = rememberCoroutineScope()
     var apiKey by remember(provider) { mutableStateOf("") }
     var baseUrl by remember(provider) { mutableStateOf(provider.defaultBaseUrl) }
+    var cfAccountId by remember(provider) { mutableStateOf("") }
+    var pool by remember(provider) { mutableStateOf<List<ApiKeyEntry>>(emptyList()) }
     var hasExisting by remember(provider) { mutableStateOf(false) }
     val showUrlDirectly = provider == ProviderId.OLLAMA || provider == ProviderId.CUSTOM
     var showAdvanced by remember(provider) { mutableStateOf(showUrlDirectly) }
@@ -134,40 +140,93 @@ internal fun ProviderConfigSheet(
     var confirmRemove by remember(provider) { mutableStateOf(false) }
 
     LaunchedEffect(provider) {
-        val (loadedKey, loadedUrl, customUrl) = withContext(Dispatchers.IO) {
-            Triple(vault.getApiKey(provider), vault.getBaseUrl(provider), vault.hasCustomBaseUrl(provider))
+        val loaded = withContext(Dispatchers.IO) {
+            val loadedPool = vault.getApiKeyPool(provider)
+            val key = vault.getApiKey(provider)
+            val url = vault.getBaseUrl(provider)
+            val customUrl = vault.hasCustomBaseUrl(provider)
+            val cfId = if (provider == ProviderId.CLOUDFLARE) vault.getCloudflareAccountId() else ""
+            listOf(loadedPool, key, url, customUrl, cfId)
         }
-        apiKey = loadedKey
-        baseUrl = loadedUrl
-        hasExisting = loadedKey.isNotBlank() || customUrl
+        @Suppress("UNCHECKED_CAST")
+        pool = loaded[0] as List<ApiKeyEntry>
+        apiKey = loaded[1] as String
+        baseUrl = loaded[2] as String
+        val customUrl = loaded[3] as Boolean
+        cfAccountId = loaded[4] as String
+        hasExisting = pool.isNotEmpty() || apiKey.isNotBlank() || customUrl
         if (customUrl) showAdvanced = true
     }
 
     val guide = OnboardingGuide.forProvider(provider)
     val successColor = if (palette.isDark) Color(0xFF81C784) else Color(0xFF2E7D32)
     val showLanWarning = provider == ProviderId.OLLAMA && isRawLanIpv4HttpUrl(baseUrl)
-    val canSave = if (provider.requiresApiKey) apiKey.isNotBlank() else baseUrl.isNotBlank()
+    val canSave = if (provider.requiresApiKey) apiKey.isNotBlank() || pool.isNotEmpty() else baseUrl.isNotBlank()
 
     TitaniumSheetSurface(
         title = provider.displayName,
         subtitle = if (provider.requiresApiKey) {
-            "API anahtarınız Android Keystore ile şifrelenerek saklanır."
+            "API anahtarları Android Keystore (AES-256-GCM) ile şifrelenir."
         } else {
             "Yerel sunucu adresini girin."
         },
         onDismiss = onDismiss
     ) {
-        if (guide != null) {
-            KeyLinkRow(label = guide.linkLabel, url = guide.keyUrl)
-        }
+        if (guide != null) KeyLinkRow(label = guide.linkLabel, url = guide.keyUrl)
 
         TitaniumTextField(
             value = apiKey,
             onValueChange = { apiKey = it; testResult = null },
-            label = if (provider.requiresApiKey) "API Anahtarı" else "API Anahtarı (İsteğe bağlı)",
+            label = if (provider.requiresApiKey) "Birincil API Anahtarı" else "API Anahtarı (İsteğe bağlı)",
             placeholder = provider.keyHint,
             isSecret = true
         )
+
+        if (provider == ProviderId.CLOUDFLARE) {
+            TitaniumTextField(
+                value = cfAccountId,
+                onValueChange = { cfAccountId = it },
+                label = "Cloudflare Account ID",
+                placeholder = "32 karakterlik hesap kimliği"
+            )
+        }
+
+        if (provider.requiresApiKey) {
+            HorizontalDivider(color = palette.outlineVariant)
+            ProviderKeyPoolSection(
+                provider = provider,
+                pool = pool,
+                onAddKey = { label, key ->
+                    scope.launch {
+                        pool = withContext(Dispatchers.IO) {
+                            vault.addApiKeyToPool(provider, label, key)
+                            vault.getApiKeyPool(provider)
+                        }
+                        if (apiKey.isBlank()) apiKey = key
+                        hasExisting = true
+                        feedback.showInfo("Anahtar havuza eklendi")
+                    }
+                },
+                onToggleKey = { keyId, enabled ->
+                    scope.launch {
+                        pool = withContext(Dispatchers.IO) {
+                            vault.toggleApiKeyInPool(provider, keyId, enabled)
+                            vault.getApiKeyPool(provider)
+                        }
+                    }
+                },
+                onRemoveKey = { keyId ->
+                    scope.launch {
+                        pool = withContext(Dispatchers.IO) {
+                            vault.removeApiKeyFromPool(provider, keyId)
+                            vault.getApiKeyPool(provider)
+                        }
+                        feedback.showInfo("Anahtar havuzdan kaldırıldı", haptic = true)
+                    }
+                }
+            )
+            HorizontalDivider(color = palette.outlineVariant)
+        }
 
         if (!showUrlDirectly) {
             Row(
@@ -178,11 +237,7 @@ internal fun ProviderConfigSheet(
                     .clickable { showAdvanced = !showAdvanced }
                     .padding(horizontal = 4.dp, vertical = 8.dp)
             ) {
-                Text(
-                    text = "Gelişmiş (Özel Base URL)",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = palette.onSurfaceVariant
-                )
+                Text("Gelişmiş (Özel Base URL)", style = MaterialTheme.typography.labelMedium, color = palette.onSurfaceVariant)
                 Spacer(modifier = Modifier.width(4.dp))
                 Icon(
                     imageVector = if (showAdvanced) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
@@ -196,13 +251,11 @@ internal fun ProviderConfigSheet(
         if (showAdvanced) {
             val ollamaNote = if (provider == ProviderId.OLLAMA) {
                 if (showLanWarning) {
-                    "Android cleartext politikası ham LAN IP (http://192.168.x.x) trafiğini engeller. http://bilgisayar.local:11434/v1 (mDNS) veya HTTPS reverse proxy kullanın."
+                    "Android cleartext politikası ham LAN IP (http://192.168.x.x) trafiğini engeller. http://bilgisayar.local:11434/v1 (mDNS) veya HTTPS kullanın."
                 } else {
                     "Örnek: http://bilgisayar.local:11434/v1 (mDNS) veya HTTPS adresiniz."
                 }
-            } else {
-                null
-            }
+            } else null
             TitaniumTextField(
                 value = baseUrl,
                 onValueChange = { baseUrl = it; testResult = null },
@@ -214,11 +267,7 @@ internal fun ProviderConfigSheet(
         }
 
         testResult?.let { res ->
-            Text(
-                text = res.message,
-                style = MaterialTheme.typography.labelMedium,
-                color = if (res.success) successColor else palette.errorText
-            )
+            Text(res.message, style = MaterialTheme.typography.labelMedium, color = if (res.success) successColor else palette.errorText)
         }
 
         TitaniumTonalButton(
@@ -231,24 +280,19 @@ internal fun ProviderConfigSheet(
                     testResult = ModelDiscoveryClient.testConnection(
                         vault = vault,
                         provider = provider,
-                        apiKeyOverride = apiKey,
+                        apiKeyOverride = apiKey.ifBlank { pool.firstOrNull { it.enabled }?.apiKey.orEmpty() },
                         baseUrlOverride = baseUrl
                     )
                     testing = false
                 }
             },
-            leading = if (testing) {
-                { CircularProgressIndicator(modifier = Modifier.size(15.dp), strokeWidth = 2.dp) }
-            } else null,
+            leading = if (testing) { { CircularProgressIndicator(modifier = Modifier.size(15.dp), strokeWidth = 2.dp) } } else null,
             modifier = Modifier.fillMaxWidth()
         )
 
         if (hasExisting) {
-            TextButton(
-                onClick = { confirmRemove = true },
-                modifier = Modifier.heightIn(min = 48.dp)
-            ) {
-                Text("Bağlantıyı Kaldır", color = palette.errorText)
+            TextButton(onClick = { confirmRemove = true }, modifier = Modifier.heightIn(min = 48.dp)) {
+                Text("Sağlayıcıyı Kaldır", color = palette.errorText)
             }
         }
 
@@ -259,7 +303,8 @@ internal fun ProviderConfigSheet(
             onConfirm = {
                 scope.launch {
                     withContext(Dispatchers.IO) {
-                        vault.saveApiKey(provider, apiKey)
+                        if (apiKey.isNotBlank()) vault.saveApiKey(provider, apiKey)
+                        if (provider == ProviderId.CLOUDFLARE) vault.saveCloudflareAccountId(cfAccountId)
                         val normalizedUrl = baseUrl.trim().trimEnd('/')
                         if (normalizedUrl.isBlank() || normalizedUrl == provider.defaultBaseUrl) {
                             vault.saveBaseUrl(provider, "")
@@ -277,15 +322,16 @@ internal fun ProviderConfigSheet(
     if (confirmRemove) {
         ConfirmDestructiveDialog(
             title = "${provider.displayName} kaldırılsın mı?",
-            message = "Kayıtlı API anahtarı ve özel Base URL cihazdan silinecek.",
+            message = "Kayıtlı tüm API anahtarları ve özel Base URL cihazdan silinecek.",
             confirmLabel = "Kaldır",
             onDismiss = { confirmRemove = false },
             onConfirm = {
                 confirmRemove = false
                 scope.launch {
                     withContext(Dispatchers.IO) {
-                        vault.saveApiKey(provider, "")
+                        vault.saveApiKeyPool(provider, emptyList())
                         vault.saveBaseUrl(provider, "")
+                        if (provider == ProviderId.CLOUDFLARE) vault.saveCloudflareAccountId("")
                     }
                     feedback.showInfo("${provider.displayName} kaldırıldı", haptic = true)
                     onSaved()
