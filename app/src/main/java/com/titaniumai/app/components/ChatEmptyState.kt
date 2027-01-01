@@ -1,0 +1,162 @@
+package com.titaniumai.app.components
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.Code
+import androidx.compose.material.icons.outlined.Description
+import androidx.compose.material.icons.outlined.Key
+import androidx.compose.material.icons.outlined.Lightbulb
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.titaniumai.app.ui.LocalTitaniumPalette
+
+private data class StarterPrompt(
+    val title: String,
+    val prompt: String,
+    val icon: ImageVector
+)
+
+private val StarterPrompts = listOf(
+    StarterPrompt(
+        title = "Kod inceleme",
+        prompt = "Aşağıdaki kodu güvenlik, performans ve okunabilirlik açısından incele:\n",
+        icon = Icons.Outlined.Code
+    ),
+    StarterPrompt(
+        title = "İlk ilkeler analizi",
+        prompt = "Bu problemi ilk ilkeler yöntemiyle temel gerçeklere indirge ve çözüm seçeneklerini karşılaştır:\n",
+        icon = Icons.Outlined.Lightbulb
+    ),
+    StarterPrompt(
+        title = "Metin özetleme",
+        prompt = "Aşağıdaki metni ana fikirler ve aksiyon maddeleri halinde kısa özetle:\n",
+        icon = Icons.Outlined.Description
+    ),
+    StarterPrompt(
+        title = "GitHub repo analizi",
+        prompt = "https://github.com/owner/repo deposunun mimarisini, güçlü yönlerini ve risklerini incele.",
+        icon = Icons.Outlined.AutoAwesome
+    )
+)
+
+@Composable
+fun ChatEmptyState(
+    hasAnyApiKey: Boolean,
+    onNavigateToApi: () -> Unit,
+    onSelectPrompt: (String) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val palette = LocalTitaniumPalette.current
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
+        modifier = modifier
+            .fillMaxWidth()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 24.dp, vertical = 20.dp)
+    ) {
+        TitaniumMark(size = 40.dp, tint = palette.onBackground)
+        Spacer(modifier = Modifier.height(14.dp))
+        Text(
+            text = "Nasıl yardımcı olabilirim?",
+            style = MaterialTheme.typography.titleLarge,
+            color = palette.onBackground,
+            textAlign = TextAlign.Center
+        )
+
+        if (!hasAnyApiKey) {
+            Spacer(modifier = Modifier.height(10.dp))
+            Text(
+                text = "Sohbete başlamak için bir AI sağlayıcısının API anahtarını ekleyin veya yerel Ollama adresini tanımlayın. Anahtarlarınız cihazda şifrelenir.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = palette.onSurfaceVariant,
+                textAlign = TextAlign.Center
+            )
+            Spacer(modifier = Modifier.height(18.dp))
+            Button(
+                onClick = onNavigateToApi,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = palette.primaryAction,
+                    contentColor = palette.onPrimaryAction
+                ),
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier.heightIn(min = 48.dp)
+            ) {
+                Icon(Icons.Outlined.Key, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(modifier = Modifier.width(8.dp))
+                Text("API Anahtarı Ekle")
+            }
+        } else {
+            Spacer(modifier = Modifier.height(18.dp))
+            val shape = RoundedCornerShape(14.dp)
+            Column(
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                StarterPrompts.forEach { starter ->
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .clip(shape)
+                            .background(palette.surfaceContainer)
+                            .then(
+                                if (!palette.isDark) Modifier.border(1.dp, palette.outlineVariant, shape)
+                                else Modifier
+                            )
+                            .semantics { role = Role.Button }
+                            .clickable { onSelectPrompt(starter.prompt) }
+                            .padding(horizontal = 14.dp, vertical = 12.dp)
+                    ) {
+                        Icon(
+                            imageVector = starter.icon,
+                            contentDescription = null,
+                            tint = palette.onSurfaceVariant,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Text(
+                            text = starter.title,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = palette.onBackground,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+            }
+        }
+    }
+}

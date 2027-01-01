@@ -85,9 +85,20 @@ object MarkdownParser {
                 out.add(MdBlock.Heading(1, trimmed.removePrefix("# ").trim()))
                 i++; continue
             }
-            if (trimmed.startsWith("> ")) {
-                out.add(MdBlock.Quote(trimmed.removePrefix("> ").trim()))
-                i++; continue
+            if (trimmed.startsWith("> ") || trimmed == ">") {
+                val quoteBuf = StringBuilder(trimmed.removePrefix(">").trim())
+                i++
+                while (i < lines.size) {
+                    val nextTrim = lines[i].trim()
+                    if (nextTrim.startsWith("> ") || nextTrim == ">") {
+                        quoteBuf.append('\n').append(nextTrim.removePrefix(">").trim())
+                        i++
+                    } else {
+                        break
+                    }
+                }
+                out.add(MdBlock.Quote(quoteBuf.toString()))
+                continue
             }
             val leadingSpaces = countLeadingSpaces(line)
             val indentLevel = (leadingSpaces / 2).coerceIn(0, 4)

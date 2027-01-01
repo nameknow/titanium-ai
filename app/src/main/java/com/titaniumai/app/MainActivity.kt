@@ -113,8 +113,20 @@ private fun TitaniumApp(container: AppContainer) {
                             currentScreen = AppScreen.CHAT
                             closeDrawer()
                         },
-                        onDeleteSession = { sessionId ->
-                            container.chatController.deleteSession(sessionId)
+                        onTogglePinSession = { sessionId ->
+                            container.chatController.togglePinSession(sessionId)
+                        },
+                        onRenameSession = { sessionId, newTitle ->
+                            container.chatController.renameSession(sessionId, newTitle)
+                        },
+                        onStageDeleteSession = { sessionId ->
+                            container.chatController.stageDeleteSession(sessionId)
+                        },
+                        onUndoDeleteSession = { sessionId ->
+                            container.chatController.undoDeleteSession(sessionId)
+                        },
+                        onCommitDeleteSession = { sessionId ->
+                            container.chatController.commitPendingDelete(sessionId)
                         }
                     )
                 }
@@ -140,7 +152,9 @@ private fun TitaniumApp(container: AppContainer) {
                             AppScreen.CHAT -> ChatScreen(
                                 controller = container.chatController,
                                 settingsStore = container.settingsStore,
-                                onOpenDrawer = openDrawer
+                                vault = container.vault,
+                                onOpenDrawer = openDrawer,
+                                onNavigateToApi = { currentScreen = AppScreen.API }
                             )
                             AppScreen.MODELS -> ModelsScreen(
                                 controller = container.chatController,

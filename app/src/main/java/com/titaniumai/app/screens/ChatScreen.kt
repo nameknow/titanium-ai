@@ -16,7 +16,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -36,6 +36,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -44,22 +45,28 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.titaniumai.app.components.AssistantFlowItem
 import com.titaniumai.app.components.ChatComposerBar
+import com.titaniumai.app.components.ChatEmptyState
 import com.titaniumai.app.components.ChatNoticeBanner
 import com.titaniumai.app.components.ChatTopHeaderBar
 import com.titaniumai.app.components.ComposerControlSheet
 import com.titaniumai.app.components.DraftAttachmentsStrip
-import com.titaniumai.app.components.TitaniumMark
 import com.titaniumai.app.components.ToolApprovalSheet
 import com.titaniumai.app.components.UserMessageBubble
-import com.titaniumai.app.data.AttachmentItem
 import com.titaniumai.app.data.AttachmentProcessResult
 import com.titaniumai.app.data.AttachmentProcessor
 import com.titaniumai.app.data.ChatController
+import com.titaniumai.app.data.ChatDraft
+import com.titaniumai.app.data.ChatDraftStore
 import com.titaniumai.app.data.DefaultCatalog
+import com.titaniumai.app.data.KeystoreVault
 import com.titaniumai.app.data.MessageRole
+import com.titaniumai.app.data.NoticeTone
 import com.titaniumai.app.data.SettingsStore
 import com.titaniumai.app.ui.LocalTitaniumPalette
 import kotlinx.coroutines.Dispatchers
@@ -70,14 +77,18 @@ import kotlinx.coroutines.withContext
 fun ChatScreen(
     controller: ChatController,
     settingsStore: SettingsStore,
-    onOpenDrawer: () -> Unit
+    vault: KeystoreVault,
+    onOpenDrawer: () -> Unit,
+    onNavigateToApi: () -> Unit
 ) {
     val palette = LocalTitaniumPalette.current
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val messages by controller.messages.collectAsState()
+    val activeSessionId by controller.activeSessionId.collectAsState()
+    val drafts by controller.drafts.collectAsState()
     val isGenerating by controller.isGenerating.collectAsState()
-    val notice by controller.notice.collectAsState()
+    val uiNotice by controller.uiNotice.collectAsState()
     val pendingApproval by controller.pendingToolApproval.collectAsState()
     val settings by settingsStore.settings.collectAsState()
     val customModels by controller.customModels.collectAsState()
@@ -86,10 +97,20 @@ fun ChatScreen(
         DefaultCatalog.resolveModel(allModels, settings.activeModelId)
     }
 
-    var inputText by remember { mutableStateOf("") }
-    var attachments by remember { mutableStateOf<List<AttachmentItem>>(emptyList()) }
+    val draft = drafts[ChatDraftStore.keyFor(activeSessionId)] ?: ChatDraft()
+    val inputText = draft.text
+    val attachments = draft.attachments
+
+    var hasAnyApiKey by remember { mutableStateOf(true) }
+    LaunchedEffect(activeSessionId, messages.isEmpty()) {
+        if (messages.isEmpty()) {
+            hasAnyApiKey = withContext(Dispatchers.IO) { vault.hasAnyApiKey() }
+        }
+    }
+
     var showControlSheet by remember { mutableStateOf(false) }
     var openSheetInModelPicker by remember { mutableStateOf(false) }
+    var pendingPickerSessionId by remember { mutableStateOf<String?>(null) }
 
     val listState = rememberLazyListState()
     val isNearBottom by remember {
@@ -104,10 +125,25 @@ fun ChatScreen(
             }
         }
     }
+    var lastSeenSessionId by remember { mutableStateOf<String?>(activeSessionId) }
+    var lastSeenCount by remember { mutableIntStateOf(messages.size) }
+    var lastSeenLastMsgId by remember { mutableStateOf<String?>(messages.lastOrNull()?.id) }
     val streamLength = messages.lastOrNull()?.let { it.content.length + it.thinking.length + it.searchTrace.length } ?: 0
 
-    LaunchedEffect(messages.size) {
-        if (messages.isNotEmpty()) listState.animateScrollToItem(messages.lastIndex)
+    LaunchedEffect(activeSessionId, messages.size, messages.lastOrNull()?.id) {
+        val lastMsg = messages.lastOrNull()
+        if (lastMsg != null && activeSessionId != null && lastMsg.sessionId != activeSessionId) return@LaunchedEffect
+        val sessionSwitched = activeSessionId != lastSeenSessionId
+        val isNewMessage = lastMsg?.id != lastSeenLastMsgId
+        val hasNewUserSend = !sessionSwitched && messages.size > lastSeenCount &&
+            messages.drop(lastSeenCount).any { it.role == MessageRole.USER }
+        if (lastMsg != null && (sessionSwitched || hasNewUserSend || (isNewMessage && isNearBottom))) {
+            if (sessionSwitched) listState.scrollToItem(messages.lastIndex, Int.MAX_VALUE)
+            else listState.animateScrollToItem(messages.lastIndex)
+        }
+        lastSeenSessionId = activeSessionId
+        lastSeenCount = messages.size
+        lastSeenLastMsgId = lastMsg?.id
     }
     LaunchedEffect(isGenerating, streamLength) {
         if (isGenerating && isNearBottom && !listState.isScrollInProgress && messages.isNotEmpty()) {
@@ -116,19 +152,21 @@ fun ChatScreen(
     }
 
     val imagePicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        val targetSession = pendingPickerSessionId
         if (uri != null) {
             scope.launch {
                 val res = withContext(Dispatchers.IO) {
                     AttachmentProcessor.processUri(context, uri, true, activeModel.supportsVision, activeModel.displayName)
                 }
                 when (res) {
-                    is AttachmentProcessResult.Success -> attachments = attachments + res.item
-                    is AttachmentProcessResult.Rejected -> controller.showNotice(res.reason)
+                    is AttachmentProcessResult.Success -> controller.addDraftAttachment(res.item, targetSession)
+                    is AttachmentProcessResult.Rejected -> controller.showNotice(res.reason, NoticeTone.ERROR)
                 }
             }
         }
     }
     val filePicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        val targetSession = pendingPickerSessionId
         if (uri != null) {
             scope.launch {
                 val res = withContext(Dispatchers.IO) {
@@ -136,25 +174,26 @@ fun ChatScreen(
                 }
                 when (res) {
                     is AttachmentProcessResult.Success -> {
-                        attachments = attachments + res.item
+                        controller.addDraftAttachment(res.item, targetSession)
                         if (res.item.wasTruncated) {
-                            controller.showNotice("${res.item.name}: İlk 40.000 karakter aktarıldı.")
+                            controller.showNotice("${res.item.name}: İlk 40.000 karakter aktarıldı.", NoticeTone.INFO)
                         }
                     }
-                    is AttachmentProcessResult.Rejected -> controller.showNotice(res.reason)
+                    is AttachmentProcessResult.Rejected -> controller.showNotice(res.reason, NoticeTone.ERROR)
                 }
             }
         }
     }
     val cameraLauncher = rememberLauncherForActivityResult(ActivityResultContracts.TakePicturePreview()) { bmp ->
+        val targetSession = pendingPickerSessionId
         if (bmp != null) {
             scope.launch {
                 val res = withContext(Dispatchers.IO) {
                     AttachmentProcessor.processCameraBitmap(context, bmp, activeModel.supportsVision, activeModel.displayName)
                 }
                 when (res) {
-                    is AttachmentProcessResult.Success -> attachments = attachments + res.item
-                    is AttachmentProcessResult.Rejected -> controller.showNotice(res.reason)
+                    is AttachmentProcessResult.Success -> controller.addDraftAttachment(res.item, targetSession)
+                    is AttachmentProcessResult.Rejected -> controller.showNotice(res.reason, NoticeTone.ERROR)
                 }
             }
         }
@@ -177,24 +216,17 @@ fun ChatScreen(
             onNewChat = { controller.startNewChat() }
         )
 
-        if (!notice.isNullOrBlank()) {
-            ChatNoticeBanner(notice = notice.orEmpty(), onDismiss = { controller.clearNotice() })
+        uiNotice?.takeIf { it.message.isNotBlank() }?.let { activeNotice ->
+            ChatNoticeBanner(notice = activeNotice, onDismiss = { controller.clearNotice() })
         }
 
         if (messages.isEmpty()) {
-            Box(
-                contentAlignment = Alignment.Center,
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth()
-                    .padding(horizontal = 32.dp)
-            ) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    TitaniumMark(size = 40.dp, tint = palette.onBackground)
-                    Spacer(modifier = Modifier.height(14.dp))
-                    Text("Nasıl yardımcı olabilirim?", style = MaterialTheme.typography.titleLarge, color = palette.onBackground)
-                }
-            }
+            ChatEmptyState(
+                hasAnyApiKey = hasAnyApiKey,
+                onNavigateToApi = onNavigateToApi,
+                onSelectPrompt = { prompt -> controller.updateDraftText(prompt) },
+                modifier = Modifier.weight(1f)
+            )
         } else {
             Box(
                 modifier = Modifier
@@ -239,9 +271,11 @@ fun ChatScreen(
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier
+                            .heightIn(min = 48.dp)
                             .clip(RoundedCornerShape(999.dp))
                             .background(palette.surfaceContainerHigh)
                             .border(1.dp, palette.outlineVariant, RoundedCornerShape(999.dp))
+                            .semantics { role = Role.Button }
                             .clickable {
                                 scope.launch {
                                     if (messages.isNotEmpty()) {
@@ -249,7 +283,7 @@ fun ChatScreen(
                                     }
                                 }
                             }
-                            .padding(horizontal = 12.dp, vertical = 8.dp)
+                            .padding(horizontal = 14.dp, vertical = 8.dp)
                     ) {
                         Icon(Icons.Rounded.KeyboardArrowDown, null, tint = palette.onBackground, modifier = Modifier.size(16.dp))
                         Spacer(modifier = Modifier.width(4.dp))
@@ -262,19 +296,13 @@ fun ChatScreen(
         if (attachments.isNotEmpty()) {
             DraftAttachmentsStrip(
                 attachments = attachments,
-                onRemove = { item ->
-                    attachments = attachments - item
-                    val path = item.filePath
-                    if (!path.isNullOrBlank()) {
-                        scope.launch(Dispatchers.IO) { AttachmentProcessor.deleteFiles(listOf(path)) }
-                    }
-                }
+                onRemove = { item -> controller.removeDraftAttachment(item) }
             )
         }
 
         ChatComposerBar(
             inputText = inputText,
-            onInputChange = { inputText = it },
+            onInputChange = { controller.updateDraftText(it) },
             canSend = inputText.isNotBlank() || attachments.isNotEmpty(),
             isGenerating = isGenerating,
             onOpenControls = {
@@ -287,13 +315,9 @@ fun ChatScreen(
                 } else {
                     val visionErr = AttachmentProcessor.validateVisionSupport(attachments, activeModel.supportsVision, activeModel.displayName)
                     if (visionErr != null) {
-                        controller.showNotice(visionErr)
+                        controller.showNotice(visionErr, NoticeTone.ERROR)
                     } else {
-                        val toSend = inputText
-                        val attached = attachments
-                        inputText = ""
-                        attachments = emptyList()
-                        controller.sendMessage(toSend, attached)
+                        controller.sendMessage(inputText, attachments)
                     }
                 }
             }
@@ -306,10 +330,10 @@ fun ChatScreen(
             models = allModels,
             initialPickingModel = openSheetInModelPicker,
             onDismiss = { showControlSheet = false },
-            onPickImage = { imagePicker.launch("image/*") },
-            onTakePhoto = { cameraLauncher.launch(null) },
-            onPickFile = { filePicker.launch("*/*") },
-            onVisionUnsupported = { controller.showNotice(it) },
+            onPickImage = { pendingPickerSessionId = activeSessionId; imagePicker.launch("image/*") },
+            onTakePhoto = { pendingPickerSessionId = activeSessionId; cameraLauncher.launch(null) },
+            onPickFile = { pendingPickerSessionId = activeSessionId; filePicker.launch("*/*") },
+            onVisionUnsupported = { controller.showNotice(it, NoticeTone.ERROR) },
             onSelectModel = { model -> settingsStore.update { it.copy(activeModelId = model.uniqueKey) } },
             onSelectEffort = { effort -> settingsStore.update { it.copy(reasoningEffort = effort) } },
             onToggleWebSearch = { enabled -> settingsStore.update { it.copy(webSearchEnabled = enabled) } },

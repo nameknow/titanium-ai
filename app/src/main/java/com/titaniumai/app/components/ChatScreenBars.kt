@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -18,6 +19,9 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.ErrorOutline
+import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.outlined.WarningAmber
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Menu
@@ -29,10 +33,17 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.titaniumai.app.data.AttachmentItem
 import com.titaniumai.app.data.ModelSpec
+import com.titaniumai.app.data.NoticeTone
+import com.titaniumai.app.data.UiNotice
 import com.titaniumai.app.ui.LocalTitaniumPalette
 
 @Composable
@@ -56,12 +67,17 @@ internal fun ChatTopHeaderBar(
         Row(
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier
+                .heightIn(min = 48.dp)
                 .widthIn(max = 228.dp)
                 .clip(RoundedCornerShape(999.dp))
                 .background(palette.surfaceContainer)
                 .border(1.dp, palette.outlineVariant, RoundedCornerShape(999.dp))
+                .semantics {
+                    role = Role.Button
+                    contentDescription = "Aktif model: ${activeModel.displayName}. Değiştirmek için dokunun"
+                }
                 .clickable(onClick = onOpenModelPicker)
-                .padding(start = 8.dp, end = 10.dp, top = 7.dp, bottom = 7.dp)
+                .padding(start = 10.dp, end = 10.dp, top = 7.dp, bottom = 7.dp)
         ) {
             BrandIcon(brand = resolveModelBrand(activeModel), size = 16.dp)
             Spacer(modifier = Modifier.width(8.dp))
@@ -74,7 +90,7 @@ internal fun ChatTopHeaderBar(
                 modifier = Modifier.weight(1f, fill = false)
             )
             Spacer(modifier = Modifier.width(2.dp))
-            Icon(Icons.Rounded.KeyboardArrowDown, "Model seç", tint = palette.onSurfaceVariant, modifier = Modifier.size(18.dp))
+            Icon(Icons.Rounded.KeyboardArrowDown, contentDescription = null, tint = palette.onSurfaceVariant, modifier = Modifier.size(18.dp))
         }
         IconButton(onClick = onNewChat, modifier = Modifier.size(48.dp)) {
             Icon(Icons.Outlined.Edit, contentDescription = "Yeni Sohbet", tint = palette.onBackground, modifier = Modifier.size(21.dp))
@@ -84,22 +100,50 @@ internal fun ChatTopHeaderBar(
 
 @Composable
 internal fun ChatNoticeBanner(
-    notice: String,
+    notice: UiNotice,
     onDismiss: () -> Unit
 ) {
     val palette = LocalTitaniumPalette.current
+    val warningColor = if (palette.isDark) Color(0xFFE6A23C) else Color(0xFFB45309)
+    val accentColor = when (notice.tone) {
+        NoticeTone.INFO -> palette.onBackground
+        NoticeTone.WARNING -> warningColor
+        NoticeTone.ERROR -> palette.errorText
+    }
+    val icon = when (notice.tone) {
+        NoticeTone.INFO -> Icons.Outlined.Info
+        NoticeTone.WARNING -> Icons.Outlined.WarningAmber
+        NoticeTone.ERROR -> Icons.Outlined.ErrorOutline
+    }
+    val shape = RoundedCornerShape(12.dp)
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 16.dp, vertical = 4.dp)
-            .clip(RoundedCornerShape(12.dp))
+            .clip(shape)
             .background(palette.surfaceContainerHigh)
-            .padding(start = 12.dp, end = 4.dp, top = 6.dp, bottom = 6.dp)
+            .then(
+                if (!palette.isDark) Modifier.border(1.dp, palette.outlineVariant, shape)
+                else Modifier
+            )
+            .padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp)
     ) {
-        Text(text = notice, style = MaterialTheme.typography.labelMedium, color = palette.errorText, modifier = Modifier.weight(1f))
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = accentColor,
+            modifier = Modifier.size(16.dp)
+        )
+        Spacer(modifier = Modifier.width(8.dp))
+        Text(
+            text = notice.message,
+            style = MaterialTheme.typography.labelMedium,
+            color = accentColor,
+            modifier = Modifier.weight(1f)
+        )
         IconButton(onClick = onDismiss, modifier = Modifier.size(48.dp)) {
-            Icon(Icons.Rounded.Close, contentDescription = "Uyarıyı kapat", tint = palette.onSurfaceVariant, modifier = Modifier.size(16.dp))
+            Icon(Icons.Rounded.Close, contentDescription = "Bildirimi kapat", tint = palette.onSurfaceVariant, modifier = Modifier.size(16.dp))
         }
     }
 }
@@ -110,6 +154,7 @@ internal fun DraftAttachmentsStrip(
     onRemove: (AttachmentItem) -> Unit
 ) {
     val palette = LocalTitaniumPalette.current
+    val shape = RoundedCornerShape(12.dp)
     LazyRow(
         contentPadding = PaddingValues(horizontal = 16.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -121,8 +166,12 @@ internal fun DraftAttachmentsStrip(
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier
-                    .clip(RoundedCornerShape(12.dp))
+                    .clip(shape)
                     .background(palette.surfaceContainerHigh)
+                    .then(
+                        if (!palette.isDark) Modifier.border(1.dp, palette.outlineVariant, shape)
+                        else Modifier
+                    )
                     .padding(start = 10.dp, end = 2.dp)
             ) {
                 Column(modifier = Modifier.padding(vertical = 4.dp)) {
