@@ -258,7 +258,7 @@ fun ModelsScreen(
                             Text(
                                 text = meta,
                                 style = MaterialTheme.typography.bodySmall,
-                                color = palette.onSurfaceVariant.copy(alpha = if (palette.isDark) 0.85f else 0.92f),
+                                color = palette.onSurfaceVariant.copy(alpha = if (palette.isDark) 0.85f else 1f),
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
