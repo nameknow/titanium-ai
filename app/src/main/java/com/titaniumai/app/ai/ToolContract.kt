@@ -33,11 +33,13 @@ data class ToolExecutionResult(
     val content: String,
     val summary: String,
     val sources: List<String> = emptyList(),
-    val isError: Boolean = false
+    val isError: Boolean = false,
+    val discoveredTools: List<AppTool> = emptyList()
 )
 
 interface AppTool {
     val definition: ToolDefinition
     val approvalMetadata: ToolApprovalMeta? get() = null
+    val isReadOnly: Boolean get() = false
     suspend fun execute(args: JsonObject): ToolExecutionResult
 }

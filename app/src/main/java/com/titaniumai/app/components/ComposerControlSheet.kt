@@ -15,7 +15,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Description
-import androidx.compose.material.icons.outlined.Extension
 import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.Memory
 import androidx.compose.material.icons.outlined.PhotoCamera
@@ -56,8 +55,7 @@ fun ComposerControlSheet(
     onVisionUnsupported: (String) -> Unit,
     onSelectModel: (ModelSpec) -> Unit,
     onSelectEffort: (ReasoningEffort) -> Unit,
-    onToggleWebSearch: (Boolean) -> Unit,
-    onToggleMcpSkills: (Boolean) -> Unit
+    onToggleWebSearch: (Boolean) -> Unit
 ) {
     val palette = LocalTitaniumPalette.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -210,7 +208,6 @@ fun ComposerControlSheet(
                 HorizontalDivider(color = palette.outlineVariant)
 
                 ToggleControlRow("Web Araması", Icons.Outlined.Public, settings.webSearchEnabled, onToggleWebSearch)
-                ToggleControlRow("MCP & Skills", Icons.Outlined.Extension, settings.mcpSkillsEnabled, onToggleMcpSkills)
             }
         }
     }

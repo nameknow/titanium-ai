@@ -18,9 +18,12 @@ data class UiNotice(
 
 data class ChatDraft(
     val text: String = "",
-    val attachments: List<AttachmentItem> = emptyList()
+    val attachments: List<AttachmentItem> = emptyList(),
+    val selectedMcpIds: List<String> = emptyList(),
+    val selectedSkillIds: List<String> = emptyList()
 ) {
-    fun isEmpty(): Boolean = text.isEmpty() && attachments.isEmpty()
+    fun isEmpty(): Boolean =
+        text.isEmpty() && attachments.isEmpty() && selectedMcpIds.isEmpty() && selectedSkillIds.isEmpty()
 }
 
 class ChatDraftStore(
@@ -42,8 +45,7 @@ class ChatDraftStore(
         _drafts.update { current ->
             val prev = current[key] ?: ChatDraft()
             val next = prev.copy(text = text)
-            if (next.isEmpty()) current - key
-            else current + (key to next)
+            if (next.isEmpty()) current - key else current + (key to next)
         }
     }
 
@@ -64,10 +66,34 @@ class ChatDraftStore(
             if (idx < 0) return@update current
             removedPath = prev.attachments[idx].filePath
             val updated = prev.attachments.toMutableList().apply { removeAt(idx) }
-            if (prev.text.isEmpty() && updated.isEmpty()) current - key
-            else current + (key to prev.copy(attachments = updated))
+            val next = prev.copy(attachments = updated)
+            if (next.isEmpty()) current - key else current + (key to next)
         }
         removedPath?.takeIf { it.isNotBlank() }?.let { deleteFiles(listOf(it)) }
+    }
+
+    fun addSelectedMcp(sessionId: String?, serverId: String) = updateSelection(sessionId) {
+        if (serverId in it.selectedMcpIds) it else it.copy(selectedMcpIds = it.selectedMcpIds + serverId)
+    }
+
+    fun removeSelectedMcp(sessionId: String?, serverId: String) = updateSelection(sessionId) {
+        it.copy(selectedMcpIds = it.selectedMcpIds - serverId)
+    }
+
+    fun addSelectedSkill(sessionId: String?, skillId: String) = updateSelection(sessionId) {
+        if (skillId in it.selectedSkillIds) it else it.copy(selectedSkillIds = it.selectedSkillIds + skillId)
+    }
+
+    fun removeSelectedSkill(sessionId: String?, skillId: String) = updateSelection(sessionId) {
+        it.copy(selectedSkillIds = it.selectedSkillIds - skillId)
+    }
+
+    private fun updateSelection(sessionId: String?, transform: (ChatDraft) -> ChatDraft) {
+        val key = keyFor(sessionId)
+        _drafts.update { current ->
+            val next = transform(current[key] ?: ChatDraft())
+            if (next.isEmpty()) current - key else current + (key to next)
+        }
     }
 
     fun clear(sessionId: String?, deleteDraftFiles: Boolean = false) {

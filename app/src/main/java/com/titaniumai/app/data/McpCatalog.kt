@@ -110,19 +110,19 @@ object DefaultSkillsCatalog {
             id = "skill_first_principles",
             name = "İlk İlkeler & Sıfırdan Fikir",
             instruction = "Bir fikri sıfırdan üretirken mevcut kalıpları kopyalama; problemi temel gerçeklere indirge, kısıtları ve kaldıraç noktalarını çıkar, somut mimari ve uygulanabilir yol haritası sun.",
-            enabled = true
+            enabled = false
         ),
         SkillItem(
             id = "skill_critical_premortem",
             name = "Eleştirel Analiz & Olasılık",
             instruction = "Övgü yapma. Fikri veya planı Pre-Mortem yöntemiyle test et: en olası 3 başarısızlık senaryosunu, gerçekleşme olasılığı aralığını, kör noktaları ve kararı tersine çevirecek eşikleri açıkça belirt.",
-            enabled = true
+            enabled = false
         ),
         SkillItem(
             id = "skill_github_critique",
             name = "GitHub Repo Mühendislik Eleştirisi",
             instruction = "İncelenen GitHub reposunda dosya yapısı, bağımlılık şişkinliği, güvenlik/hata yönetimi, performans darboğazları ve okunabilirlik açıklarını somut dosya adlarıyla eleştir ve öncelikli düzeltme planı ver.",
-            enabled = true
+            enabled = false
         ),
         SkillItem(
             id = "skill_deep_research",
@@ -134,7 +134,7 @@ object DefaultSkillsCatalog {
             id = "skill_concise",
             name = "Net ve Doğrudan",
             instruction = "Gereksiz giriş cümlesi ve dolgu kullanmadan doğrudan sonuca odaklan.",
-            enabled = true
+            enabled = false
         ),
         SkillItem(
             id = "skill_code",

@@ -2,35 +2,12 @@ package com.titaniumai.app.screens
 
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.KeyboardArrowDown
-import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -41,24 +18,20 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.role
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.unit.dp
+import com.titaniumai.app.ai.tools.SlashCommandParser
 import com.titaniumai.app.components.ApiKeyLoadState
-import com.titaniumai.app.components.AssistantFlowItem
 import com.titaniumai.app.components.ChatComposerBar
 import com.titaniumai.app.components.ChatEmptyState
+import com.titaniumai.app.components.ChatMessageList
 import com.titaniumai.app.components.ChatNoticeBanner
 import com.titaniumai.app.components.ChatTopHeaderBar
 import com.titaniumai.app.components.ComposerControlSheet
 import com.titaniumai.app.components.DraftAttachmentsStrip
+import com.titaniumai.app.components.SelectedSlashChipsStrip
+import com.titaniumai.app.components.SlashCommandBar
 import com.titaniumai.app.components.ToolApprovalSheet
-import com.titaniumai.app.components.UserMessageBubble
 import com.titaniumai.app.data.AttachmentProcessResult
 import com.titaniumai.app.data.AttachmentProcessor
 import com.titaniumai.app.data.ChatController
@@ -90,6 +63,8 @@ fun ChatScreen(
     val isGenerating by controller.isGenerating.collectAsState()
     val uiNotice by controller.uiNotice.collectAsState()
     val pendingApproval by controller.pendingToolApproval.collectAsState()
+    val mcpServers by controller.mcpServers.collectAsState()
+    val skills by controller.skills.collectAsState()
     val settings by settingsStore.settings.collectAsState()
     val customModels by controller.customModels.collectAsState()
     val allModels = remember(customModels) { controller.allModels() }
@@ -100,6 +75,11 @@ fun ChatScreen(
     val draft = drafts[ChatDraftStore.keyFor(activeSessionId)] ?: ChatDraft()
     val inputText = draft.text
     val attachments = draft.attachments
+    val enabledMcps = remember(mcpServers) { mcpServers.filter { it.enabled } }
+    val enabledSkills = remember(skills) { skills.filter { it.enabled } }
+    val selectedMcps = remember(enabledMcps, draft.selectedMcpIds) { enabledMcps.filter { it.id in draft.selectedMcpIds } }
+    val selectedSkills = remember(enabledSkills, draft.selectedSkillIds) { enabledSkills.filter { it.id in draft.selectedSkillIds } }
+    val activeSlashToken = remember(inputText) { SlashCommandParser.findActiveSlashToken(inputText) }
 
     var showControlSheet by remember { mutableStateOf(false) }
     var openSheetInModelPicker by remember { mutableStateOf(false) }
@@ -221,70 +201,48 @@ fun ChatScreen(
                 modifier = Modifier.weight(1f)
             )
         } else {
-            Box(
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth()
-            ) {
-                LazyColumn(
-                    state = listState,
-                    contentPadding = PaddingValues(horizontal = 18.dp, vertical = 14.dp),
-                    verticalArrangement = Arrangement.spacedBy(20.dp),
-                    modifier = Modifier.fillMaxSize()
-                ) {
-                    items(messages, key = { it.id }) { msg ->
-                        if (msg.role == MessageRole.USER) {
-                            UserMessageBubble(
-                                msg = msg,
-                                isGenerating = isGenerating,
-                                onEditAndResend = { edited -> controller.editAndResend(msg.id, edited) },
-                                onDelete = { controller.deleteMessage(msg.id) }
-                            )
-                        } else {
-                            AssistantFlowItem(
-                                msg = msg,
-                                isLast = msg.id == messages.lastOrNull()?.id,
-                                isGenerating = isGenerating,
-                                onRegenerate = { controller.regenerateLast() },
-                                onContinue = { controller.continueInterrupted(msg.id) },
-                                onDelete = { controller.deleteMessage(msg.id) }
-                            )
-                        }
+            ChatMessageList(
+                messages = messages,
+                listState = listState,
+                isGenerating = isGenerating,
+                isNearBottom = isNearBottom,
+                onScrollToBottom = {
+                    scope.launch {
+                        if (messages.isNotEmpty()) listState.animateScrollToItem(messages.lastIndex, Int.MAX_VALUE)
                     }
-                }
-
-                androidx.compose.animation.AnimatedVisibility(
-                    visible = !isNearBottom && messages.isNotEmpty(),
-                    enter = fadeIn(),
-                    exit = fadeOut(),
-                    modifier = Modifier
-                        .align(Alignment.BottomEnd)
-                        .padding(end = 16.dp, bottom = 12.dp)
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier
-                            .heightIn(min = 48.dp)
-                            .clip(RoundedCornerShape(999.dp))
-                            .background(palette.surfaceContainerHigh)
-                            .border(1.dp, palette.outlineVariant, RoundedCornerShape(999.dp))
-                            .semantics { role = Role.Button }
-                            .clickable {
-                                scope.launch {
-                                    if (messages.isNotEmpty()) {
-                                        listState.animateScrollToItem(messages.lastIndex, Int.MAX_VALUE)
-                                    }
-                                }
-                            }
-                            .padding(horizontal = 14.dp, vertical = 8.dp)
-                    ) {
-                        Icon(Icons.Rounded.KeyboardArrowDown, null, tint = palette.onBackground, modifier = Modifier.size(16.dp))
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text("En alta in", style = MaterialTheme.typography.labelMedium, color = palette.onBackground)
-                    }
-                }
-            }
+                },
+                onEditAndResend = { id, edited -> controller.editAndResend(id, edited) },
+                onRegenerate = { controller.regenerateLast() },
+                onContinue = { id -> controller.continueInterrupted(id) },
+                onDeleteMessage = { id -> controller.deleteMessage(id) },
+                modifier = Modifier.weight(1f)
+            )
         }
+
+        if (activeSlashToken != null && !isGenerating) {
+            SlashCommandBar(
+                query = activeSlashToken.query,
+                enabledMcps = enabledMcps,
+                enabledSkills = enabledSkills,
+                selectedMcpIds = draft.selectedMcpIds,
+                selectedSkillIds = draft.selectedSkillIds,
+                onSelectMcp = { server ->
+                    controller.updateDraftText(SlashCommandParser.removeSlashToken(inputText, activeSlashToken))
+                    controller.selectDraftMcp(server.id)
+                },
+                onSelectSkill = { skill ->
+                    controller.updateDraftText(SlashCommandParser.removeSlashToken(inputText, activeSlashToken))
+                    controller.selectDraftSkill(skill.id)
+                }
+            )
+        }
+
+        SelectedSlashChipsStrip(
+            selectedMcps = selectedMcps,
+            selectedSkills = selectedSkills,
+            onRemoveMcp = { controller.removeDraftMcp(it) },
+            onRemoveSkill = { controller.removeDraftSkill(it) }
+        )
 
         if (attachments.isNotEmpty()) {
             DraftAttachmentsStrip(
@@ -310,7 +268,7 @@ fun ChatScreen(
                     if (visionErr != null) {
                         controller.showNotice(visionErr, NoticeTone.ERROR)
                     } else {
-                        controller.sendMessage(inputText, attachments)
+                        controller.sendMessage(inputText, attachments, draft.selectedMcpIds, draft.selectedSkillIds)
                     }
                 }
             }
@@ -329,8 +287,7 @@ fun ChatScreen(
             onVisionUnsupported = { controller.showNotice(it, NoticeTone.ERROR) },
             onSelectModel = { model -> settingsStore.update { it.copy(activeModelId = model.uniqueKey) } },
             onSelectEffort = { effort -> settingsStore.update { it.copy(reasoningEffort = effort) } },
-            onToggleWebSearch = { enabled -> settingsStore.update { it.copy(webSearchEnabled = enabled) } },
-            onToggleMcpSkills = { enabled -> settingsStore.update { it.copy(mcpSkillsEnabled = enabled) } }
+            onToggleWebSearch = { enabled -> settingsStore.update { it.copy(webSearchEnabled = enabled) } }
         )
     }
 

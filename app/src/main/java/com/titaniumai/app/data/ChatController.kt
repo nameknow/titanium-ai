@@ -76,9 +76,12 @@ class ChatController(
 
     fun draftFor(sessionId: String?): ChatDraft = draftStore.draftFor(sessionId)
     fun updateDraftText(text: String) = draftStore.updateText(_activeSessionId.value, text)
-    fun addDraftAttachment(item: AttachmentItem, targetSessionId: String? = _activeSessionId.value) =
-        draftStore.addAttachment(targetSessionId, item)
+    fun addDraftAttachment(item: AttachmentItem, targetSessionId: String? = _activeSessionId.value) = draftStore.addAttachment(targetSessionId, item)
     fun removeDraftAttachment(item: AttachmentItem) = draftStore.removeAttachment(_activeSessionId.value, item)
+    fun selectDraftMcp(serverId: String) = draftStore.addSelectedMcp(_activeSessionId.value, serverId)
+    fun removeDraftMcp(serverId: String) = draftStore.removeSelectedMcp(_activeSessionId.value, serverId)
+    fun selectDraftSkill(skillId: String) = draftStore.addSelectedSkill(_activeSessionId.value, skillId)
+    fun removeDraftSkill(skillId: String) = draftStore.removeSelectedSkill(_activeSessionId.value, skillId)
 
     fun refreshAll(runOrphanCleanup: Boolean = false) {
         scope.launch {
@@ -168,8 +171,13 @@ class ChatController(
         if (decision == ToolApprovalDecision.TRUST_SERVER && req != null) catalog.trustMcpServer(req.serverId)
     }
 
-    fun sendMessage(prompt: String, attachments: List<AttachmentItem>) {
-        launchSendMessage(prompt, attachments, emptyList(), replaceFromCreatedAt = null, clearDraftKey = _activeSessionId.value)
+    fun sendMessage(
+        prompt: String,
+        attachments: List<AttachmentItem>,
+        selectedMcpIds: List<String> = emptyList(),
+        selectedSkillIds: List<String> = emptyList()
+    ) {
+        launchSendMessage(prompt, attachments, emptyList(), replaceFromCreatedAt = null, clearDraftKey = _activeSessionId.value, selectedMcpIds = selectedMcpIds, selectedSkillIds = selectedSkillIds)
     }
 
     private fun launchSendMessage(
@@ -178,7 +186,9 @@ class ChatController(
         storedToHydrate: List<StoredAttachment>,
         replaceFromCreatedAt: Long?,
         clearDraftKey: String? = null,
-        shouldClearDraft: Boolean = replaceFromCreatedAt == null
+        shouldClearDraft: Boolean = replaceFromCreatedAt == null,
+        selectedMcpIds: List<String> = emptyList(),
+        selectedSkillIds: List<String> = emptyList()
     ) {
         val cleanText = prompt.trim()
         if (cleanText.isEmpty() && attachments.isEmpty() && storedToHydrate.isEmpty()) return
@@ -212,7 +222,7 @@ class ChatController(
         val namesList = if (attachments.isNotEmpty()) attachments.map { it.name } else storedToHydrate.map { it.name }
         val userMsg = ChatMessage(sessionId = sessionId, role = MessageRole.USER, content = cleanText.ifBlank { "Ekli içerikleri incele." }, attachmentNames = namesList, attachments = initialStored, createdAt = nowMs)
         val detectedRepo = repoInspector.detectRepoRef(cleanText)
-        val activeMcps = if (settings.mcpSkillsEnabled) mcpServers.value.filter { it.enabled } else emptyList()
+        val activeMcps = mcpServers.value.filter { it.enabled }
         val assistantMsg = ChatMessage(sessionId = sessionId, role = MessageRole.ASSISTANT, content = "", activePhase = ProcessPhase.RESPONDING, modelName = model.displayName, createdAt = nowMs + 1)
         val baseHistory = _messages.value
         _messages.value = baseHistory + userMsg + assistantMsg
@@ -234,7 +244,7 @@ class ChatController(
                 model = model, settings = settings, activeSkills = skills.value.filter { it.enabled }, activeMcpServers = activeMcps,
                 historyForModel = baseHistory + persistedUser, targetAssistant = assistantMsg,
                 preloadedAttachments = if (preloadedForUser.isEmpty()) emptyMap() else mapOf(persistedUser.id to preloadedForUser),
-                detectedRepo = detectedRepo, isContinuation = false,
+                detectedRepo = detectedRepo, isContinuation = false, explicitMcpIds = selectedMcpIds, explicitSkillIds = selectedSkillIds,
                 onUpdate = { snap -> scope.launch { updateMessageInList(snap) } },
                 onDiscard = { msgId -> scope.launch { removeMessageFromList(msgId) } },
                 onNotice = { msg -> scope.launch { showNotice(msg, NoticeTone.INFO) } },
@@ -254,7 +264,7 @@ class ChatController(
         val detectedRepo = preceding.asReversed().firstNotNullOfOrNull { if (it.role == MessageRole.USER) repoInspector.detectRepoRef(it.content) else null }
         val lastUser = preceding.lastOrNull { it.role == MessageRole.USER }
         val settings = settingsStore.settings.value
-        val activeMcps = if (settings.mcpSkillsEnabled) mcpServers.value.filter { it.enabled } else emptyList()
+        val activeMcps = mcpServers.value.filter { it.enabled }
         val resuming = partialMsg.copy(activePhase = ProcessPhase.RESPONDING, isInterrupted = false, isTruncated = false, isError = false, errorMessage = "")
         updateMessageInList(resuming)
         val promptText = if (partialMsg.isTruncated) "Önceki yanıt maksimum uzunluk sınırına ulaştığı için kesildi. Tekrar etmeden kaldığın yerden doğrudan devam et."

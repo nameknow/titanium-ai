@@ -40,6 +40,8 @@ internal class ChatTurnExecutor(
         preloadedAttachments: Map<String, List<AttachmentItem>>,
         detectedRepo: Pair<String, String>?,
         isContinuation: Boolean,
+        explicitMcpIds: List<String> = emptyList(),
+        explicitSkillIds: List<String> = emptyList(),
         onUpdate: (ChatMessage) -> Unit,
         onDiscard: (String) -> Unit = {},
         onNotice: (String) -> Unit = {},
@@ -59,9 +61,22 @@ internal class ChatTurnExecutor(
         )
 
         try {
+            val latestUserText = historyForModel.lastOrNull { it.role == MessageRole.USER }?.content.orEmpty()
+            val parsedSlash = com.titaniumai.app.ai.tools.SlashCommandParser.parseInlineCommands(
+                latestUserText, activeMcpServers, activeSkills
+            )
+            val resolvedMcpIds = (explicitMcpIds + parsedSlash.matchedMcpIds).distinct()
+            val resolvedSkillIds = (explicitSkillIds + parsedSlash.matchedSkillIds).distinct()
+            val resolvedSkills = com.titaniumai.app.ai.tools.SkillResolver.resolveForTurn(
+                prompt = parsedSlash.cleanedPrompt,
+                enabledSkills = activeSkills,
+                explicitSkillIds = resolvedSkillIds
+            )
             val tools = assembleTools(
+                prompt = parsedSlash.cleanedPrompt,
                 settings = settings,
                 activeMcpServers = activeMcpServers,
+                explicitMcpIds = resolvedMcpIds,
                 detectedRepo = detectedRepo,
                 isContinuation = isContinuation,
                 turn = turn,
@@ -79,10 +94,10 @@ internal class ChatTurnExecutor(
             }
             val rawSystem = buildSystemPrompt(
                 settings = settings,
-                activeSkills = activeSkills,
                 detectedRepo = detectedRepo,
                 hasWebTool = !isContinuation && settings.webSearchEnabled
             )
+            val effectiveHistory = appendSkillContextToLastUser(historyForModel, resolvedSkills.dynamicContextBlock)
 
             var lastFlushMs = 0L
             var truncationNotified = false
@@ -135,7 +150,7 @@ internal class ChatTurnExecutor(
                 },
                 runStep = { stepTools, toolTurns, stepChunk ->
                     val plan = ContextWindowManager.fitToWindow(
-                        history = historyForModel,
+                        history = effectiveHistory,
                         systemPrompt = rawSystem,
                         contextWindow = model.contextWindow,
                         attachmentsByMessageId = hydratedMap,
@@ -231,9 +246,20 @@ internal class ChatTurnExecutor(
         }
     }
 
+    private fun appendSkillContextToLastUser(history: List<ChatMessage>, skillBlock: String): List<ChatMessage> {
+        if (skillBlock.isBlank()) return history
+        val lastUserIdx = history.indexOfLast { it.role == MessageRole.USER }
+        if (lastUserIdx < 0) return history
+        return history.mapIndexed { idx, msg ->
+            if (idx == lastUserIdx) msg.copy(content = "${msg.content}\n\n$skillBlock") else msg
+        }
+    }
+
     private suspend fun assembleTools(
+        prompt: String,
         settings: AppSettings,
         activeMcpServers: List<McpServerConfig>,
+        explicitMcpIds: List<String>,
         detectedRepo: Pair<String, String>?,
         isContinuation: Boolean,
         turn: AgentTurn,
@@ -251,42 +277,52 @@ internal class ChatTurnExecutor(
             tools.addAll(repoTools)
             repoTools.forEach { usedNames.add(it.definition.name) }
         }
-        if (settings.mcpSkillsEnabled && activeMcpServers.isNotEmpty()) {
-            val serversToLoad = if (isContinuation) {
+        if (activeMcpServers.isNotEmpty()) {
+            val preloadTargets = if (isContinuation) {
                 activeMcpServers.filter { mcpSessionManager.isCached(it.id) }
             } else {
-                activeMcpServers
+                com.titaniumai.app.ai.tools.McpToolSelector.selectPreloadServers(prompt, activeMcpServers, explicitMcpIds)
             }
-            if (serversToLoad.isNotEmpty() && !isContinuation) onSearching()
-            serversToLoad.forEach { server ->
-                val token = vault.getMcpToken(server.id)
-                val (mcpTools, err) = mcpSessionManager.buildAppTools(server, token, usedNames)
-                if (err != null) {
-                    turn.addTraceLine(err)
-                } else {
-                    tools.addAll(mcpTools)
-                    if (mcpTools.size != server.discoveredToolCount) {
-                        withContext(ioDispatcher) {
-                            db.upsertMcpServer(server.copy(discoveredToolCount = mcpTools.size))
-                        }
-                    }
-                }
+            val preloadIds = preloadTargets.map { it.id }.toSet()
+            if (preloadTargets.isNotEmpty() && !isContinuation) onSearching()
+            preloadTargets.forEach { server ->
+                val (mcpTools, err) = loadMcpServerTools(server, usedNames)
+                if (err != null) turn.addTraceLine(err) else tools.addAll(mcpTools)
+            }
+            val unloaded = activeMcpServers.filterNot { it.id in preloadIds }
+            if (!isContinuation && unloaded.isNotEmpty()) {
+                tools.add(
+                    com.titaniumai.app.ai.tools.McpToolSelector.createActivateServerTool(
+                        unloadedServers = unloaded,
+                        usedToolNames = usedNames,
+                        loadServerTools = { srv, names -> loadMcpServerTools(srv, names) }
+                    )
+                )
             }
         }
         return tools
     }
 
+    private suspend fun loadMcpServerTools(
+        server: McpServerConfig,
+        usedNames: MutableSet<String>
+    ): Pair<List<AppTool>, String?> {
+        val token = vault.getMcpToken(server.id)
+        val (mcpTools, err) = mcpSessionManager.buildAppTools(server, token, usedNames)
+        if (err == null && mcpTools.size != server.discoveredToolCount) {
+            withContext(ioDispatcher) {
+                db.upsertMcpServer(server.copy(discoveredToolCount = mcpTools.size))
+            }
+        }
+        return mcpTools to err
+    }
+
     private fun buildSystemPrompt(
         settings: AppSettings,
-        activeSkills: List<SkillItem>,
         detectedRepo: Pair<String, String>?,
         hasWebTool: Boolean
     ): String = buildString {
         append(settings.systemPrompt.trim())
-        if (settings.mcpSkillsEnabled && activeSkills.isNotEmpty()) {
-            append("\n\nAktif Beceriler:")
-            activeSkills.forEach { append("\n- ${it.name}: ${it.instruction}") }
-        }
         if (hasWebTool) {
             append("\n\nWeb Araması Kuralı: Güncel bilgi gerektiğinde web_search aracını çağır ve yanıtında yararlandığın her kaynağa mutlaka tıklanabilir Markdown bağlantısı ([Kaynak Başlığı](https://...)) ile atıf yap.")
         }

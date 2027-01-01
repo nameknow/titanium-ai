@@ -50,7 +50,7 @@ class AgentLoop(private val maxSteps: Int = DEFAULT_MAX_STEPS) {
                 toolMap[t.definition.name] = t
             }
         }
-        val definitions = toolMap.values.map { it.definition }
+        var definitions = toolMap.values.map { it.definition }.sortedBy { it.name }
         val sessionTrustedServers = mutableSetOf<String>()
 
         if (turn.hasTrace) {
@@ -71,6 +71,7 @@ class AgentLoop(private val maxSteps: Int = DEFAULT_MAX_STEPS) {
             }
 
             val outputs = mutableListOf<ToolCallOutput>()
+            var toolsUpdated = false
             for (call in stepResult.toolCalls) {
                 val tool = toolMap[call.name]
                 if (tool == null) {
@@ -133,6 +134,15 @@ class AgentLoop(private val maxSteps: Int = DEFAULT_MAX_STEPS) {
                     )
                 }
 
+                if (execResult.discoveredTools.isNotEmpty()) {
+                    execResult.discoveredTools.forEach { newTool ->
+                        if (!toolMap.containsKey(newTool.definition.name)) {
+                            toolMap[newTool.definition.name] = newTool
+                            toolsUpdated = true
+                        }
+                    }
+                }
+
                 val formattedTrace = buildString {
                     append("**${call.name}**: ${execResult.summary}")
                     if (execResult.sources.isNotEmpty()) {
@@ -151,6 +161,9 @@ class AgentLoop(private val maxSteps: Int = DEFAULT_MAX_STEPS) {
                         isError = execResult.isError
                     )
                 )
+            }
+            if (toolsUpdated) {
+                definitions = toolMap.values.map { it.definition }.sortedBy { it.name }
             }
 
             turn.recordToolTurn(
