@@ -32,6 +32,7 @@ class ChatController(
     mcpClient: McpJsonRpcClient, private val mcpSessionManager: McpSessionManager = McpSessionManager(mcpClient),
     private val commitDrafts: (List<AttachmentItem>) -> List<AttachmentItem> = { it },
     private val cleanupOrphans: (Set<String>) -> Unit = {},
+    private val saveGeneratedImage: ((String, String, ByteArray) -> StoredAttachment?)? = null,
     mainDispatcher: CoroutineDispatcher = Dispatchers.Main.immediate,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
     private val clockMs: () -> Long = { System.currentTimeMillis() }
@@ -40,7 +41,7 @@ class ChatController(
     private val notices = NoticeController(scope)
     private val catalog = CatalogManager(db, vault, aiClient, mcpSessionManager, scope, ioDispatcher)
     private val approvals = ToolApprovalCoordinator()
-    private val turnExecutor = ChatTurnExecutor(db, vault, aiClient, webSearcher, repoInspector, mcpSessionManager, ioDispatcher, clockMs)
+    private val turnExecutor = ChatTurnExecutor(db, vault, aiClient, webSearcher, repoInspector, mcpSessionManager, saveGeneratedImage, ioDispatcher, clockMs)
     private val draftStore = ChatDraftStore { paths -> scope.launch(ioDispatcher) { AttachmentProcessor.deleteFiles(paths) } }
     private val sessionManager = ChatSessionManager(db, draftStore, scope, ioDispatcher)
 
@@ -53,7 +54,6 @@ class ChatController(
     val customModels: StateFlow<List<ModelSpec>> = catalog.customModels
     val mcpServers: StateFlow<List<McpServerConfig>> = catalog.mcpServers
     val skills: StateFlow<List<SkillItem>> = catalog.skills
-    val councils: StateFlow<List<AgentCouncil>> = catalog.councils
     val pendingToolApproval: StateFlow<ToolApprovalRequest?> = approvals.pending
     private val _isGenerating = MutableStateFlow(false)
     val isGenerating: StateFlow<Boolean> = _isGenerating.asStateFlow()
@@ -92,8 +92,7 @@ class ChatController(
 
     fun allModels(): List<ModelSpec> = catalog.allModels()
     fun configuredProviders(): Set<ProviderId> = catalog.configuredProviders()
-    fun activeCouncil(): AgentCouncil? = AgentCouncil.findActive(councils.value, settingsStore.settings.value.activeModelId)
-    fun activeModel(): ModelSpec = activeCouncil()?.leaderModel(allModels()) ?: DefaultCatalog.resolveModel(allModels(), settingsStore.settings.value.activeModelId)
+    fun activeModel(): ModelSpec = DefaultCatalog.resolveModel(allModels(), settingsStore.settings.value.activeModelId)
 
     fun startNewChat() {
         stopGeneration(); notices.clearForScopes(NoticeScope.TURN, NoticeScope.SESSION)
@@ -154,10 +153,9 @@ class ChatController(
         if (_isGenerating.value) { showNotice("Yanıt üretimi sürüyor. Yeni mesaj göndermeden önce mevcut yanıtı durdurun.", NoticeTone.INFO); return }
         val settings = settingsStore.settings.value
         val available = allModels()
-        val council = AgentCouncil.findActive(councils.value, settings.activeModelId)
-        val model = council?.leaderModel(available) ?: DefaultCatalog.resolveModel(available, settings.activeModelId)
-        val supportsVision = council?.supportsVision(available) ?: model.supportsVision
-        val displayLabel = council?.displayChipName ?: model.displayName
+        val model = DefaultCatalog.resolveModel(available, settings.activeModelId)
+        val supportsVision = model.supportsVision
+        val displayLabel = model.displayName
         val hasImage = attachments.any { it.isImage } || storedToHydrate.any { it.mimeType.startsWith("image/", ignoreCase = true) }
         if (hasImage && !supportsVision) { showNotice("$displayLabel görsel desteklemiyor. Görsel göndermek için Vision destekli bir model seçin.", NoticeTone.ERROR); return }
         notices.clearForScope(NoticeScope.TURN)
@@ -199,7 +197,7 @@ class ChatController(
                     historyForModel = baseHistory + persistedUser, targetAssistant = assistantMsg,
                     preloadedAttachments = if (preloadedForUser.isEmpty()) emptyMap() else mapOf(persistedUser.id to preloadedForUser),
                     detectedRepo = detectedRepo, isContinuation = false, explicitMcpIds = selectedMcpIds, explicitSkillIds = selectedSkillIds,
-                    activeCouncil = council, availableModels = available,
+                    availableModels = available,
                     onUpdate = { snap -> scope.launch { updateMessageInList(snap) } },
                     onDiscard = { msgId -> scope.launch { removeMessageFromList(msgId) } },
                     onNotice = { msg, tone, nScope -> scope.launch { showNotice(msg, tone, nScope) } },
@@ -220,7 +218,7 @@ class ChatController(
         val detectedRepo = preceding.asReversed().firstNotNullOfOrNull { if (it.role == MessageRole.USER) repoInspector.detectRepoRef(it.content) else null }
         val lastUser = preceding.lastOrNull { it.role == MessageRole.USER }
         val settings = settingsStore.settings.value; val available = allModels()
-        val model = activeCouncil()?.leaderModel(available) ?: DefaultCatalog.resolveModel(available, settings.activeModelId)
+        val model = DefaultCatalog.resolveModel(available, settings.activeModelId)
         val initEffort = if (model.reasoningCapabilities.mode == ReasoningMode.NONE) ReasoningEffort.OFF else settings.reasoningEffort
         val initPhase = ProcessPhaseResolver.resolve(initEffort, 0, partialMsg.thinking.isNotBlank(), partialMsg.traceSteps.isNotEmpty() || partialMsg.searchTrace.isNotBlank(), false, false)
         val resuming = partialMsg.copy(activePhase = initPhase, isInterrupted = false, isTruncated = false, isError = false, errorMessage = "")
@@ -272,14 +270,6 @@ class ChatController(
         val activeKey = settingsStore.settings.value.activeModelId
         if (activeKey == "${provider.name}:$modelId" || activeKey == modelId) settingsStore.update { it.copy(activeModelId = DefaultCatalog.defaultModelForProvider(provider).uniqueKey) }
         catalog.deleteCustomModel(provider, modelId)
-    }
-    fun upsertCouncil(council: AgentCouncil) = catalog.upsertCouncil(council)
-    fun selectCouncil(councilId: String) = settingsStore.update { it.copy(activeModelId = "${AgentCouncil.COUNCIL_KEY_PREFIX}$councilId") }
-    fun deleteCouncil(id: String) {
-        if (AgentCouncil.extractCouncilId(settingsStore.settings.value.activeModelId) == id) {
-            settingsStore.update { it.copy(activeModelId = DefaultCatalog.models.first().uniqueKey) }
-        }
-        catalog.deleteCouncil(id)
     }
     fun upsertMcpServer(server: McpServerConfig, bearerToken: String? = null) = catalog.upsertMcpServer(server, bearerToken)
     fun deleteMcpServer(id: String) = catalog.deleteMcpServer(id)

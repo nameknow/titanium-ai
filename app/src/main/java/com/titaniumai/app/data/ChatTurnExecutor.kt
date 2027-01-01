@@ -1,12 +1,12 @@
 package com.titaniumai.app.data
 
 import com.titaniumai.app.ai.AgentLoop
-import com.titaniumai.app.ai.AgentLoopResult
 import com.titaniumai.app.ai.AgentTurn
 import com.titaniumai.app.ai.AiError
 import com.titaniumai.app.ai.AiGateway
 import com.titaniumai.app.ai.ContextWindowManager
 import com.titaniumai.app.ai.GitHubRepoInspector
+import com.titaniumai.app.ai.ImageGenProtocol
 import com.titaniumai.app.ai.McpSessionManager
 import com.titaniumai.app.ai.StreamChunk
 import com.titaniumai.app.ai.StreamOptions
@@ -17,15 +17,15 @@ import com.titaniumai.app.ai.WebSearcher
 import com.titaniumai.app.ai.agent.ToolTurnCompactor
 import com.titaniumai.app.ai.capabilities.ReasoningFallbackOverride
 import com.titaniumai.app.ai.capabilities.ReasoningMode
-import com.titaniumai.app.ai.council.CouncilOrchestrator
-import com.titaniumai.app.ai.council.CouncilRunContext
 import com.titaniumai.app.ai.prompt.DynamicTurnContextBuilder
 import com.titaniumai.app.ai.prompt.StaticPromptBuilder
 import com.titaniumai.app.ai.search.SearchFirstRunner
+import com.titaniumai.app.ai.tools.McpToolSelector
 import com.titaniumai.app.ai.tools.SkillResolver
 import com.titaniumai.app.ai.tools.SlashCommandParser
 import com.titaniumai.app.ai.trace.ProcessPhaseResolver
 import com.titaniumai.app.ai.trace.TraceStep
+import com.titaniumai.app.ai.trace.TraceStepStatus
 import com.titaniumai.app.ai.trace.TraceStepType
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
@@ -45,7 +45,6 @@ internal data class TurnExecutionRequest(
     val isContinuation: Boolean,
     val explicitMcpIds: List<String> = emptyList(),
     val explicitSkillIds: List<String> = emptyList(),
-    val activeCouncil: AgentCouncil? = null,
     val availableModels: List<ModelSpec> = emptyList(),
     val onUpdate: (ChatMessage) -> Unit,
     val onDiscard: (String) -> Unit = {},
@@ -54,13 +53,13 @@ internal data class TurnExecutionRequest(
 )
 
 internal class ChatTurnExecutor(
-    private val db: ChatStore, vault: SecretStore, private val aiClient: AiGateway,
+    private val db: ChatStore, private val vault: SecretStore, private val aiClient: AiGateway,
     private val webSearcher: WebSearcher, repoInspector: GitHubRepoInspector,
-    mcpSessionManager: McpSessionManager, private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    mcpSessionManager: McpSessionManager, private val saveGeneratedImage: ((String, String, ByteArray) -> StoredAttachment?)? = null,
+    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
     private val clockMs: () -> Long = { System.nanoTime() / 1_000_000L }
 ) {
     private val agentLoop = AgentLoop(maxSteps = AgentLoop.DEFAULT_MAX_STEPS)
-    private val councilOrchestrator = CouncilOrchestrator(aiClient)
     private val toolAssembler = TurnToolAssembler(db, vault, webSearcher, repoInspector, mcpSessionManager, ioDispatcher)
 
     suspend fun executeTurn(request: TurnExecutionRequest) {
@@ -83,6 +82,7 @@ internal class ChatTurnExecutor(
             initialSourceCount = current.searchSourceCount,
             initialTraceSteps = current.traceSteps
         )
+        val warningNotice: (String) -> Unit = { msg -> request.onNotice(msg, NoticeTone.WARNING, NoticeScope.TURN) }
 
         fun pushChunk(chunk: StreamChunk) {
             if (chunk.thinkingDelta.isNotEmpty()) {
@@ -100,6 +100,10 @@ internal class ChatTurnExecutor(
 
         try {
             val latestUserText = request.historyForModel.lastOrNull { it.role == MessageRole.USER }?.content.orEmpty()
+            if (model.category == ModelCategory.IMAGE_GEN && !request.isContinuation) {
+                executeDirectImageTurn(request, model, latestUserText, current)
+                return
+            }
             val parsedSlash = SlashCommandParser.parseInlineCommands(latestUserText, request.activeMcpServers, request.activeSkills)
             val modelHistory = if (parsedSlash.cleanedPrompt != latestUserText && request.historyForModel.lastOrNull()?.role == MessageRole.USER) {
                 request.historyForModel.dropLast(1) + request.historyForModel.last().copy(content = parsedSlash.cleanedPrompt)
@@ -108,7 +112,10 @@ internal class ChatTurnExecutor(
             val resolvedSkillIds = (request.explicitSkillIds + parsedSlash.matchedSkillIds).distinct()
             val resolvedSkills = SkillResolver.resolveForTurn(parsedSlash.cleanedPrompt, request.activeSkills, resolvedSkillIds)
             var fastEvidenceContext = ""
-            if (!request.isContinuation && settings.effectiveWebSearchMode == WebSearchMode.FAST && parsedSlash.cleanedPrompt.isNotBlank()) {
+            val preloadMcpPreview = if (request.activeMcpServers.isEmpty()) emptyList()
+            else McpToolSelector.selectPreloadServers(parsedSlash.cleanedPrompt, request.activeMcpServers, resolvedMcpIds)
+            val skipFastWeb = request.detectedRepo != null || resolvedMcpIds.isNotEmpty() || preloadMcpPreview.isNotEmpty()
+            if (!request.isContinuation && !skipFastWeb && settings.effectiveWebSearchMode == WebSearchMode.FAST && parsedSlash.cleanedPrompt.isNotBlank()) {
                 val fastRes = SearchFirstRunner.run(parsedSlash.cleanedPrompt, webSearcher, settings.webSearchProvider) { running ->
                     latestSteps = turn.previewStepsWith(listOf(running)); inFlightTools = 1
                     current = current.copy(activePhase = ProcessPhaseResolver.resolve(effectiveRequestedEffort, 1, thinkBuf.isNotEmpty(), true, textBuf.isNotEmpty(), false), traceSteps = latestSteps)
@@ -126,6 +133,9 @@ internal class ChatTurnExecutor(
                 activeSkills = request.activeSkills, explicitMcpIds = resolvedMcpIds,
                 preloadedSkillIds = resolvedSkills.selectedSkills.map { it.id }.toSet(), detectedRepo = request.detectedRepo,
                 isContinuation = request.isContinuation, turn = turn,
+                availableModels = request.availableModels.ifEmpty { DefaultCatalog.models },
+                saveGeneratedImage = saveGeneratedImage,
+                onWarning = warningNotice,
                 onSearching = {
                     current = current.copy(activePhase = ProcessPhaseResolver.resolve(effectiveRequestedEffort, 1, thinkBuf.isNotEmpty(), true, textBuf.isNotEmpty(), false))
                     request.onUpdate(current)
@@ -133,10 +143,9 @@ internal class ChatTurnExecutor(
             )
             val hydratedMap = withContext(ioDispatcher) { AttachmentProcessor.hydrateHistoryAttachments(request.historyForModel, request.preloadedAttachments, settings.historyImageLimit) }
             val rawSystem = StaticPromptBuilder.build(settings.systemPrompt, request.activeMcpServers)
-            val baseDynamicCtx = DynamicTurnContextBuilder.build(request.detectedRepo, resolvedSkills, !request.isContinuation && settings.effectiveWebSearchMode != WebSearchMode.OFF, preloadedMcpNames)
+            val baseDynamicCtx = DynamicTurnContextBuilder.build(request.detectedRepo, resolvedSkills, !request.isContinuation && settings.effectiveWebSearchMode != WebSearchMode.OFF, preloadedMcpNames, settings.thinkingStyle)
             val dynamicCtx = listOf(baseDynamicCtx, fastEvidenceContext).filter { it.isNotBlank() }.joinToString("\n\n")
             val dynamicTokens = ContextWindowManager.estimateTokens(dynamicCtx)
-            val warningNotice: (String) -> Unit = { msg -> request.onNotice(msg, NoticeTone.WARNING, NoticeScope.TURN) }
             var lastFlushMs = 0L
             var truncationNotified = false
             val onStreamChunk: (StreamChunk) -> Unit = { chunk ->
@@ -150,26 +159,7 @@ internal class ChatTurnExecutor(
                 }
             }
 
-            val loopResult = if (request.activeCouncil != null && !request.isContinuation) {
-                val res = councilOrchestrator.execute(
-                    CouncilRunContext(
-                        council = request.activeCouncil, availableModels = request.availableModels, prompt = parsedSlash.cleanedPrompt,
-                        history = modelHistory, systemPrompt = rawSystem, dynamicContext = dynamicCtx, hydratedAttachments = hydratedMap,
-                        tools = tools, detectedRepo = request.detectedRepo, hasAttachments = hydratedMap.isNotEmpty(),
-                        webSearchMode = settings.effectiveWebSearchMode, effort = settings.reasoningEffort, sessionId = targetAssistant.sessionId,
-                        turn = turn,
-                        onStepStateChanged = { steps, inFlight ->
-                            latestSteps = steps; inFlightTools = inFlight
-                            val phase = ProcessPhaseResolver.resolve(effectiveRequestedEffort, inFlightTools, thinkBuf.isNotEmpty(), latestSteps.isNotEmpty(), textBuf.isNotEmpty(), false)
-                            current = current.copy(traceSteps = latestSteps, activePhase = phase)
-                            request.onUpdate(current)
-                        },
-                        onChunk = onStreamChunk, onWarning = warningNotice, onApprovalRequired = request.onApprovalRequired
-                    )
-                )
-                AgentLoopResult(res.text, res.thinking, turn.traceMarkdown, turn.sourceCount, turn.totalUsage, turn.stepsExecuted, res.isTruncated, turn.accumulatedToolChars, false, turn.traceSteps)
-            } else {
-                agentLoop.run(
+            val loopResult = agentLoop.run(
                     tools = tools, turn = turn, onApprovalRequired = request.onApprovalRequired, onChunk = onStreamChunk,
                     onTraceUpdate = { update ->
                         latestSteps = update.steps; inFlightTools = update.inFlightToolCount
@@ -198,21 +188,25 @@ internal class ChatTurnExecutor(
                             truncationNotified = true; request.onNotice(plan.truncationNotice, NoticeTone.INFO, NoticeScope.TURN)
                         }
                         aiClient.streamReply(model, plan.messages, plan.systemPrompt, settings.reasoningEffort, plan.attachmentsByMessageId, stepTools, compacted, StreamOptions(dynamicCtx, targetAssistant.sessionId, onFallbackNotice = warningNotice), stepChunk)
-                    }
-                )
-            }
+                }
+            )
 
             val resolvedThinking = if (request.isContinuation) listOf(targetAssistant.thinking, loopResult.combinedThinking).filter { it.isNotBlank() }.joinToString("\n\n") else loopResult.combinedThinking
             val elapsedSec = if (thinkingDoneSec > 0) thinkingDoneSec else if (resolvedThinking.isNotEmpty()) ((clockMs() - startMs) / 1000L).toInt().coerceAtLeast(1) else 0
             val finalUsage = loopResult.totalUsage
+            val generatedImgs = loopResult.generatedAttachments
             val resolvedText = textBuf.toString().ifBlank { loopResult.finalText }
-            val isEmptyFailure = resolvedText.isBlank()
+                .ifBlank { if (generatedImgs.isNotEmpty()) "Görsel üretildi." else "" }
+            val isEmptyFailure = resolvedText.isBlank() && generatedImgs.isEmpty()
             val emptyErr = if (resolvedThinking.isNotBlank() || finalUsage.outputTokens > 0) "Model yalnızca iç düşünme üretti ve nihai yanıtı tamamlayamadı. Yeniden dene veya farklı bir model seç." else "Model boş yanıt döndürdü. Yeniden dene veya farklı bir model seç."
             val finalMsg = current.copy(
                 content = if (isEmptyFailure) emptyErr else resolvedText, thinking = resolvedThinking,
                 searchTrace = loopResult.traceMarkdown.ifBlank { current.searchTrace },
                 searchSourceCount = loopResult.sourceCount.coerceAtLeast(current.searchSourceCount),
-                traceSteps = loopResult.traceSteps.ifEmpty { latestSteps }, thinkingSeconds = elapsedSec, thinkingForcedByModel = thinkingForced,
+                traceSteps = loopResult.traceSteps.ifEmpty { latestSteps },
+                attachments = (current.attachments + generatedImgs).distinctBy { it.filePath },
+                attachmentNames = (current.attachmentNames + generatedImgs.map { it.name }).distinct(),
+                thinkingSeconds = elapsedSec, thinkingForcedByModel = thinkingForced,
                 activePhase = ProcessPhase.IDLE, isError = isEmptyFailure, isInterrupted = false, isTruncated = if (isEmptyFailure) false else loopResult.isTruncated,
                 errorMessage = if (isEmptyFailure) emptyErr else "", inputTokens = finalUsage.inputTokens, outputTokens = finalUsage.outputTokens, cachedInputTokens = finalUsage.cachedInputTokens
             )
@@ -241,5 +235,49 @@ internal class ChatTurnExecutor(
             request.onUpdate(failed)
             withContext(ioDispatcher) { db.upsertMessage(failed) }
         }
+    }
+
+    private suspend fun executeDirectImageTurn(
+        request: TurnExecutionRequest,
+        model: ModelSpec,
+        prompt: String,
+        initial: ChatMessage
+    ) {
+        val runningStep = TraceStep(
+            id = "direct_img",
+            type = TraceStepType.IMAGE_GEN,
+            title = "Görsel üretimi",
+            summary = "${model.displayName} görsel üretiyor...",
+            status = TraceStepStatus.RUNNING
+        )
+        var snap = initial.copy(activePhase = ProcessPhase.SEARCHING, traceSteps = listOf(runningStep))
+        request.onUpdate(snap)
+        val result = ImageGenProtocol.generateWithPool(
+            vault = vault,
+            model = model,
+            prompt = prompt,
+            onFailoverNotice = { msg -> request.onNotice(msg, NoticeTone.WARNING, NoticeScope.TURN) }
+        )
+        val ext = when {
+            result.mimeType.contains("jpeg") -> "jpg"
+            result.mimeType.contains("webp") -> "webp"
+            else -> "png"
+        }
+        val stored = withContext(ioDispatcher) {
+            saveGeneratedImage?.invoke("titanium_img_${System.currentTimeMillis()}.$ext", result.mimeType, result.bytes)
+        } ?: throw AiError.ApiRequestError(500, "Üretilen görsel cihaza kaydedilemedi.")
+        val doneStep = runningStep.copy(
+            summary = "Görsel üretildi · ${model.displayName}",
+            status = TraceStepStatus.COMPLETED
+        )
+        snap = snap.copy(
+            content = "Görsel üretildi (${model.displayName}).",
+            attachments = listOf(stored),
+            attachmentNames = listOf(stored.name),
+            traceSteps = listOf(doneStep),
+            activePhase = ProcessPhase.IDLE
+        )
+        request.onUpdate(snap)
+        withContext(ioDispatcher) { db.upsertMessage(snap) }
     }
 }

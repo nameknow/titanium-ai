@@ -7,6 +7,7 @@ import com.titaniumai.app.ai.McpSessionManager
 import com.titaniumai.app.ai.WebPageReader
 import com.titaniumai.app.ai.WebSearcher
 import com.titaniumai.app.ai.tools.CapabilityActivator
+import com.titaniumai.app.ai.tools.ImageGenTool
 import com.titaniumai.app.ai.tools.McpToolSelector
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.withContext
@@ -30,6 +31,9 @@ internal class TurnToolAssembler(
         detectedRepo: Pair<String, String>?,
         isContinuation: Boolean,
         turn: AgentTurn,
+        availableModels: List<ModelSpec> = DefaultCatalog.models,
+        saveGeneratedImage: ((String, String, ByteArray) -> StoredAttachment?)? = null,
+        onWarning: (String) -> Unit = {},
         onSearching: () -> Unit
     ): Pair<List<AppTool>, List<String>> {
         val tools = mutableListOf<AppTool>()
@@ -44,12 +48,6 @@ internal class TurnToolAssembler(
             tools.add(pageTool)
             usedNames.add(pageTool.definition.name)
         }
-        if (detectedRepo != null) {
-            val repoTools = repoInspector.createTools()
-            tools.addAll(repoTools)
-            repoTools.forEach { usedNames.add(it.definition.name) }
-        }
-
         val preloadTargets = if (activeMcpServers.isEmpty()) {
             emptyList()
         } else if (isContinuation) {
@@ -58,12 +56,37 @@ internal class TurnToolAssembler(
             McpToolSelector.selectPreloadServers(prompt, activeMcpServers, explicitMcpIds)
         }
         val preloadIds = preloadTargets.map { it.id }.toSet()
+        val hasPreloadedGitHubMcp = preloadTargets.any {
+            it.name.contains("github", ignoreCase = true) || it.endpointUrl.contains("github", ignoreCase = true)
+        }
+        if (detectedRepo != null && !hasPreloadedGitHubMcp) {
+            val repoTools = repoInspector.createTools()
+            tools.addAll(repoTools)
+            repoTools.forEach { usedNames.add(it.definition.name) }
+        }
+
         if (preloadTargets.isNotEmpty() && !isContinuation) onSearching()
+        val successfullyPreloaded = mutableListOf<McpServerConfig>()
         preloadTargets.forEach { server ->
             val (mcpTools, err) = loadMcpServerTools(server, usedNames)
             if (err != null) turn.addTraceLine(err) else {
                 tools.addAll(mcpTools)
                 preloadedNames.add(server.name)
+                successfullyPreloaded.add(server)
+            }
+        }
+
+        if (!isContinuation && saveGeneratedImage != null) {
+            val defaultImgModel = DefaultCatalog.resolveDefaultImageModel(availableModels, settings.defaultImageModelId)
+            if (defaultImgModel != null && KeyRotationPool.resolveCandidates(vault, defaultImgModel).isNotEmpty()) {
+                val imgTool = ImageGenTool(
+                    vault = vault,
+                    imageModel = defaultImgModel,
+                    saveImageBytes = saveGeneratedImage,
+                    onFailoverNotice = onWarning
+                )
+                tools.add(imgTool)
+                usedNames.add(imgTool.definition.name)
             }
         }
 
@@ -74,6 +97,7 @@ internal class TurnToolAssembler(
                 unloadedServers = unloadedServers,
                 unloadedSkills = unloadedSkills,
                 usedToolNames = usedNames,
+                preloadedServers = successfullyPreloaded,
                 loadServerTools = { srv, names -> loadMcpServerTools(srv, names) }
             )?.let { tools.add(it) }
         }

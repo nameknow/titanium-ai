@@ -28,14 +28,10 @@ internal class CatalogManager(
     private val _skills = MutableStateFlow<List<SkillItem>>(emptyList())
     val skills: StateFlow<List<SkillItem>> = _skills.asStateFlow()
 
-    private val _councils = MutableStateFlow<List<AgentCouncil>>(emptyList())
-    val councils: StateFlow<List<AgentCouncil>> = _councils.asStateFlow()
-
     suspend fun refresh() {
         _customModels.value = withContext(ioDispatcher) { db.listCustomModels() }
         _mcpServers.value = withContext(ioDispatcher) { db.listMcpServers() }
         _skills.value = withContext(ioDispatcher) { db.listSkills() }
-        _councils.value = withContext(ioDispatcher) { db.listCouncils() }
     }
 
     suspend fun refreshMcpServers() {
@@ -112,8 +108,6 @@ internal class CatalogManager(
     fun upsertSkill(skill: SkillItem) = launchSkills { db.upsertSkill(skill) }
     fun deleteSkill(id: String) = launchSkills { db.deleteSkill(id) }
 
-    fun upsertCouncil(council: AgentCouncil) = launchCouncils { db.upsertCouncil(council) }
-    fun deleteCouncil(id: String) = launchCouncils { db.deleteCouncil(id) }
 
     private fun launchModels(action: () -> Unit) {
         scope.launch {
@@ -129,10 +123,4 @@ internal class CatalogManager(
         }
     }
 
-    private fun launchCouncils(action: () -> Unit) {
-        scope.launch {
-            withContext(ioDispatcher) { action() }
-            _councils.value = withContext(ioDispatcher) { db.listCouncils() }
-        }
-    }
 }

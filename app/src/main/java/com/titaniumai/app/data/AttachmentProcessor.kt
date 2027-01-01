@@ -183,6 +183,9 @@ object AttachmentProcessor {
         )
     }
 
+    fun saveGeneratedImage(context: Context, name: String, mimeType: String, bytes: ByteArray): StoredAttachment =
+        AttachmentStorage.saveCommittedFile(context, name, mimeType, bytes)
+
     fun commitDraftAttachments(context: Context, items: List<AttachmentItem>): List<AttachmentItem> =
         AttachmentStorage.commitDraftAttachments(context, items)
 

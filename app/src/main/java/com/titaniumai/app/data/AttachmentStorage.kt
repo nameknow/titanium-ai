@@ -16,6 +16,14 @@ internal object AttachmentStorage {
             size > MAX_BASE64_CACHE_ENTRIES
     }
 
+    fun saveCommittedFile(context: Context, name: String, mimeType: String, bytes: ByteArray): StoredAttachment {
+        val dir = File(context.filesDir, COMMITTED_DIR_NAME).apply { mkdirs() }
+        val safeName = name.replace(Regex("[^A-Za-z0-9._-]"), "_").take(64)
+        val file = File(dir, "${UUID.randomUUID()}_$safeName")
+        file.writeBytes(bytes)
+        return StoredAttachment(name = safeName, mimeType = mimeType, filePath = file.absolutePath)
+    }
+
     fun persistDraftFile(context: Context, name: String, bytes: ByteArray): String {
         val dir = File(context.cacheDir, DRAFT_DIR_NAME).apply { mkdirs() }
         val safeName = name.replace(Regex("[^A-Za-z0-9._-]"), "_").take(64)
