@@ -39,7 +39,6 @@ import com.titaniumai.app.data.ChatDraft
 import com.titaniumai.app.data.ChatDraftStore
 import com.titaniumai.app.data.DefaultCatalog
 import com.titaniumai.app.data.MessageRole
-import com.titaniumai.app.data.NoticeScope
 import com.titaniumai.app.data.NoticeTone
 import com.titaniumai.app.data.SettingsStore
 import com.titaniumai.app.ui.LocalTitaniumPalette
@@ -73,14 +72,6 @@ fun ChatScreen(
         DefaultCatalog.resolveModel(allModels, settings.activeModelId)
     }
 
-    var lastModelKey by remember { mutableStateOf(activeModel.uniqueKey) }
-    LaunchedEffect(activeModel.uniqueKey) {
-        if (activeModel.uniqueKey != lastModelKey) {
-            lastModelKey = activeModel.uniqueKey
-            controller.clearNoticesForScope(NoticeScope.TURN)
-        }
-    }
-
     val draft = drafts[ChatDraftStore.keyFor(activeSessionId)] ?: ChatDraft()
     val inputText = draft.text
     val attachments = draft.attachments
@@ -110,7 +101,10 @@ fun ChatScreen(
     var lastSeenSessionId by remember { mutableStateOf<String?>(activeSessionId) }
     var lastSeenCount by remember { mutableIntStateOf(messages.size) }
     var lastSeenLastMsgId by remember { mutableStateOf<String?>(messages.lastOrNull()?.id) }
-    val streamLength = messages.lastOrNull()?.let { it.content.length + it.thinking.length + it.searchTrace.length + it.traceSteps.size } ?: 0
+    val streamLength = messages.lastOrNull()?.let {
+        it.content.length + it.thinking.length + it.searchTrace.length +
+            it.traceSteps.sumOf { s -> 1 + s.summary.length + s.sources.size }
+    } ?: 0
 
     LaunchedEffect(activeSessionId, messages.size, messages.lastOrNull()?.id) {
         val lastMsg = messages.lastOrNull()

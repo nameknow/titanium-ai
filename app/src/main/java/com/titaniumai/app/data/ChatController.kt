@@ -18,6 +18,9 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.UUID
@@ -61,12 +64,17 @@ class ChatController(
     private val activeGenerationId = AtomicLong(0L)
     private var activeJob: Job? = null
 
-    init { refreshAll(runOrphanCleanup = true) }
+    init {
+        refreshAll(runOrphanCleanup = true)
+        scope.launch {
+            settingsStore.settings.map { it.activeModelId }.distinctUntilChanged().drop(1)
+                .collect { notices.clearForScope(NoticeScope.TURN) }
+        }
+    }
 
     fun clearNotice() = notices.clear()
     fun clearNoticesForScope(scope: NoticeScope) = notices.clearForScope(scope)
     fun showNotice(message: String, tone: NoticeTone = NoticeTone.ERROR, scope: NoticeScope = NoticeScope.TURN) = notices.show(message, tone, scope)
-
     fun draftFor(sessionId: String?): ChatDraft = draftStore.draftFor(sessionId)
     fun updateDraftText(text: String) = draftStore.updateText(_activeSessionId.value, text)
     fun addDraftAttachment(item: AttachmentItem, targetSessionId: String? = _activeSessionId.value) = draftStore.addAttachment(targetSessionId, item)
@@ -166,31 +174,17 @@ class ChatController(
         if (decision == ToolApprovalDecision.TRUST_SERVER && req != null) catalog.trustMcpServer(req.serverId)
     }
 
-    fun sendMessage(
-        prompt: String,
-        attachments: List<AttachmentItem>,
-        selectedMcpIds: List<String> = emptyList(),
-        selectedSkillIds: List<String> = emptyList()
-    ) {
+    fun sendMessage(prompt: String, attachments: List<AttachmentItem>, selectedMcpIds: List<String> = emptyList(), selectedSkillIds: List<String> = emptyList()) =
         launchSendMessage(prompt, attachments, emptyList(), replaceFromCreatedAt = null, clearDraftKey = _activeSessionId.value, selectedMcpIds = selectedMcpIds, selectedSkillIds = selectedSkillIds)
-    }
 
     private fun launchSendMessage(
-        prompt: String,
-        attachments: List<AttachmentItem>,
-        storedToHydrate: List<StoredAttachment>,
-        replaceFromCreatedAt: Long?,
-        clearDraftKey: String? = null,
-        shouldClearDraft: Boolean = replaceFromCreatedAt == null,
-        selectedMcpIds: List<String> = emptyList(),
-        selectedSkillIds: List<String> = emptyList()
+        prompt: String, attachments: List<AttachmentItem>, storedToHydrate: List<StoredAttachment>,
+        replaceFromCreatedAt: Long?, clearDraftKey: String? = null, shouldClearDraft: Boolean = replaceFromCreatedAt == null,
+        selectedMcpIds: List<String> = emptyList(), selectedSkillIds: List<String> = emptyList()
     ) {
         val cleanText = prompt.trim()
         if (cleanText.isEmpty() && attachments.isEmpty() && storedToHydrate.isEmpty()) return
-        if (_isGenerating.value) {
-            showNotice("Yanıt üretimi sürüyor. Yeni mesaj göndermeden önce mevcut yanıtı durdurun.", NoticeTone.INFO)
-            return
-        }
+        if (_isGenerating.value) { showNotice("Yanıt üretimi sürüyor. Yeni mesaj göndermeden önce mevcut yanıtı durdurun.", NoticeTone.INFO); return }
         val settings = settingsStore.settings.value
         val model = activeModel()
         val hasImage = attachments.any { it.isImage } || storedToHydrate.any { it.mimeType.startsWith("image/", ignoreCase = true) }
@@ -209,10 +203,7 @@ class ChatController(
             updatedAt = nowMs
         )
         val sessionId = sessionToSave.id
-        if (_activeSessionId.value == null) {
-            _activeSessionId.value = sessionId
-            sessionManager.prependOptimistic(sessionToSave)
-        }
+        if (_activeSessionId.value == null) { _activeSessionId.value = sessionId; sessionManager.prependOptimistic(sessionToSave) }
 
         val initialStored = storedToHydrate.ifEmpty { attachments.mapNotNull { it.toStored() } }
         val namesList = if (attachments.isNotEmpty()) attachments.map { it.name } else storedToHydrate.map { it.name }
@@ -237,16 +228,17 @@ class ChatController(
             }
             if (persistedUser != userMsg) updateMessageInList(persistedUser)
             sessionManager.setSessions(refreshedSessions)
-
             turnExecutor.executeTurn(
-                model = model, settings = settings, activeSkills = skills.value.filter { it.enabled }, activeMcpServers = activeMcps,
-                historyForModel = baseHistory + persistedUser, targetAssistant = assistantMsg,
-                preloadedAttachments = if (preloadedForUser.isEmpty()) emptyMap() else mapOf(persistedUser.id to preloadedForUser),
-                detectedRepo = detectedRepo, isContinuation = false, explicitMcpIds = selectedMcpIds, explicitSkillIds = selectedSkillIds,
-                onUpdate = { snap -> scope.launch { updateMessageInList(snap) } },
-                onDiscard = { msgId -> scope.launch { removeMessageFromList(msgId) } },
-                onNotice = { msg, tone, nScope -> scope.launch { showNotice(msg, tone, nScope) } },
-                onApprovalRequired = { req -> approvals.request(req) }
+                TurnExecutionRequest(
+                    model = model, settings = settings, activeSkills = skills.value.filter { it.enabled }, activeMcpServers = activeMcps,
+                    historyForModel = baseHistory + persistedUser, targetAssistant = assistantMsg,
+                    preloadedAttachments = if (preloadedForUser.isEmpty()) emptyMap() else mapOf(persistedUser.id to preloadedForUser),
+                    detectedRepo = detectedRepo, isContinuation = false, explicitMcpIds = selectedMcpIds, explicitSkillIds = selectedSkillIds,
+                    onUpdate = { snap -> scope.launch { updateMessageInList(snap) } },
+                    onDiscard = { msgId -> scope.launch { removeMessageFromList(msgId) } },
+                    onNotice = { msg, tone, nScope -> scope.launch { showNotice(msg, tone, nScope) } },
+                    onApprovalRequired = { req -> approvals.request(req) }
+                )
             )
             catalog.refreshMcpServers()
         }
@@ -277,10 +269,12 @@ class ChatController(
                 withContext(ioDispatcher) { lastUser.attachments.mapNotNull { AttachmentProcessor.hydrate(it) }.takeIf { it.isNotEmpty() }?.let { mapOf(lastUser.id to it) }.orEmpty() }
             } else emptyMap()
             turnExecutor.executeTurn(
-                model = model, settings = settings, activeSkills = skills.value.filter { it.enabled }, activeMcpServers = activeMcps,
-                historyForModel = historyForModel, targetAssistant = resuming, preloadedAttachments = preloaded, detectedRepo = detectedRepo,
-                isContinuation = true, onUpdate = { snap -> scope.launch { updateMessageInList(snap) } },
-                onNotice = { msg, tone, nScope -> scope.launch { showNotice(msg, tone, nScope) } }, onApprovalRequired = { req -> approvals.request(req) }
+                TurnExecutionRequest(
+                    model = model, settings = settings, activeSkills = skills.value.filter { it.enabled }, activeMcpServers = activeMcps,
+                    historyForModel = historyForModel, targetAssistant = resuming, preloadedAttachments = preloaded, detectedRepo = detectedRepo,
+                    isContinuation = true, onUpdate = { snap -> scope.launch { updateMessageInList(snap) } },
+                    onNotice = { msg, tone, nScope -> scope.launch { showNotice(msg, tone, nScope) } }, onApprovalRequired = { req -> approvals.request(req) }
+                )
             )
         }
     }
@@ -292,9 +286,8 @@ class ChatController(
         val list = _messages.value
         val idx = list.indexOfFirst { it.id == messageId && it.role == MessageRole.USER }
         if (idx < 0) return
-        val target = list[idx]
         _messages.value = list.take(idx)
-        launchSendMessage(clean, emptyList(), target.attachments, replaceFromCreatedAt = target.createdAt)
+        launchSendMessage(clean, emptyList(), list[idx].attachments, replaceFromCreatedAt = list[idx].createdAt)
     }
 
     fun regenerateLast() {
@@ -327,8 +320,7 @@ class ChatController(
     fun getMcpToken(serverId: String): String = vault.getMcpToken(serverId)
     fun hasMcpToken(serverId: String): Boolean = vault.hasMcpToken(serverId)
     fun saveMcpToken(serverId: String, token: String) = catalog.saveMcpToken(serverId, token)
-    suspend fun discoverMcpServer(server: McpServerConfig, tokenOverride: String? = null): McpDiscoveryResult =
-        catalog.discoverMcpServer(server, tokenOverride, forceRefresh = true)
+    suspend fun discoverMcpServer(server: McpServerConfig, tokenOverride: String? = null): McpDiscoveryResult = catalog.discoverMcpServer(server, tokenOverride, forceRefresh = true)
     fun upsertSkill(skill: SkillItem) = catalog.upsertSkill(skill)
     fun deleteSkill(id: String) = catalog.deleteSkill(id)
 

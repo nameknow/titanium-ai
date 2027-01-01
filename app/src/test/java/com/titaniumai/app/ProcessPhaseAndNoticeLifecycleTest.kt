@@ -94,7 +94,7 @@ class ProcessPhaseAndNoticeLifecycleTest {
     @Test
     fun processPhaseNeverFallsBackToRespondingAfterToolAndUnifiesToolsUnderThinking() {
         assertEquals(
-            ProcessPhase.SEARCHING,
+            ProcessPhase.SYNTHESIZING,
             ProcessPhaseResolver.resolve(ReasoningEffort.OFF, inFlightToolCount = 0, hasAnyThinking = false, hasAnyToolTrace = true, hasAnyText = false, isFinished = false)
         )
         assertEquals(
@@ -124,6 +124,9 @@ class ProcessPhaseAndNoticeLifecycleTest {
 
         assertFalse(ProcessPhaseResolver.showLiveChevron(ProcessPhase.RESPONDING, 0, false, false))
         assertTrue(ProcessPhaseResolver.showLiveChevron(ProcessPhase.SEARCHING, 1, false, true))
+        assertTrue(ProcessPhaseResolver.showLiveChevron(ProcessPhase.SYNTHESIZING, 0, false, true))
+        assertTrue(ProcessPhaseResolver.showLiveChevron(ProcessPhase.SYNTHESIZING, 0, true, false))
+        assertFalse(ProcessPhaseResolver.showLiveChevron(ProcessPhase.SYNTHESIZING, 0, false, false))
         assertTrue(ProcessPhaseResolver.showLiveChevron(ProcessPhase.THINKING, 0, true, false))
         assertTrue(ProcessPhaseResolver.showLiveChevron(ProcessPhase.IDLE, 0, false, true))
     }
@@ -161,6 +164,7 @@ class ProcessPhaseAndNoticeLifecycleTest {
         val dispatcher = StandardTestDispatcher(testScheduler)
         val store = FakeChatStore()
         val secrets = FakeSecrets()
+        val fakeSettings = FakeSettings()
         var turnCount = 0
         val gateway = object : AiGateway {
             override suspend fun streamReply(
@@ -185,7 +189,7 @@ class ProcessPhaseAndNoticeLifecycleTest {
         }
 
         val controller = ChatController(
-            db = store, vault = secrets, settingsStore = FakeSettings(), aiClient = gateway,
+            db = store, vault = secrets, settingsStore = fakeSettings, aiClient = gateway,
             webSearcher = WebSearcher(secrets), repoInspector = GitHubRepoInspector { "" },
             mcpClient = McpJsonRpcClient(), mainDispatcher = dispatcher, ioDispatcher = dispatcher, clockMs = { 1000L }
         )
@@ -196,8 +200,9 @@ class ProcessPhaseAndNoticeLifecycleTest {
         assertEquals(NoticeTone.WARNING, controller.uiNotice.value?.tone)
         assertEquals(NoticeScope.TURN, controller.uiNotice.value?.scope)
 
-        // Simulated model switch clears TURN notice
-        controller.clearNoticesForScope(NoticeScope.TURN)
+        // Off-screen model switch clears TURN notice automatically via ChatController observer
+        fakeSettings.update { it.copy(activeModelId = "OPENAI:gpt-6.3-astra") }
+        advanceUntilIdle()
         assertNull(controller.uiNotice.value)
 
         // New turn clears existing TURN warning

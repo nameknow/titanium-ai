@@ -7,8 +7,12 @@ import com.titaniumai.app.ai.ToolExecutionResult
 import com.titaniumai.app.ai.trace.TraceStepType
 import com.titaniumai.app.data.McpServerConfig
 import com.titaniumai.app.data.SkillItem
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.JsonObject
 import java.util.Collections
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Unified hybrid capability activation meta-tool (`activate_capability`).
@@ -49,6 +53,7 @@ object CapabilityActivator {
 
         val activatedMcpIds: MutableSet<String> = Collections.synchronizedSet(mutableSetOf())
         val activatedSkillIds: MutableSet<String> = Collections.synchronizedSet(mutableSetOf())
+        val serverLocks = ConcurrentHashMap<String, Mutex>()
 
         return object : AppTool {
             override val definition: ToolDefinition = def
@@ -67,7 +72,7 @@ object CapabilityActivator {
                     )
                 }
                 return when (type) {
-                    "mcp" -> activateMcp(rawId, sortedServers, activatedMcpIds, usedToolNames, loadServerTools)
+                    "mcp" -> activateMcp(rawId, sortedServers, activatedMcpIds, serverLocks, usedToolNames, loadServerTools)
                     "skill" -> activateSkill(rawId, sortedSkills, activatedSkillIds)
                     else -> ToolExecutionResult(
                         content = "Hata: Geçersiz yetenek türü '$type'. Yalnızca 'mcp' veya 'skill' desteklenir.",
@@ -84,6 +89,7 @@ object CapabilityActivator {
         rawId: String,
         servers: List<McpServerConfig>,
         activatedIds: MutableSet<String>,
+        serverLocks: ConcurrentHashMap<String, Mutex>,
         usedToolNames: MutableSet<String>,
         loadServerTools: suspend (McpServerConfig, MutableSet<String>) -> Pair<List<AppTool>, String?>
     ): ToolExecutionResult {
@@ -100,41 +106,50 @@ object CapabilityActivator {
             traceType = TraceStepType.CAPABILITY
         )
 
-        if (!activatedIds.add(target.id)) {
-            return ToolExecutionResult(
-                content = "${target.name} bağlantısı zaten etkinleştirildi; mevcut araçları kullanabilirsin.",
-                summary = "${target.name} zaten etkin",
-                isError = false,
-                traceType = TraceStepType.CAPABILITY
-            )
-        }
+        val lock = serverLocks.computeIfAbsent(target.id) { Mutex() }
+        return lock.withLock {
+            if (target.id in activatedIds) {
+                return@withLock ToolExecutionResult(
+                    content = "${target.name} bağlantısı zaten etkinleştirildi; mevcut araçları kullanabilirsin.",
+                    summary = "${target.name} zaten etkin",
+                    isError = false,
+                    traceType = TraceStepType.CAPABILITY
+                )
+            }
 
-        val (loadedTools, err) = loadServerTools(target, usedToolNames)
-        if (err != null) {
-            activatedIds.remove(target.id)
-            return ToolExecutionResult(
-                content = "MCP sunucusu (${target.name}) etkinleştirilemedi: $err",
-                summary = "${target.name} bağlantı hatası",
-                isError = true,
+            val (loadedTools, err) = try {
+                loadServerTools(target, usedToolNames)
+            } catch (c: CancellationException) {
+                throw c
+            } catch (t: Throwable) {
+                emptyList<AppTool>() to (t.message?.takeIf { it.isNotBlank() } ?: "Bağlantı hatası")
+            }
+            if (err != null) {
+                return@withLock ToolExecutionResult(
+                    content = "MCP sunucusu (${target.name}) etkinleştirilemedi: $err",
+                    summary = "${target.name} bağlantı hatası",
+                    isError = true,
+                    traceType = TraceStepType.CAPABILITY
+                )
+            }
+            if (loadedTools.isEmpty()) {
+                return@withLock ToolExecutionResult(
+                    content = "${target.name} sunucusunda kullanılabilir araç bulunamadı.",
+                    summary = "${target.name} bağlantısı etkinleştirildi (0 araç)",
+                    isError = false,
+                    traceType = TraceStepType.CAPABILITY
+                )
+            }
+            activatedIds.add(target.id)
+            val names = loadedTools.joinToString(", ") { it.definition.name }
+            ToolExecutionResult(
+                content = "${target.name} bağlantısı etkinleştirildi (${loadedTools.size} araç). Kullanılabilir araçlar: $names",
+                summary = "${target.name} bağlantısı etkinleştirildi (${loadedTools.size} araç)",
+                sources = listOf("MCP: ${target.name}"),
+                discoveredTools = loadedTools,
                 traceType = TraceStepType.CAPABILITY
             )
         }
-        if (loadedTools.isEmpty()) {
-            return ToolExecutionResult(
-                content = "${target.name} sunucusunda kullanılabilir araç bulunamadı.",
-                summary = "${target.name} bağlantısı etkinleştirildi (0 araç)",
-                isError = false,
-                traceType = TraceStepType.CAPABILITY
-            )
-        }
-        val names = loadedTools.joinToString(", ") { it.definition.name }
-        return ToolExecutionResult(
-            content = "${target.name} bağlantısı etkinleştirildi (${loadedTools.size} araç). Kullanılabilir araçlar: $names",
-            summary = "${target.name} bağlantısı etkinleştirildi (${loadedTools.size} araç)",
-            sources = listOf("MCP: ${target.name}"),
-            discoveredTools = loadedTools,
-            traceType = TraceStepType.CAPABILITY
-        )
     }
 
     private fun activateSkill(

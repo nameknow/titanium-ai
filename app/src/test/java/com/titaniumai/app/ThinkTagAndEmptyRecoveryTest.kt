@@ -216,6 +216,7 @@ class ThinkTagAndEmptyRecoveryTest {
             ProtocolStreamResult(text = "", thinking = "Uzun analiz", usage = TokenUsage(50, 120))
         }
         assertEquals(1, recoveryCalls)
+        assertEquals(2, loopRes.stepsExecuted)
         assertTrue(loopRes.recoveryAttempted)
         assertEquals("Kurtarılan yanıt", loopRes.finalText)
 

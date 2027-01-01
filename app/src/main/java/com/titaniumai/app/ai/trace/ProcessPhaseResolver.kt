@@ -19,7 +19,8 @@ object ProcessPhaseResolver {
     ): ProcessPhase {
         if (isFinished || hasAnyText) return ProcessPhase.IDLE
         if (requestedEffort != ReasoningEffort.OFF || hasAnyThinking) return ProcessPhase.THINKING
-        if (inFlightToolCount > 0 || hasAnyToolTrace) return ProcessPhase.SEARCHING
+        if (inFlightToolCount > 0) return ProcessPhase.SEARCHING
+        if (hasAnyToolTrace) return ProcessPhase.SYNTHESIZING
         return ProcessPhase.RESPONDING
     }
 
@@ -31,6 +32,7 @@ object ProcessPhaseResolver {
     ): Boolean {
         if (activePhase == ProcessPhase.IDLE) return hasAnyThinking || hasAnyTrace
         if (activePhase == ProcessPhase.RESPONDING) return false
+        if (activePhase == ProcessPhase.SYNTHESIZING) return hasAnyTrace || hasAnyThinking
         return inFlightToolCount > 0 || hasAnyThinking || hasAnyTrace
     }
 }

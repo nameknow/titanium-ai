@@ -1,17 +1,10 @@
 package com.titaniumai.app.components
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.MaterialTheme
@@ -19,6 +12,8 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.UriHandler
@@ -106,26 +101,24 @@ fun MarkdownText(
                     }
 
                     is MdBlock.Quote -> {
-                        Row(
+                        val barColor = palette.onSurfaceVariant.copy(alpha = 0.4f)
+                        Text(
+                            text = buildInlineAnnotated(block.text, palette, uriHandler, onLinkError),
+                            style = MaterialTheme.typography.bodyLarge.copy(fontStyle = FontStyle.Italic),
+                            color = palette.onSurfaceVariant,
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(IntrinsicSize.Min)
                                 .padding(vertical = 2.dp)
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .width(2.dp)
-                                    .fillMaxHeight()
-                                    .background(palette.onSurfaceVariant.copy(alpha = 0.4f))
-                            )
-                            Spacer(modifier = Modifier.width(12.dp))
-                            Text(
-                                text = buildInlineAnnotated(block.text, palette, uriHandler, onLinkError),
-                                style = MaterialTheme.typography.bodyLarge.copy(fontStyle = FontStyle.Italic),
-                                color = palette.onSurfaceVariant,
-                                modifier = Modifier.weight(1f)
-                            )
-                        }
+                                .drawBehind {
+                                    drawLine(
+                                        color = barColor,
+                                        start = Offset(1.dp.toPx(), 0f),
+                                        end = Offset(1.dp.toPx(), size.height),
+                                        strokeWidth = 2.dp.toPx()
+                                    )
+                                }
+                                .padding(start = 14.dp)
+                        )
                     }
 
                     is MdBlock.CodeBlock -> CodeBlockView(block.language, block.code, palette)

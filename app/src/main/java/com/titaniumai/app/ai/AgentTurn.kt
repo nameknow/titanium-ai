@@ -111,7 +111,7 @@ class AgentTurn(
         _traceSteps + transientSteps
 
     fun recordToolSources(sources: List<String>, isError: Boolean) {
-        sourceCount += sources.size.coerceAtLeast(if (isError) 0 else 1)
+        if (!isError) sourceCount += sources.size
     }
 
     fun recordToolSources(
@@ -120,12 +120,12 @@ class AgentTurn(
         traceType: TraceStepType,
         isError: Boolean
     ) {
+        if (isError) return
         if (traceType == TraceStepType.CAPABILITY) {
             sourceCount += traceSources.size
             return
         }
-        val count = if (traceSources.isNotEmpty()) traceSources.size else legacySources.size
-        sourceCount += count.coerceAtLeast(if (isError) 0 else 1)
+        sourceCount += if (traceSources.isNotEmpty()) traceSources.size else legacySources.size
     }
 
     fun recordToolTurn(record: ToolTurnRecord) {

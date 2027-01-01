@@ -113,6 +113,16 @@ class TraceStepAndBudgetTest {
             assertEquals(sampleSteps, loadedV6.traceSteps)
             assertEquals("https://www.kotlinlang.org/docs/home.html", loadedV6.traceSteps.single().sources.single().url)
         }
+
+        val parsedLegacy = TraceStepCodec.fromLegacyMarkdown(
+            "**web_search**: 2 kaynak\n- [Kotlin](https://www.kotlinlang.org/docs)\n- [Compose](https://developer.android.com/compose)\n\n**mcp_github**: bağlantı hatası"
+        )
+        assertEquals(2, parsedLegacy.size)
+        assertEquals(TraceStepType.WEB_SEARCH, parsedLegacy[0].type)
+        assertEquals(2, parsedLegacy[0].sources.size)
+        assertEquals("kotlinlang.org", parsedLegacy[0].sources[0].domain)
+        assertEquals(TraceStepType.MCP, parsedLegacy[1].type)
+        assertEquals(TraceStepStatus.FAILED, parsedLegacy[1].status)
     }
 
     @Test

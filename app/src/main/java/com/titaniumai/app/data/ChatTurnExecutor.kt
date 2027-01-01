@@ -26,6 +26,24 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
 
+internal data class TurnExecutionRequest(
+    val model: ModelSpec,
+    val settings: AppSettings,
+    val activeSkills: List<SkillItem>,
+    val activeMcpServers: List<McpServerConfig>,
+    val historyForModel: List<ChatMessage>,
+    val targetAssistant: ChatMessage,
+    val preloadedAttachments: Map<String, List<AttachmentItem>>,
+    val detectedRepo: Pair<String, String>?,
+    val isContinuation: Boolean,
+    val explicitMcpIds: List<String> = emptyList(),
+    val explicitSkillIds: List<String> = emptyList(),
+    val onUpdate: (ChatMessage) -> Unit,
+    val onDiscard: (String) -> Unit = {},
+    val onNotice: (String, NoticeTone, NoticeScope) -> Unit = { _, _, _ -> },
+    val onApprovalRequired: (suspend (ToolApprovalRequest) -> ToolApprovalDecision)? = null
+)
+
 internal class ChatTurnExecutor(
     private val db: ChatStore, vault: SecretStore, private val aiClient: AiGateway,
     webSearcher: WebSearcher, repoInspector: GitHubRepoInspector,
@@ -34,6 +52,16 @@ internal class ChatTurnExecutor(
 ) {
     private val agentLoop = AgentLoop(maxSteps = AgentLoop.DEFAULT_MAX_STEPS)
     private val toolAssembler = TurnToolAssembler(db, vault, webSearcher, repoInspector, mcpSessionManager, ioDispatcher)
+
+    suspend fun executeTurn(request: TurnExecutionRequest) = executeTurn(
+        model = request.model, settings = request.settings, activeSkills = request.activeSkills,
+        activeMcpServers = request.activeMcpServers, historyForModel = request.historyForModel,
+        targetAssistant = request.targetAssistant, preloadedAttachments = request.preloadedAttachments,
+        detectedRepo = request.detectedRepo, isContinuation = request.isContinuation,
+        explicitMcpIds = request.explicitMcpIds, explicitSkillIds = request.explicitSkillIds,
+        onUpdate = request.onUpdate, onDiscard = request.onDiscard,
+        onNotice = request.onNotice, onApprovalRequired = request.onApprovalRequired
+    )
 
     suspend fun executeTurn(
         model: ModelSpec, settings: AppSettings, activeSkills: List<SkillItem>, activeMcpServers: List<McpServerConfig>,

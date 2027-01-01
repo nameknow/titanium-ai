@@ -14,6 +14,9 @@ import com.titaniumai.app.ai.tools.SlashCommandParser
 import com.titaniumai.app.ai.trace.TraceStepType
 import com.titaniumai.app.data.McpServerConfig
 import com.titaniumai.app.data.SkillItem
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.JsonObject
 import org.junit.Assert.assertEquals
@@ -117,5 +120,46 @@ class CapabilityActivatorTest {
         assertEquals(listOf("skill_ki"), standaloneSkill.matchedSkillIds)
         assertEquals(SlashCommandParser.SLASH_ONLY_FALLBACK_PROMPT, standaloneSkill.cleanedPrompt)
         assertTrue(SkillResolver.clipInstruction("a".repeat(1_200)).length <= SkillResolver.MAX_SKILL_INSTRUCTION_CHARS)
+    }
+
+    @Test
+    fun activatorHandlesExceptionsEmptyResultsAndConcurrentCallsSafely() = runTest {
+        val server = McpServerConfig("mcp_docs", "Docs", "https://docs.example.com/mcp", enabled = true)
+        val stubTool = object : AppTool {
+            override val isReadOnly: Boolean = true
+            override val definition = ToolDefinition("mcp_docs_search", "Search", """{"type":"object"}""")
+            override suspend fun execute(args: JsonObject) = ToolExecutionResult("ok", "ok")
+        }
+        var attempts = 0
+        val activator = CapabilityActivator.createToolOrNull(
+            unloadedServers = listOf(server),
+            unloadedSkills = emptyList(),
+            usedToolNames = mutableSetOf(),
+            loadServerTools = { _, _ ->
+                attempts++
+                when (attempts) {
+                    1 -> throw RuntimeException("geçici ağ hatası")
+                    2 -> emptyList<AppTool>() to null
+                    else -> {
+                        delay(50)
+                        listOf(stubTool) to null
+                    }
+                }
+            }
+        )!!
+        val args = JsonSafe.parse("""{"type":"mcp","id":"mcp_docs"}""").asObj()!!
+        assertTrue(activator.execute(args).isError)
+        val emptyRes = activator.execute(args)
+        assertFalse(emptyRes.isError)
+        assertTrue(emptyRes.discoveredTools.isEmpty())
+
+        val (r1, r2) = coroutineScope {
+            val d1 = async { activator.execute(args) }
+            val d2 = async { activator.execute(args) }
+            d1.await() to d2.await()
+        }
+        assertEquals(3, attempts)
+        assertEquals(1, listOf(r1, r2).count { it.discoveredTools.isNotEmpty() })
+        assertEquals(1, listOf(r1, r2).count { it.summary.contains("zaten etkin") })
     }
 }

@@ -89,6 +89,7 @@ class AgentLoop(
                     (stepResult.thinking.isNotBlank() || stepResult.usage.outputTokens > 0 || turn.totalUsage.outputTokens > 0)
                 if (needsRecovery && !recoveryAttempted) {
                     recoveryAttempted = true
+                    turn.beginStep()
                     val recovered = if (onRecoveryStep != null) {
                         onRecoveryStep(turn.toolTurns, turn.combinedThinking(), chunkHandler)
                     } else {
@@ -145,6 +146,7 @@ class AgentLoop(
         turn.addTraceLine("Maksimum araç adımı (${turn.maxSteps}) sınırına ulaşıldı; toplanan verilerle yanıt derleniyor.")
         onTraceUpdate(AgentTraceUpdate(turn.traceMarkdown, turn.sourceCount, isRunningTool = false, steps = turn.traceSteps, inFlightToolCount = 0))
 
+        turn.beginStep()
         val synthesis = runStep(emptyList(), turn.toolTurns, chunkHandler)
         turn.commitStepUsage(synthesis.usage)
         turn.appendStepThinking(synthesis.thinking)
@@ -153,6 +155,7 @@ class AgentLoop(
             (synthesis.thinking.isNotBlank() || synthesis.usage.outputTokens > 0 || turn.totalUsage.outputTokens > 0)
         if (synthesisNeedsRecovery && !recoveryAttempted) {
             recoveryAttempted = true
+            turn.beginStep()
             val recovered = if (onRecoveryStep != null) {
                 onRecoveryStep(turn.toolTurns, turn.combinedThinking(), chunkHandler)
             } else {

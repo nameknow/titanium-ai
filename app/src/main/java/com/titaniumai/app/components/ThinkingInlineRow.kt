@@ -30,6 +30,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -47,6 +48,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.titaniumai.app.ai.trace.ProcessPhaseResolver
 import com.titaniumai.app.ai.trace.TraceStep
+import com.titaniumai.app.ai.trace.TraceStepCodec
 import com.titaniumai.app.ai.trace.TraceStepStatus
 import com.titaniumai.app.data.ProcessPhase
 import com.titaniumai.app.ui.LocalTitaniumPalette
@@ -62,10 +64,13 @@ fun ThinkingInlineRow(
     traceSteps: List<TraceStep> = emptyList(),
     modifier: Modifier = Modifier
 ) {
-    val hasTrace = traceSteps.isNotEmpty() || searchTrace.isNotBlank()
+    val resolvedSteps = remember(traceSteps, searchTrace) {
+        traceSteps.ifEmpty { TraceStepCodec.fromLegacyMarkdown(searchTrace) }
+    }
+    val hasTrace = resolvedSteps.isNotEmpty() || searchTrace.isNotBlank()
     val hasThinking = thinking.isNotBlank()
     val hasContent = hasThinking || hasTrace
-    val inFlightCount = traceSteps.count { it.status == TraceStepStatus.RUNNING }
+    val inFlightCount = resolvedSteps.count { it.status == TraceStepStatus.RUNNING }
     val isLive = activePhase != ProcessPhase.IDLE
     if (!hasContent && !isLive) return
 
@@ -81,6 +86,7 @@ fun ThinkingInlineRow(
     val forcedTag = if (thinkingForcedByModel) " (model varsayılanı)" else ""
     val label = when {
         activePhase == ProcessPhase.SEARCHING -> "Araştırılıyor..."
+        activePhase == ProcessPhase.SYNTHESIZING -> "Yanıt hazırlanıyor..."
         activePhase == ProcessPhase.THINKING -> "Düşünüyor..."
         activePhase == ProcessPhase.RESPONDING -> "Yanıtlanıyor..."
         hasTrace && hasThinking -> {
@@ -89,7 +95,7 @@ fun ThinkingInlineRow(
         }
         hasTrace -> {
             if (searchSourceCount > 0) "$searchSourceCount kaynak araştırıldı"
-            else traceSteps.lastOrNull()?.summary?.ifBlank { null } ?: "Araştırma tamamlandı"
+            else resolvedSteps.lastOrNull()?.summary?.ifBlank { null } ?: "Araştırma tamamlandı"
         }
         else -> {
             if (thinkingSeconds > 0) "$thinkingSeconds sn düşünüldü$forcedTag" else "Düşünme süreci$forcedTag"
@@ -179,8 +185,8 @@ fun ThinkingInlineRow(
                     }
                     .padding(start = 14.dp)
             ) {
-                if (traceSteps.isNotEmpty()) {
-                    TraceStepRenderer(steps = traceSteps)
+                if (resolvedSteps.isNotEmpty()) {
+                    TraceStepRenderer(steps = resolvedSteps)
                 } else if (searchTrace.isNotBlank()) {
                     MarkdownText(markdown = searchTrace.trim())
                 }

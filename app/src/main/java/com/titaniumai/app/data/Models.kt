@@ -149,7 +149,8 @@ enum class ProcessPhase {
     IDLE,
     RESPONDING,
     THINKING,
-    SEARCHING
+    SEARCHING,
+    SYNTHESIZING
 }
 
 enum class McpTrustMode(val label: String) {

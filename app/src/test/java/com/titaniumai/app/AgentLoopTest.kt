@@ -91,9 +91,31 @@ class AgentLoopTest {
             }
         }
 
-        assertEquals(2, result.stepsExecuted)
+        assertEquals(3, result.stepsExecuted)
         assertEquals(3, totalInvocations)
         assertEquals("Sentez yanıtı", result.finalText)
         assertTrue(result.traceMarkdown.contains("Araç bulunamadı"))
+    }
+
+    @Test
+    fun recordToolSourcesCountsOnlyRealSourcesForNonErrorCalls() {
+        val turn = com.titaniumai.app.ai.AgentTurn()
+        turn.recordToolSources(emptyList(), isError = false)
+        turn.recordToolSources(emptyList(), emptyList(), com.titaniumai.app.ai.trace.TraceStepType.WEB_SEARCH, isError = false)
+        assertEquals(0, turn.sourceCount)
+        turn.recordToolSources(
+            listOf(com.titaniumai.app.ai.trace.TraceSource.fromUrl("A", "https://example.com/a")),
+            emptyList(),
+            com.titaniumai.app.ai.trace.TraceStepType.WEB_SEARCH,
+            isError = true
+        )
+        assertEquals(0, turn.sourceCount)
+        turn.recordToolSources(
+            listOf(com.titaniumai.app.ai.trace.TraceSource.fromUrl("A", "https://example.com/a")),
+            emptyList(),
+            com.titaniumai.app.ai.trace.TraceStepType.WEB_SEARCH,
+            isError = false
+        )
+        assertEquals(1, turn.sourceCount)
     }
 }
