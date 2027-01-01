@@ -27,6 +27,15 @@ sealed class AiError(
         isRetryable = false
     )
 
+    class QuotaExhaustedError(
+        val providerName: String,
+        val rawDetail: String = ""
+    ) : AiError(
+        userMessage = "$providerName kredi veya kota limiti doldu (HTTP 402). Yedek anahtar ekleyin veya kredinizi kontrol edin.",
+        httpCode = 402,
+        isRetryable = false
+    )
+
     class RateLimitError(
         val retryAfterSeconds: Int? = null,
         val rawDetail: String = ""
@@ -125,7 +134,9 @@ sealed class AiError(
             val lower = detail.lowercase()
             return when {
                 statusCode == 401 || statusCode == 403 -> AuthError(statusCode, providerName, detail)
+                statusCode == 402 -> QuotaExhaustedError(providerName, detail)
                 statusCode == 404 -> ModelNotFoundError(modelId.ifBlank { providerName }, detail)
+                statusCode == 429 && isQuotaExhaustedHint(lower) -> QuotaExhaustedError(providerName, detail)
                 statusCode == 429 -> RateLimitError(parseRetryAfterSeconds(retryAfterHeader), detail)
                 statusCode == 413 || (statusCode == 400 && isContextOverflowHint(lower)) ->
                     ContextOverflowError(detail)
@@ -192,6 +203,12 @@ sealed class AiError(
                 }
             }
         }
+
+        private fun isQuotaExhaustedHint(lower: String): Boolean =
+            lower.contains("insufficient_quota") ||
+                lower.contains("exceeded your current quota") ||
+                lower.contains("out of credits") ||
+                lower.contains("credit balance")
 
         private fun isContextOverflowHint(lower: String): Boolean =
             lower.contains("context length") ||

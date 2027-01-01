@@ -3,13 +3,14 @@ package com.titaniumai.app.ai
 import com.titaniumai.app.ai.capabilities.CapabilityFallback
 import com.titaniumai.app.ai.capabilities.CapabilityFallbackCache
 import com.titaniumai.app.ai.capabilities.ReasoningFallbackOverride
-import com.titaniumai.app.ai.capabilities.StreamOptionsFallbackOverride
 import com.titaniumai.app.data.ApiFormat
 import com.titaniumai.app.data.AttachmentItem
 import com.titaniumai.app.data.ChatMessage
+import com.titaniumai.app.data.KeyRotationPool
 import com.titaniumai.app.data.ModelSpec
 import com.titaniumai.app.data.ProviderId
 import com.titaniumai.app.data.ReasoningEffort
+import com.titaniumai.app.data.ResolvedEndpoint
 import com.titaniumai.app.data.SecretReadStatus
 import com.titaniumai.app.data.SecretStore
 import kotlinx.coroutines.CancellationException
@@ -46,14 +47,8 @@ interface AiGateway {
         options: StreamOptions,
         onChunk: (StreamChunk) -> Unit
     ): ProtocolStreamResult = streamReply(
-        model = model,
-        history = history,
-        systemPrompt = systemPrompt,
-        effort = effort,
-        attachmentsByMessageId = attachmentsByMessageId,
-        tools = tools,
-        toolTurns = toolTurns,
-        onChunk = onChunk
+        model = model, history = history, systemPrompt = systemPrompt, effort = effort,
+        attachmentsByMessageId = attachmentsByMessageId, tools = tools, toolTurns = toolTurns, onChunk = onChunk
     )
 
     suspend fun fetchAvailableModels(provider: ProviderId): List<ModelSpec>
@@ -77,15 +72,7 @@ class AiClient(
         toolTurns: List<ToolTurnRecord>,
         onChunk: (StreamChunk) -> Unit
     ): ProtocolStreamResult = streamReply(
-        model = model,
-        history = history,
-        systemPrompt = systemPrompt,
-        effort = effort,
-        attachmentsByMessageId = attachmentsByMessageId,
-        tools = tools,
-        toolTurns = toolTurns,
-        options = StreamOptions(),
-        onChunk = onChunk
+        model, history, systemPrompt, effort, attachmentsByMessageId, tools, toolTurns, StreamOptions(), onChunk
     )
 
     override suspend fun streamReply(
@@ -99,104 +86,124 @@ class AiClient(
         options: StreamOptions,
         onChunk: (StreamChunk) -> Unit
     ): ProtocolStreamResult = withContext(Dispatchers.IO) {
-        val keyStatus = vault.readApiKeyStatus(model.provider)
-        val apiKey = when (keyStatus) {
-            is SecretReadStatus.DecryptFailed -> throw AiError.ConfigurationError(
-                "${model.provider.displayName} API anahtarı Keystore ile çözülemedi. Sol menüden API sayfasına gidip anahtarınızı yeniden girin."
-            )
-            is SecretReadStatus.Ok -> keyStatus.value
-            SecretReadStatus.Missing -> ""
-        }
-        if (model.provider.requiresApiKey && apiKey.isBlank()) {
+        val candidates = KeyRotationPool.resolveCandidates(vault, model)
+        if (candidates.isEmpty()) {
+            val status = vault.readApiKeyStatus(model.provider)
+            if (status is SecretReadStatus.DecryptFailed) {
+                throw AiError.ConfigurationError(
+                    "${model.provider.displayName} API anahtarı Keystore ile çözülemedi. Sol menüden API sayfasına gidip anahtarınızı yeniden girin."
+                )
+            }
             throw AiError.ConfigurationError(
                 "${model.provider.displayName} için API anahtarı bulunamadı. Sol menüden API sayfasına gidip anahtarınızı ekleyin."
             )
         }
-        val baseUrl = vault.getBaseUrl(model.provider).trimEnd('/')
-        if (baseUrl.isBlank()) {
-            throw AiError.ConfigurationError(
-                "${model.provider.displayName} için Base URL ayarlanmamış. API ekranından sunucu adresini girin."
-            )
-        }
 
-        val protocol = when (model.provider.format) {
+        var lastError: AiError? = null
+        for ((idx, endpoint) in candidates.withIndex()) {
+            if (endpoint.baseUrl.isBlank()) {
+                throw AiError.ConfigurationError(
+                    "${model.provider.displayName} için Base URL ayarlanmamış. API ekranından sunucu adresini girin."
+                )
+            }
+            var emittedAnyText = false
+            try {
+                val res = executeWithEndpoint(
+                    endpoint = endpoint, model = model, history = history, systemPrompt = systemPrompt,
+                    effort = effort, attachmentsByMessageId = attachmentsByMessageId, tools = tools,
+                    toolTurns = toolTurns, options = options, allowRetries = candidates.size == 1,
+                    onTextEmitted = { emittedAnyText = true }, onChunk = onChunk
+                )
+                KeyRotationPool.markKeySuccess(endpoint.poolKeyId)
+                return@withContext res
+            } catch (c: CancellationException) {
+                throw c
+            } catch (err: AiError) {
+                lastError = err
+                val hasNext = idx + 1 < candidates.size
+                if (!emittedAnyText && hasNext && KeyRotationPool.isFailoverError(err)) {
+                    KeyRotationPool.markKeyFailed(endpoint.poolKeyId, err)
+                    val nextLabel = candidates[idx + 1].label
+                    options.onFallbackNotice("${model.provider.displayName}: ${endpoint.label} kotası/hatası nedeniyle '$nextLabel' anahtarına geçildi.")
+                    continue
+                }
+                if (KeyRotationPool.isFailoverError(err)) {
+                    KeyRotationPool.markKeyFailed(endpoint.poolKeyId, err)
+                }
+                throw err
+            }
+        }
+        throw (lastError ?: AiError.ConfigurationError("${model.provider.displayName} için kullanılabilir API anahtarı yok."))
+    }
+
+    private suspend fun executeWithEndpoint(
+        endpoint: ResolvedEndpoint,
+        model: ModelSpec,
+        history: List<ChatMessage>,
+        systemPrompt: String,
+        effort: ReasoningEffort,
+        attachmentsByMessageId: Map<String, List<AttachmentItem>>,
+        tools: List<ToolDefinition>,
+        toolTurns: List<ToolTurnRecord>,
+        options: StreamOptions,
+        allowRetries: Boolean,
+        onTextEmitted: () -> Unit,
+        onChunk: (StreamChunk) -> Unit
+    ): ProtocolStreamResult {
+        val protocol = when (endpoint.format) {
             ApiFormat.OPENAI_COMPAT -> openAiProtocol
             ApiFormat.GEMINI -> geminiProtocol
             ApiFormat.ANTHROPIC -> anthropicProtocol
         }
-
         var streamOptionsOverride = fallbackCache.streamOptionsOverride(model.uniqueKey)
         var cacheOverride = fallbackCache.cacheOverride(model.uniqueKey)
         var reasoningOverride = options.reasoningOverride ?: fallbackCache.reasoningOverride(model.uniqueKey)
         var streamOptionsRetries = 0
         var cacheRetries = 0
         var reasoningRetries = 0
-        var emittedAnyText = false
+        var emitted = false
 
         while (true) {
             val request = ProtocolRequest(
-                baseUrl = baseUrl,
-                apiKey = apiKey,
-                model = model,
-                history = history,
-                systemPrompt = systemPrompt,
-                effort = effort,
-                attachmentsByMessageId = attachmentsByMessageId,
-                tools = tools,
-                toolTurns = toolTurns,
-                reasoningFallback = reasoningOverride,
-                cacheFallback = cacheOverride,
-                streamOptionsFallback = streamOptionsOverride,
-                dynamicTurnContext = options.dynamicTurnContext,
-                sessionId = options.sessionId
+                baseUrl = endpoint.baseUrl, apiKey = endpoint.apiKey, model = model, history = history,
+                systemPrompt = systemPrompt, effort = effort, attachmentsByMessageId = attachmentsByMessageId,
+                tools = tools, toolTurns = toolTurns, reasoningFallback = reasoningOverride,
+                cacheFallback = cacheOverride, streamOptionsFallback = streamOptionsOverride,
+                dynamicTurnContext = options.dynamicTurnContext, sessionId = options.sessionId
             )
             try {
-                return@withContext AiError.withRetry(
-                    maxRetries = 2,
-                    canRetry = { !emittedAnyText }
-                ) {
+                return AiError.withRetry(maxRetries = if (allowRetries) 2 else 0, canRetry = { !emitted }) {
                     protocol.stream(request) { chunk ->
-                        if (chunk.textDelta.isNotEmpty()) {
-                            emittedAnyText = true
-                        }
+                        if (chunk.textDelta.isNotEmpty()) { emitted = true; onTextEmitted() }
                         onChunk(chunk)
                     }
                 }
             } catch (c: CancellationException) {
                 throw c
             } catch (err: AiError) {
-                if (emittedAnyText) throw err
+                if (emitted) throw err
                 if (CapabilityFallback.isStreamOptionsParamError(err) && streamOptionsRetries < 1) {
-                    val nextStreamOpts = CapabilityFallback.nextStreamOptionsFallback(streamOptionsOverride) ?: throw err
-                    streamOptionsOverride = nextStreamOpts
-                    fallbackCache.setStreamOptionsOverride(model.uniqueKey, nextStreamOpts)
-                    streamOptionsRetries++
-                    continue
+                    val next = CapabilityFallback.nextStreamOptionsFallback(streamOptionsOverride) ?: throw err
+                    streamOptionsOverride = next; fallbackCache.setStreamOptionsOverride(model.uniqueKey, next)
+                    streamOptionsRetries++; continue
                 }
                 if (CapabilityFallback.isCacheParamError(err) && cacheRetries < 1) {
-                    val nextCache = CapabilityFallback.nextCacheFallback(err, cacheOverride) ?: throw err
-                    cacheOverride = nextCache
-                    fallbackCache.setCacheOverride(model.uniqueKey, nextCache)
-                    cacheRetries++
-                    continue
+                    val next = CapabilityFallback.nextCacheFallback(err, cacheOverride) ?: throw err
+                    cacheOverride = next; fallbackCache.setCacheOverride(model.uniqueKey, next)
+                    cacheRetries++; continue
                 }
                 if (CapabilityFallback.isReasoningParamError(err) && reasoningRetries < 2) {
-                    val nextReasoning = CapabilityFallback.nextReasoningFallback(model, reasoningOverride) ?: throw err
-                    reasoningOverride = nextReasoning
-                    if (options.reasoningOverride == null) {
-                        fallbackCache.setReasoningOverride(model.uniqueKey, nextReasoning)
-                    }
-                    if (effort == ReasoningEffort.OFF && nextReasoning == ReasoningFallbackOverride.DROP_REASONING && options.reasoningOverride == null) {
+                    val next = CapabilityFallback.nextReasoningFallback(model, reasoningOverride) ?: throw err
+                    reasoningOverride = next
+                    if (options.reasoningOverride == null) fallbackCache.setReasoningOverride(model.uniqueKey, next)
+                    if (effort == ReasoningEffort.OFF && next == ReasoningFallbackOverride.DROP_REASONING && options.reasoningOverride == null) {
                         options.onFallbackNotice("${model.displayName} düşünme kapatma parametresini desteklemiyor; varsayılan ayar ile devam edildi.")
                     }
-                    reasoningRetries++
-                    continue
+                    reasoningRetries++; continue
                 }
                 throw err
             }
         }
-        @Suppress("UNREACHABLE_CODE")
-        error("Unreachable")
     }
 
     override suspend fun fetchAvailableModels(provider: ProviderId): List<ModelSpec> =

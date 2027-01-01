@@ -2,6 +2,7 @@ package com.titaniumai.app.ai
 
 import com.titaniumai.app.ai.trace.TraceSource
 import com.titaniumai.app.ai.trace.TraceStepType
+import com.titaniumai.app.data.StoredAttachment
 import kotlinx.serialization.json.JsonObject
 
 data class ToolDefinition(
@@ -38,7 +39,8 @@ data class ToolExecutionResult(
     val isError: Boolean = false,
     val discoveredTools: List<AppTool> = emptyList(),
     val traceSources: List<TraceSource> = emptyList(),
-    val traceType: TraceStepType = TraceStepType.TOOL
+    val traceType: TraceStepType = TraceStepType.TOOL,
+    val generatedAttachments: List<StoredAttachment> = emptyList()
 )
 
 interface AppTool {

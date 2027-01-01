@@ -3,9 +3,9 @@ package com.titaniumai.app.ai.agent
 import com.titaniumai.app.ai.ToolExecutionResult
 
 data class AgentBudgetConfig(
-    val maxSteps: Int = 6,
-    val maxTotalToolCalls: Int = 10,
-    val maxCallsPerServer: Int = 4,
+    val maxSteps: Int = 8,
+    val maxTotalToolCalls: Int = 16,
+    val maxCallsPerServer: Int = 10,
     val maxConsecutiveErrorsPerTool: Int = 2,
     val maxSingleOutputChars: Int = DEFAULT_MAX_SINGLE_OUTPUT_CHARS,
     val maxTotalOutputChars: Int = DEFAULT_MAX_TOTAL_OUTPUT_CHARS,
@@ -15,7 +15,7 @@ data class AgentBudgetConfig(
 ) {
     companion object {
         const val DEFAULT_MAX_SINGLE_OUTPUT_CHARS = 6_000
-        const val DEFAULT_MAX_TOTAL_OUTPUT_CHARS = 18_000
+        const val DEFAULT_MAX_TOTAL_OUTPUT_CHARS = 32_000
         const val DEFAULT_MAX_WEB_RESULTS = 4
         const val DEFAULT_MAX_WEB_SNIPPET_CHARS = 520
     }

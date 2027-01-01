@@ -4,6 +4,7 @@ import com.titaniumai.app.ai.agent.AgentBudgetConfig
 import com.titaniumai.app.ai.agent.AgentBudgetTracker
 import com.titaniumai.app.ai.agent.ParallelToolExecutor
 import com.titaniumai.app.ai.trace.TraceStep
+import com.titaniumai.app.data.StoredAttachment
 
 data class AgentTraceUpdate(
     val traceMarkdown: String,
@@ -23,7 +24,8 @@ data class AgentLoopResult(
     val isTruncated: Boolean = false,
     val accumulatedToolChars: Int = 0,
     val recoveryAttempted: Boolean = false,
-    val traceSteps: List<TraceStep> = emptyList()
+    val traceSteps: List<TraceStep> = emptyList(),
+    val generatedAttachments: List<StoredAttachment> = emptyList()
 )
 
 typealias AgentStepRunner = suspend (
@@ -178,6 +180,6 @@ class AgentLoop(
     }
 
     companion object {
-        const val DEFAULT_MAX_STEPS = 6
+        const val DEFAULT_MAX_STEPS = 8
     }
 }

@@ -80,6 +80,11 @@ object ModelDiscoveryClient {
         val endpoint = when (provider) {
             ProviderId.GEMINI -> "$baseUrl/models"
             ProviderId.OLLAMA -> "${baseUrl.removeSuffix("/v1")}/api/tags"
+            ProviderId.CLOUDFLARE -> {
+                val acc = vault.getCloudflareAccountId().trim()
+                if (acc.isBlank()) throw IllegalStateException("Cloudflare Workers AI için önce Account ID girin.")
+                "$baseUrl/accounts/$acc/ai/models/search"
+            }
             else -> "$baseUrl/models"
         }
         val conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
@@ -115,7 +120,7 @@ object ModelDiscoveryClient {
         }
 
         val root = JsonSafe.parse(raw).asObj() ?: return@withContext emptyList()
-        val array = root.arr("data") ?: root.arr("models") ?: return@withContext emptyList()
+        val array = root.arr("data") ?: root.arr("models") ?: root.arr("result") ?: return@withContext emptyList()
         array.take(60).mapIndexedNotNull { idx, el ->
             val item = el.asObj() ?: return@mapIndexedNotNull null
             val rawId = item.str("id") ?: item.str("name") ?: return@mapIndexedNotNull null

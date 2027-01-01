@@ -275,6 +275,7 @@ object ParallelToolExecutor {
         turn.addTraceStep(step)
         turn.addTraceLine("**${call.name}**: $summary")
         turn.recordToolSources(result.traceSources, result.sources, resolvedType, result.isError)
+        if (!result.isError && result.generatedAttachments.isNotEmpty()) turn.addGeneratedAttachments(result.generatedAttachments)
     }
 
     private fun runningStepFor(call: ToolCallRequest, type: TraceStepType): TraceStep {
@@ -290,7 +291,7 @@ object ParallelToolExecutor {
         TraceStepType.GITHUB -> "GitHub"
         TraceStepType.MCP -> "MCP"
         TraceStepType.CAPABILITY -> "Yetenek"
-        TraceStepType.COUNCIL -> "Konsey"
+        TraceStepType.IMAGE_GEN -> "Görsel üretimi"
         TraceStepType.TOOL -> toolName
     }
 

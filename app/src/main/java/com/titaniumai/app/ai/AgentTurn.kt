@@ -5,6 +5,7 @@ import com.titaniumai.app.ai.trace.TraceStep
 import com.titaniumai.app.ai.trace.TraceStepType
 import com.titaniumai.app.data.ChatMessage
 import com.titaniumai.app.data.MessageRole
+import com.titaniumai.app.data.StoredAttachment
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
@@ -23,6 +24,7 @@ class AgentTurn(
     private val _toolTurns = mutableListOf<ToolTurnRecord>()
     private val _traceLines = initialTraceLines.toMutableList()
     private val _traceSteps = initialTraceSteps.toMutableList()
+    private val _generatedAttachments = mutableListOf<StoredAttachment>()
     private val executedCallSignatures = mutableSetOf<Pair<String, String>>()
     private val combinedThinkingBuf = StringBuilder()
 
@@ -104,6 +106,10 @@ class AgentTurn(
         _traceSteps.add(step)
     }
 
+    fun addGeneratedAttachments(items: List<StoredAttachment>) {
+        if (items.isNotEmpty()) _generatedAttachments.addAll(items)
+    }
+
     fun previewTraceWith(transientLine: String): String =
         (_traceLines + transientLine).joinToString("\n\n")
 
@@ -149,7 +155,8 @@ class AgentTurn(
         isTruncated = isTruncated,
         accumulatedToolChars = accumulatedToolChars,
         recoveryAttempted = recoveryAttempted,
-        traceSteps = traceSteps
+        traceSteps = traceSteps,
+        generatedAttachments = _generatedAttachments.toList()
     )
 
     companion object {
