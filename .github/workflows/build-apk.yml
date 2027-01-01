@@ -70,12 +70,21 @@ jobs:
                   if m:
                       errors.append(f"Unicode emoji U+{ord(m.group(0)):04X} found in UI file: {p}")
 
-          # 4. No ?key= or &key= in GeminiProtocol.kt / ModelDiscoveryClient.kt
-          for name in ("GeminiProtocol.kt", "ModelDiscoveryClient.kt"):
+          # 4. No ?key= or &key= in GeminiProtocol.kt / ModelDiscoveryClient.kt / ImageGenProtocol.kt
+          for name in ("GeminiProtocol.kt", "ModelDiscoveryClient.kt", "ImageGenProtocol.kt"):
               p = root / "app/src/main/java/com/titaniumai/app/ai" / name
-              text = p.read_text(encoding="utf-8")
-              if "?key=" in text or "&key=" in text:
-                  errors.append(f"Query-param API key found in {p}")
+              if p.exists():
+                  text = p.read_text(encoding="utf-8")
+                  if "?key=" in text or "&key=" in text:
+                      errors.append(f"Query-param API key found in {p}")
+
+          # 5. Zero IntrinsicSize.Min / IntrinsicSize.Max in Compose UI
+          intrinsic_pat = re.compile(r"\bIntrinsicSize\.(Min|Max)\b")
+          for p in sorted(root.rglob("*.kt")):
+              if "build/" in p.as_posix():
+                  continue
+              if intrinsic_pat.search(p.read_text(encoding="utf-8")):
+                  errors.append(f"IntrinsicSize usage found in {p}")
 
           if errors:
               print("STATIC AUDIT FAILED:")
