@@ -39,30 +39,30 @@ private data class DocSection(
 
 private val TitaniumDocs = listOf(
     DocSection(
-        title = "Sağlayıcı Bazlı Efor, Akıl Yürütme ve Dürüst Durum",
-        summary = "Her modelin gerçek akıl yürütme yeteneğine göre doğru istek parametresi gönderilir ve <think> blokları ayrıştırılır.",
+        title = "Protokol Güvenilirliği, Gemini İmza ve Boş Yanıt Kurtarma",
+        summary = "Araç çağrısı imzaları ve kapanmayan düşünme akışları kayıpsız yönetilir.",
         bullets = listOf(
-            "Model Yetenek Katmanı: OpenRouter, Anthropic (adaptive ve legacy), Gemini 2.5/3/4, OpenAI, DeepSeek, Ollama, Groq ve özel uç noktalar için doğru efor eşlemesi yapılır.",
-            "Otomatik Fallback: Reddedilen reasoning/cache parametresi 1 kez güvenle düşürülür ve oturum içinde önbelleklenir.",
-            "Dürüst Durum Satırı: Araç/düşünme gelmeden yalnızca 'Yanıtlanıyor...' gösterilir; efor Kapalı iken model zorunlu düşünürse '(model varsayılanı)' notu eklenir."
+            "Gemini İmza Round-Trip: Gemini 3/3.5/4 tool çağrılarındaki thoughtSignature alanı part düzeyinde functionCall ile kardeş olarak geri gönderilir; sahte ID functionResponse içine yazılmaz.",
+            "GLM / OpenRouter Kurtarma: Boş reasoning_content alanı reasoning bilgisini gölgelemez; reasoning_details okunur. Kapanmayan <think> bloğu metin olarak kurtarılır ve boş yanıt için 1 otomatik araçsız kurtarma turu çalışır.",
+            "Bağımsız Fallback ve Anthropic Bütçesi: stream_options, cache ve reasoning fallback sayaçları ayrıdır; extended thinking açıkken max_tokens en az max(budget + 8192, 12288) olarak ayarlanır."
         )
     ),
     DocSection(
-        title = "Sade + Paneli, / Slash Komutları ve Hibrit Lazy MCP",
-        summary = "Gereksiz araç şemalarını göndermeden istediğiniz MCP sunucusuna ve Skill'e anında erişin.",
+        title = "Birleşik Durum Makinesi, TraceStep Çipleri ve Bildirimler",
+        summary = "Araç ve düşünme adımları sade, tek satırlı yapısal iz ve kaynak çipleriyle gösterilir.",
         bullets = listOf(
-            "Sadeleşen + Paneli: Ekler, Model, Efor (modele duyarlı) ve Web Araması tek yerde toplanır; MCP ve Skill'ler kendi ekranlarında yönetilir.",
-            "/ Slash Seçici ve Chipler: Composer'da '/' yazdığınızda aktif MCP ve Skill'ler filtrelenir ve seçilenler oturum bazlı chip olarak eklenir.",
-            "Hibrit Lazy MCP ve Tek Çağrı Skill: Basit sohbetlerde MCP şeması yüklenmez; model gerekirse 'activate_mcp_server' çağırır. Skill talimatları ekstra tur açmadan yalnızca ilgili turun bağlamına eklenir."
+            "Birleşik Faz Akışı: Düşünme açık veya aktifken araç adımları tek 'Düşünüyor... >' panelinde toplanır; düşünme kapalıyken 'Araştırılıyor... >' görünür. Araç bitince erken 'Yanıtlanıyor...' geçişi yapılmaz.",
+            "Yapısal TraceStep ve DB v6: Ham URL listesi yerine 14dp Material ikon, 1 satır özet ve 48dp dokunma alanlı yatay kaynak çipleri çizilir. Eski v5 search_trace kayıtları geri uyumlu okunur.",
+            "Kapsamlı Bildirimler: Fallback uyarısı WARNING/TURN olarak gösterilir; yeni tur veya model değişiminde TURN bildirimleri temizlenir, INFO bildirimleri 6 saniye sonra kapanır."
         )
     ),
     DocSection(
-        title = "Prompt Caching, Bağlam Koruması ve Token Sayacı",
-        summary = "Statik sistem promptu sabit kalır, geçici bağlamlar yalnızca son kullanıcı mesajına iliştirilir.",
+        title = "Token Bütçesi, Prompt Caching ve activate_capability",
+        summary = "Tek merkezi bütçe ve tekrarsız prompt yapısı her turda token kullanımını düşürür.",
         bullets = listOf(
-            "Çoklu Sağlayıcı Caching: Anthropic ve OpenRouter Claude/Gemini için ephemeral cache_control, OpenAI için prompt_cache_key, DeepSeek ve Gemini için önbellek token okuması desteklenir.",
-            "Önbellek Göstergesi: Sağlayıcı önbellek isabeti bildirdiğinde yanıt altında 'giriş (önbellek) · çıkış token' olarak gösterilir.",
-            "Kontrollü Paralel Ajan: Adım, çağrı, sunucu, ardışık hata ve çıktı kırpma bütçeleri korunur; bağımsız salt-okunur araçlar en fazla 3 eşzamanlı yürütülür."
+            "Merkezi Bütçe: Tek araç çıktısı 6.000, tur toplamı 18.000 karakterle sınırlıdır. Web araması benzersiz domainlerden en fazla 4 sonuç (180 karakter özet) döndürür; GitHub dosya okuması start_line/end_line destekler.",
+            "Birleşik activate_capability: Yüklenmemiş aktif MCP sunucuları ve Skill'ler tek deterministik katalogda sunulur; hiçbiri yoksa 0 token gönderilir. Skill gövdesi 800 karakterle sınırlanır.",
+            "Prompt Caching ve Paralel Ajan: Statik sistem promptunda çift MCP listesi ve dinamik bağlamda tekrarlı web paragrafı bulunmaz; bağımsız salt-okunur araçlar en fazla 3 eşzamanlı yürütülür."
         )
     ),
     DocSection(

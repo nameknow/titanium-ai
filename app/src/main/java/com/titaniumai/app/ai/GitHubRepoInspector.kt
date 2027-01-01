@@ -219,7 +219,7 @@ class GitHubRepoInspector private constructor(
             readTimeout = 20_000
             setRequestProperty("Accept", if (raw) "application/vnd.github.raw+json" else "application/vnd.github+json")
             setRequestProperty("X-GitHub-Api-Version", "2022-11-28")
-            setRequestProperty("User-Agent", "TitaniumAI-Android/3.4")
+            setRequestProperty("User-Agent", "TitaniumAI-Android/3.5")
             if (token.isNotBlank()) setRequestProperty("Authorization", "Bearer $token")
         }
         try {

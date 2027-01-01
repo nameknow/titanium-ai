@@ -14,7 +14,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AutoAwesome
@@ -51,18 +51,10 @@ import com.titaniumai.app.ui.LocalTitaniumPalette
 import com.titaniumai.app.ui.titaniumCardBorder
 
 @Composable
-fun TraceStepRenderer(
-    steps: List<TraceStep>,
-    modifier: Modifier = Modifier
-) {
+fun TraceStepRenderer(steps: List<TraceStep>, modifier: Modifier = Modifier) {
     if (steps.isEmpty()) return
-    Column(
-        verticalArrangement = Arrangement.spacedBy(4.dp),
-        modifier = modifier.fillMaxWidth()
-    ) {
-        steps.forEach { step ->
-            TraceStepRow(step = step)
-        }
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp), modifier = modifier.fillMaxWidth()) {
+        steps.forEach { step -> TraceStepRow(step = step) }
     }
 }
 
@@ -82,11 +74,7 @@ private fun TraceStepRow(step: TraceStep) {
             modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp)
         ) {
             if (step.status == TraceStepStatus.RUNNING) {
-                CircularProgressIndicator(
-                    modifier = Modifier.size(12.dp),
-                    strokeWidth = 1.5.dp,
-                    color = palette.onSurfaceVariant
-                )
+                CircularProgressIndicator(modifier = Modifier.size(12.dp), strokeWidth = 1.5.dp, color = palette.onSurfaceVariant)
             } else {
                 val icon = when {
                     step.status == TraceStepStatus.FAILED -> Icons.Outlined.ErrorOutline
@@ -96,12 +84,7 @@ private fun TraceStepRow(step: TraceStep) {
                     step.type == TraceStepType.CAPABILITY -> Icons.Outlined.AutoAwesome
                     else -> Icons.Outlined.Build
                 }
-                Icon(
-                    imageVector = icon,
-                    contentDescription = null,
-                    tint = textColor,
-                    modifier = Modifier.size(14.dp)
-                )
+                Icon(imageVector = icon, contentDescription = null, tint = textColor, modifier = Modifier.size(14.dp))
             }
             Spacer(modifier = Modifier.width(6.dp))
             Text(
@@ -114,18 +97,11 @@ private fun TraceStepRow(step: TraceStep) {
         }
 
         if (step.sources.isNotEmpty()) {
-            val visibleSources = if (showAll || step.sources.size <= MAX_DEFAULT_CHIPS) {
-                step.sources
-            } else {
-                step.sources.take(MAX_DEFAULT_CHIPS)
-            }
+            val visibleSources = if (showAll || step.sources.size <= MAX_DEFAULT_CHIPS) step.sources else step.sources.take(MAX_DEFAULT_CHIPS)
             val hiddenCount = (step.sources.size - visibleSources.size).coerceAtLeast(0)
 
-            LazyRow(
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                items(visibleSources, key = { "${step.id}_${it.url}_${it.title}" }) { source ->
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                itemsIndexed(visibleSources, key = { idx, s -> "${step.id}_${idx}_${s.url}" }) { _, source ->
                     SourceChip(
                         source = source,
                         onClick = {
@@ -136,10 +112,7 @@ private fun TraceStepRow(step: TraceStep) {
                 }
                 if (hiddenCount > 0) {
                     item(key = "${step.id}_more") {
-                        MoreSourcesChip(
-                            count = hiddenCount,
-                            onClick = { showAll = true }
-                        )
+                        MoreSourcesChip(count = hiddenCount, onClick = { showAll = true })
                     }
                 }
             }
@@ -148,10 +121,7 @@ private fun TraceStepRow(step: TraceStep) {
 }
 
 @Composable
-private fun SourceChip(
-    source: TraceSource,
-    onClick: () -> Unit
-) {
+private fun SourceChip(source: TraceSource, onClick: () -> Unit) {
     val palette = LocalTitaniumPalette.current
     val shape = RoundedCornerShape(999.dp)
     val chipText = source.domain.ifBlank { source.title }
@@ -173,12 +143,7 @@ private fun SourceChip(
                 .titaniumCardBorder(palette, shape)
                 .padding(horizontal = 10.dp, vertical = 5.dp)
         ) {
-            Icon(
-                imageVector = Icons.Outlined.Public,
-                contentDescription = null,
-                tint = palette.onSurfaceVariant,
-                modifier = Modifier.size(12.dp)
-            )
+            Icon(imageVector = Icons.Outlined.Public, contentDescription = null, tint = palette.onSurfaceVariant, modifier = Modifier.size(12.dp))
             Spacer(modifier = Modifier.width(5.dp))
             Text(
                 text = chipText,
@@ -193,10 +158,7 @@ private fun SourceChip(
 }
 
 @Composable
-private fun MoreSourcesChip(
-    count: Int,
-    onClick: () -> Unit
-) {
+private fun MoreSourcesChip(count: Int, onClick: () -> Unit) {
     val palette = LocalTitaniumPalette.current
     val shape = RoundedCornerShape(999.dp)
     Box(

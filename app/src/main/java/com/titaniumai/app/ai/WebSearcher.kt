@@ -207,7 +207,7 @@ class WebSearcher(
     private suspend fun searchDuckDuckGo(query: String): WebSearchResult {
         val encoded = URLEncoder.encode(query.trim(), "UTF-8")
         val endpoint = "https://html.duckduckgo.com/html/?q=$encoded"
-        val headers = mapOf("User-Agent" to "Mozilla/5.0 (Linux; Android 15) TitaniumAI/3.4")
+        val headers = mapOf("User-Agent" to "Mozilla/5.0 (Linux; Android 15) TitaniumAI/3.5")
         val (err, http) = executeHttp("GET", endpoint, headers, null)
         if (err != null || http == null) return errorResult(query, err ?: "DuckDuckGo bağlantısı kurulamadı.", WebSearchProvider.DUCKDUCKGO)
         if (http.statusCode !in 200..299) {

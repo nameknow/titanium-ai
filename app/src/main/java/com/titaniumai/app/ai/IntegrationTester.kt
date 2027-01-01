@@ -24,7 +24,7 @@ object IntegrationTester {
                 readTimeout = 15_000
                 setRequestProperty("Accept", "application/vnd.github+json")
                 setRequestProperty("X-GitHub-Api-Version", "2022-11-28")
-                setRequestProperty("User-Agent", "TitaniumAI-Android/3.4")
+                setRequestProperty("User-Agent", "TitaniumAI-Android/3.5")
                 setRequestProperty("Authorization", "Bearer $token")
             }
             val (code, body) = try {
