@@ -106,7 +106,11 @@ class AgentTurn(
         record.results.forEach { accumulatedToolChars += it.toolName.length + it.content.length }
     }
 
-    fun toResult(finalText: String, isTruncated: Boolean): AgentLoopResult = AgentLoopResult(
+    fun toResult(
+        finalText: String,
+        isTruncated: Boolean,
+        recoveryAttempted: Boolean = false
+    ): AgentLoopResult = AgentLoopResult(
         finalText = finalText,
         combinedThinking = combinedThinking(),
         traceMarkdown = traceMarkdown,
@@ -114,7 +118,8 @@ class AgentTurn(
         totalUsage = totalUsage,
         stepsExecuted = stepsExecuted,
         isTruncated = isTruncated,
-        accumulatedToolChars = accumulatedToolChars
+        accumulatedToolChars = accumulatedToolChars,
+        recoveryAttempted = recoveryAttempted
     )
 
     companion object {

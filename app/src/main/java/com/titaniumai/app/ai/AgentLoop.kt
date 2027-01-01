@@ -18,12 +18,19 @@ data class AgentLoopResult(
     val totalUsage: TokenUsage,
     val stepsExecuted: Int,
     val isTruncated: Boolean = false,
-    val accumulatedToolChars: Int = 0
+    val accumulatedToolChars: Int = 0,
+    val recoveryAttempted: Boolean = false
 )
 
 typealias AgentStepRunner = suspend (
     tools: List<ToolDefinition>,
     toolTurns: List<ToolTurnRecord>,
+    onChunk: (StreamChunk) -> Unit
+) -> ProtocolStreamResult
+
+typealias AgentRecoveryRunner = suspend (
+    toolTurns: List<ToolTurnRecord>,
+    previousThinking: String,
     onChunk: (StreamChunk) -> Unit
 ) -> ProtocolStreamResult
 
@@ -44,6 +51,7 @@ class AgentLoop(
         onApprovalRequired: (suspend (ToolApprovalRequest) -> ToolApprovalDecision)? = null,
         onChunk: (StreamChunk) -> Unit,
         onTraceUpdate: (AgentTraceUpdate) -> Unit,
+        onRecoveryStep: AgentRecoveryRunner? = null,
         runStep: AgentStepRunner
     ): AgentLoopResult {
         val toolMap = linkedMapOf<String, AppTool>()
@@ -55,6 +63,12 @@ class AgentLoop(
         var definitions = toolMap.values.map { it.definition }.sortedBy { it.name }
         val sessionTrustedServers = mutableSetOf<String>()
         val budget = AgentBudgetTracker(budgetConfig)
+        var recoveryAttempted = false
+
+        val chunkHandler: (StreamChunk) -> Unit = { chunk ->
+            val liveUsage = if (chunk.usage != null) turn.onStreamUsage(chunk.usage) else null
+            onChunk(if (liveUsage != null) chunk.copy(usage = liveUsage) else chunk)
+        }
 
         if (turn.hasTrace) {
             onTraceUpdate(AgentTraceUpdate(turn.traceMarkdown, turn.sourceCount, isRunningTool = false))
@@ -62,15 +76,33 @@ class AgentLoop(
 
         while (turn.canRunNextStep()) {
             turn.beginStep()
-            val stepResult = runStep(definitions, turn.toolTurns) { chunk ->
-                val liveUsage = if (chunk.usage != null) turn.onStreamUsage(chunk.usage) else null
-                onChunk(if (liveUsage != null) chunk.copy(usage = liveUsage) else chunk)
-            }
+            val stepResult = runStep(definitions, turn.toolTurns, chunkHandler)
             turn.commitStepUsage(stepResult.usage)
             turn.appendStepThinking(stepResult.thinking)
 
             if (stepResult.toolCalls.isEmpty()) {
-                return turn.toResult(finalText = stepResult.text, isTruncated = stepResult.isTruncated)
+                val needsRecovery = stepResult.text.isBlank() &&
+                    (stepResult.thinking.isNotBlank() || stepResult.usage.outputTokens > 0 || turn.totalUsage.outputTokens > 0)
+                if (needsRecovery && !recoveryAttempted) {
+                    recoveryAttempted = true
+                    val recovered = if (onRecoveryStep != null) {
+                        onRecoveryStep(turn.toolTurns, turn.combinedThinking(), chunkHandler)
+                    } else {
+                        runStep(emptyList(), turn.toolTurns, chunkHandler)
+                    }
+                    turn.commitStepUsage(recovered.usage)
+                    turn.appendStepThinking(recovered.thinking)
+                    return turn.toResult(
+                        finalText = recovered.text,
+                        isTruncated = recovered.isTruncated,
+                        recoveryAttempted = true
+                    )
+                }
+                return turn.toResult(
+                    finalText = stepResult.text,
+                    isTruncated = stepResult.isTruncated,
+                    recoveryAttempted = recoveryAttempted
+                )
             }
 
             val batch = ParallelToolExecutor.executeBatch(
@@ -109,14 +141,33 @@ class AgentLoop(
         turn.addTraceLine("Maksimum araç adımı (${turn.maxSteps}) sınırına ulaşıldı; toplanan verilerle yanıt derleniyor.")
         onTraceUpdate(AgentTraceUpdate(turn.traceMarkdown, turn.sourceCount, isRunningTool = false))
 
-        val synthesis = runStep(emptyList(), turn.toolTurns) { chunk ->
-            val liveUsage = if (chunk.usage != null) turn.onStreamUsage(chunk.usage) else null
-            onChunk(if (liveUsage != null) chunk.copy(usage = liveUsage) else chunk)
-        }
+        val synthesis = runStep(emptyList(), turn.toolTurns, chunkHandler)
         turn.commitStepUsage(synthesis.usage)
         turn.appendStepThinking(synthesis.thinking)
 
-        return turn.toResult(finalText = synthesis.text, isTruncated = synthesis.isTruncated)
+        val synthesisNeedsRecovery = synthesis.text.isBlank() &&
+            (synthesis.thinking.isNotBlank() || synthesis.usage.outputTokens > 0 || turn.totalUsage.outputTokens > 0)
+        if (synthesisNeedsRecovery && !recoveryAttempted) {
+            recoveryAttempted = true
+            val recovered = if (onRecoveryStep != null) {
+                onRecoveryStep(turn.toolTurns, turn.combinedThinking(), chunkHandler)
+            } else {
+                runStep(emptyList(), turn.toolTurns, chunkHandler)
+            }
+            turn.commitStepUsage(recovered.usage)
+            turn.appendStepThinking(recovered.thinking)
+            return turn.toResult(
+                finalText = recovered.text,
+                isTruncated = recovered.isTruncated,
+                recoveryAttempted = true
+            )
+        }
+
+        return turn.toResult(
+            finalText = synthesis.text,
+            isTruncated = synthesis.isTruncated,
+            recoveryAttempted = recoveryAttempted
+        )
     }
 
     companion object {

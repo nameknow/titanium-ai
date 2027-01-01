@@ -3,6 +3,7 @@ package com.titaniumai.app.ai
 import com.titaniumai.app.ai.capabilities.CapabilityFallback
 import com.titaniumai.app.ai.capabilities.CapabilityFallbackCache
 import com.titaniumai.app.ai.capabilities.ReasoningFallbackOverride
+import com.titaniumai.app.ai.capabilities.StreamOptionsFallbackOverride
 import com.titaniumai.app.data.ApiFormat
 import com.titaniumai.app.data.AttachmentItem
 import com.titaniumai.app.data.ChatMessage
@@ -18,6 +19,7 @@ import kotlinx.coroutines.withContext
 data class StreamOptions(
     val dynamicTurnContext: String = "",
     val sessionId: String? = null,
+    val reasoningOverride: ReasoningFallbackOverride? = null,
     val onFallbackNotice: (String) -> Unit = {}
 )
 
@@ -123,9 +125,12 @@ class AiClient(
             ApiFormat.ANTHROPIC -> anthropicProtocol
         }
 
-        var reasoningOverride = fallbackCache.reasoningOverride(model.uniqueKey)
+        var streamOptionsOverride = fallbackCache.streamOptionsOverride(model.uniqueKey)
         var cacheOverride = fallbackCache.cacheOverride(model.uniqueKey)
-        var fallbackRetried = false
+        var reasoningOverride = options.reasoningOverride ?: fallbackCache.reasoningOverride(model.uniqueKey)
+        var streamOptionsRetries = 0
+        var cacheRetries = 0
+        var reasoningRetries = 0
         var emittedAnyText = false
 
         while (true) {
@@ -141,6 +146,7 @@ class AiClient(
                 toolTurns = toolTurns,
                 reasoningFallback = reasoningOverride,
                 cacheFallback = cacheOverride,
+                streamOptionsFallback = streamOptionsOverride,
                 dynamicTurnContext = options.dynamicTurnContext,
                 sessionId = options.sessionId
             )
@@ -150,7 +156,7 @@ class AiClient(
                     canRetry = { !emittedAnyText }
                 ) {
                     protocol.stream(request) { chunk ->
-                        if (chunk.textDelta.isNotEmpty() || chunk.thinkingDelta.isNotEmpty()) {
+                        if (chunk.textDelta.isNotEmpty()) {
                             emittedAnyText = true
                         }
                         onChunk(chunk)
@@ -159,22 +165,31 @@ class AiClient(
             } catch (c: CancellationException) {
                 throw c
             } catch (err: AiError) {
-                if (emittedAnyText || fallbackRetried) throw err
-                if (CapabilityFallback.isCacheParamError(err)) {
+                if (emittedAnyText) throw err
+                if (CapabilityFallback.isStreamOptionsParamError(err) && streamOptionsRetries < 1) {
+                    val nextStreamOpts = CapabilityFallback.nextStreamOptionsFallback(streamOptionsOverride) ?: throw err
+                    streamOptionsOverride = nextStreamOpts
+                    fallbackCache.setStreamOptionsOverride(model.uniqueKey, nextStreamOpts)
+                    streamOptionsRetries++
+                    continue
+                }
+                if (CapabilityFallback.isCacheParamError(err) && cacheRetries < 1) {
                     val nextCache = CapabilityFallback.nextCacheFallback(err, cacheOverride) ?: throw err
                     cacheOverride = nextCache
                     fallbackCache.setCacheOverride(model.uniqueKey, nextCache)
-                    fallbackRetried = true
+                    cacheRetries++
                     continue
                 }
-                if (CapabilityFallback.isReasoningParamError(err)) {
+                if (CapabilityFallback.isReasoningParamError(err) && reasoningRetries < 2) {
                     val nextReasoning = CapabilityFallback.nextReasoningFallback(model, reasoningOverride) ?: throw err
                     reasoningOverride = nextReasoning
-                    fallbackCache.setReasoningOverride(model.uniqueKey, nextReasoning)
-                    if (effort == ReasoningEffort.OFF && nextReasoning == ReasoningFallbackOverride.DROP_REASONING) {
+                    if (options.reasoningOverride == null) {
+                        fallbackCache.setReasoningOverride(model.uniqueKey, nextReasoning)
+                    }
+                    if (effort == ReasoningEffort.OFF && nextReasoning == ReasoningFallbackOverride.DROP_REASONING && options.reasoningOverride == null) {
                         options.onFallbackNotice("${model.displayName} düşünme kapatma parametresini desteklemiyor; varsayılan ayar ile devam edildi.")
                     }
-                    fallbackRetried = true
+                    reasoningRetries++
                     continue
                 }
                 throw err

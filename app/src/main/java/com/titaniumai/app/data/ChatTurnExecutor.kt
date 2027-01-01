@@ -13,6 +13,7 @@ import com.titaniumai.app.ai.TokenUsage
 import com.titaniumai.app.ai.ToolApprovalDecision
 import com.titaniumai.app.ai.ToolApprovalRequest
 import com.titaniumai.app.ai.WebSearcher
+import com.titaniumai.app.ai.capabilities.ReasoningFallbackOverride
 import com.titaniumai.app.ai.prompt.DynamicTurnContextBuilder
 import com.titaniumai.app.ai.prompt.StaticPromptBuilder
 import com.titaniumai.app.ai.tools.McpToolSelector
@@ -159,21 +160,34 @@ internal class ChatTurnExecutor(
                     current = snap
                     onUpdate(snap)
                 },
+                onRecoveryStep = { toolTurns, prevThinking, stepChunk ->
+                    val recNote = buildString {
+                        append("Önceki analizini/araştırmanı kullanarak kullanıcıya doğrudan, net ve eksiksiz nihai yanıtı yaz.")
+                        if (prevThinking.isNotBlank() && toolTurns.isEmpty()) {
+                            append("\n\n[Önceki İç Analiz Özeti]\n")
+                            append(prevThinking.takeLast(1500))
+                        }
+                    }
+                    val recCtx = listOf(dynamicCtx, recNote).filter { it.isNotBlank() }.joinToString("\n\n")
+                    val plan = ContextWindowManager.fitToWindow(
+                        historyForModel, rawSystem, model.contextWindow, hydratedMap,
+                        emptyList(), toolTurns, extraContextTokens = ContextWindowManager.estimateTokens(recCtx)
+                    )
+                    aiClient.streamReply(
+                        model = model, history = plan.messages, systemPrompt = plan.systemPrompt,
+                        effort = ReasoningEffort.OFF, attachmentsByMessageId = plan.attachmentsByMessageId,
+                        tools = emptyList(), toolTurns = toolTurns,
+                        options = StreamOptions(recCtx, targetAssistant.sessionId, ReasoningFallbackOverride.DROP_REASONING, onNotice),
+                        onChunk = stepChunk
+                    )
+                },
                 runStep = { stepTools, toolTurns, stepChunk ->
                     val plan = ContextWindowManager.fitToWindow(
-                        history = historyForModel,
-                        systemPrompt = rawSystem,
-                        contextWindow = model.contextWindow,
-                        attachmentsByMessageId = hydratedMap,
-                        tools = stepTools,
-                        toolTurns = toolTurns,
-                        extraContextTokens = dynamicTokens
+                        historyForModel, rawSystem, model.contextWindow, hydratedMap,
+                        stepTools, toolTurns, extraContextTokens = dynamicTokens
                     )
                     if (plan.wasTrimmed && (!current.contextOptimized || plan.droppedMessageCount > current.contextDroppedCount)) {
-                        current = current.copy(
-                            contextOptimized = true,
-                            contextDroppedCount = maxOf(current.contextDroppedCount, plan.droppedMessageCount)
-                        )
+                        current = current.copy(contextOptimized = true, contextDroppedCount = maxOf(current.contextDroppedCount, plan.droppedMessageCount))
                         onUpdate(current)
                     }
                     if (!truncationNotified && !plan.truncationNotice.isNullOrBlank()) {
@@ -181,40 +195,41 @@ internal class ChatTurnExecutor(
                         onNotice(plan.truncationNotice)
                     }
                     aiClient.streamReply(
-                        model = model,
-                        history = plan.messages,
-                        systemPrompt = plan.systemPrompt,
-                        effort = settings.reasoningEffort,
-                        attachmentsByMessageId = plan.attachmentsByMessageId,
-                        tools = stepTools,
-                        toolTurns = toolTurns,
-                        options = StreamOptions(
-                            dynamicTurnContext = dynamicCtx,
-                            sessionId = targetAssistant.sessionId,
-                            onFallbackNotice = onNotice
-                        ),
+                        model = model, history = plan.messages, systemPrompt = plan.systemPrompt,
+                        effort = settings.reasoningEffort, attachmentsByMessageId = plan.attachmentsByMessageId,
+                        tools = stepTools, toolTurns = toolTurns,
+                        options = StreamOptions(dynamicCtx, targetAssistant.sessionId, onFallbackNotice = onNotice),
                         onChunk = stepChunk
                     )
                 }
             )
 
+            val resolvedThinking = if (isContinuation) {
+                listOf(targetAssistant.thinking, loopResult.combinedThinking).filter { it.isNotBlank() }.joinToString("\n\n")
+            } else loopResult.combinedThinking
             val elapsedSec = if (thinkingDoneSec > 0) thinkingDoneSec
-            else if (thinkBuf.isNotEmpty()) ((clockMs() - startMs) / 1000L).toInt().coerceAtLeast(1)
+            else if (resolvedThinking.isNotEmpty()) ((clockMs() - startMs) / 1000L).toInt().coerceAtLeast(1)
             else 0
-
             val finalUsage = loopResult.totalUsage
-            val finalContent = textBuf.toString().ifBlank { loopResult.finalText }.ifBlank { "Yanıt alınamadı." }
+            val resolvedText = textBuf.toString().ifBlank { loopResult.finalText }
+            val isEmptyFailure = resolvedText.isBlank()
+            val emptyErr = if (resolvedThinking.isNotBlank() || finalUsage.outputTokens > 0) {
+                "Model yalnızca iç düşünme üretti ve nihai yanıtı tamamlayamadı. Yeniden dene veya farklı bir model seç."
+            } else {
+                "Model boş yanıt döndürdü. Yeniden dene veya farklı bir model seç."
+            }
             val finalMsg = current.copy(
-                content = finalContent,
-                thinking = thinkBuf.toString().ifBlank { loopResult.combinedThinking },
+                content = if (isEmptyFailure) emptyErr else resolvedText,
+                thinking = resolvedThinking,
                 searchTrace = loopResult.traceMarkdown.ifBlank { current.searchTrace },
                 searchSourceCount = loopResult.sourceCount.coerceAtLeast(current.searchSourceCount),
                 thinkingSeconds = elapsedSec,
                 thinkingForcedByModel = thinkingForced,
                 activePhase = ProcessPhase.IDLE,
+                isError = isEmptyFailure,
                 isInterrupted = false,
-                isTruncated = loopResult.isTruncated,
-                errorMessage = "",
+                isTruncated = if (isEmptyFailure) false else loopResult.isTruncated,
+                errorMessage = if (isEmptyFailure) emptyErr else "",
                 inputTokens = finalUsage.inputTokens,
                 outputTokens = finalUsage.outputTokens,
                 cachedInputTokens = finalUsage.cachedInputTokens

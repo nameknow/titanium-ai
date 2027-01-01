@@ -6,8 +6,6 @@ import com.titaniumai.app.ai.JsonSafe.bool
 import com.titaniumai.app.ai.JsonSafe.int
 import com.titaniumai.app.ai.JsonSafe.obj
 import com.titaniumai.app.ai.JsonSafe.str
-import com.titaniumai.app.data.ChatMessage
-import com.titaniumai.app.data.MessageRole
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
@@ -57,15 +55,20 @@ class GeminiProtocol : ChatProtocol {
             val parts = candidate.obj("content").arr("parts") ?: return@readSse
             parts.forEach { partEl ->
                 val part = partEl.asObj() ?: return@forEach
+                val sig = (part.str("thoughtSignature") ?: part.str("thought_signature"))
+                    ?.takeIf { it.isNotBlank() }
                 part.obj("functionCall")?.let { fc ->
                     val name = fc.str("name").orEmpty()
                     if (name.isNotBlank()) {
                         val argsObj = fc.obj("args") ?: buildJsonObject {}
+                        val providerId = fc.str("id")?.takeIf { it.isNotBlank() }
                         toolCalls.add(
                             ToolCallRequest(
-                                id = "gemini_call_${toolCalls.size + 1}",
+                                id = providerId ?: "gemini_call_${toolCalls.size + 1}",
                                 name = name,
-                                argumentsJson = argsObj.toString()
+                                argumentsJson = argsObj.toString(),
+                                thoughtSignature = sig,
+                                providerCallId = providerId
                             )
                         )
                     }
@@ -128,86 +131,7 @@ class GeminiProtocol : ChatProtocol {
                 })
             })
         }
-        put("contents", buildContents(request))
-    }
-
-    private fun buildContents(request: ProtocolRequest): JsonArray = buildJsonArray {
-        val safeHistory = AgentTurn.ensureLeadingUserRole(request.history)
-        val lastUserId = safeHistory.lastOrNull { it.role == MessageRole.USER }?.id
-        val grouped = groupAdjacentByRole(safeHistory)
-        grouped.forEach { (role, group) ->
-            val apiRole = if (role == MessageRole.USER) "user" else "model"
-            add(buildJsonObject {
-                put("role", apiRole)
-                put("parts", buildJsonArray {
-                    group.forEach { msg ->
-                        val msgAtt = request.attachmentsByMessageId[msg.id].orEmpty()
-                        val baseText = ProtocolHttp.appendTextAttachments(msg.content, msgAtt)
-                        val text = if (msg.id == lastUserId) {
-                            ProtocolHttp.appendDynamicTurnContext(baseText, request.dynamicTurnContext)
-                        } else {
-                            baseText
-                        }
-                        add(buildJsonObject { put("text", text) })
-                        if (request.model.supportsVision) {
-                            msgAtt.filter { it.isImage && !it.base64Data.isNullOrBlank() }.forEach { img ->
-                                add(buildJsonObject {
-                                    put("inlineData", buildJsonObject {
-                                        put("mimeType", img.mimeType)
-                                        put("data", img.base64Data ?: "")
-                                    })
-                                })
-                            }
-                        }
-                    }
-                })
-            })
-        }
-        request.toolTurns.forEach { turn ->
-            add(buildJsonObject {
-                put("role", "model")
-                put("parts", buildJsonArray {
-                    if (turn.assistantText.isNotBlank()) {
-                        add(buildJsonObject { put("text", turn.assistantText) })
-                    }
-                    turn.calls.forEach { call ->
-                        val argsObj = JsonSafe.parse(call.argumentsJson).asObj() ?: buildJsonObject {}
-                        add(buildJsonObject {
-                            put("functionCall", buildJsonObject {
-                                put("name", call.name)
-                                put("args", argsObj)
-                            })
-                        })
-                    }
-                })
-            })
-            add(buildJsonObject {
-                put("role", "user")
-                put("parts", buildJsonArray {
-                    turn.results.forEach { res ->
-                        add(buildJsonObject {
-                            put("functionResponse", buildJsonObject {
-                                put("name", res.toolName)
-                                put("response", buildJsonObject { put("result", res.content) })
-                            })
-                        })
-                    }
-                })
-            })
-        }
-    }
-
-    private fun groupAdjacentByRole(history: List<ChatMessage>): List<Pair<MessageRole, List<ChatMessage>>> {
-        val groups = mutableListOf<Pair<MessageRole, MutableList<ChatMessage>>>()
-        history.forEach { msg ->
-            val last = groups.lastOrNull()
-            if (last != null && last.first == msg.role) {
-                last.second.add(msg)
-            } else {
-                groups.add(msg.role to mutableListOf(msg))
-            }
-        }
-        return groups
+        put("contents", GeminiHistoryBuilder.buildContents(request))
     }
 
     internal fun sanitizeSchemaForGemini(raw: JsonObject?): JsonObject {

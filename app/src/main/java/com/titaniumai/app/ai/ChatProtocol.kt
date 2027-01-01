@@ -2,6 +2,7 @@ package com.titaniumai.app.ai
 
 import com.titaniumai.app.ai.capabilities.CacheFallbackOverride
 import com.titaniumai.app.ai.capabilities.ReasoningFallbackOverride
+import com.titaniumai.app.ai.capabilities.StreamOptionsFallbackOverride
 import com.titaniumai.app.data.AttachmentItem
 import com.titaniumai.app.data.ChatMessage
 import com.titaniumai.app.data.ModelSpec
@@ -42,7 +43,9 @@ data class TokenUsage(
 data class ToolCallRequest(
     val id: String,
     val name: String,
-    val argumentsJson: String
+    val argumentsJson: String,
+    val thoughtSignature: String? = null,
+    val providerCallId: String? = null
 )
 
 data class ToolCallOutput(
@@ -93,6 +96,7 @@ data class ProtocolRequest(
     val toolTurns: List<ToolTurnRecord> = emptyList(),
     val reasoningFallback: ReasoningFallbackOverride = ReasoningFallbackOverride.NONE,
     val cacheFallback: CacheFallbackOverride = CacheFallbackOverride.NONE,
+    val streamOptionsFallback: StreamOptionsFallbackOverride = StreamOptionsFallbackOverride.NONE,
     val dynamicTurnContext: String = "",
     val sessionId: String? = null
 )

@@ -170,8 +170,19 @@ class AnthropicProtocol : ChatProtocol {
     }
 
     internal fun buildRequestBody(request: ProtocolRequest): JsonObject = buildJsonObject {
+        val reasoningFields = ReasoningRequestMapper.mapAnthropicFields(
+            model = request.model,
+            requestedEffort = request.effort,
+            fallback = request.reasoningFallback
+        )
+        val budgetTokens = reasoningFields["thinking"].asObj().int("budget_tokens") ?: 0
+        val maxTokens = when {
+            budgetTokens > 0 -> maxOf(budgetTokens + 8192, 12288)
+            reasoningFields.containsKey("thinking") -> 12288
+            else -> 8192
+        }
         put("model", request.model.id)
-        put("max_tokens", 8192)
+        put("max_tokens", maxTokens)
         put("stream", true)
         val useCache = PromptCachePolicy.shouldUseAnthropicCacheControl(request)
         if (request.systemPrompt.isNotBlank()) {
@@ -187,11 +198,7 @@ class AnthropicProtocol : ChatProtocol {
                 put("system", request.systemPrompt)
             }
         }
-        ReasoningRequestMapper.mapAnthropicFields(
-            model = request.model,
-            requestedEffort = request.effort,
-            fallback = request.reasoningFallback
-        ).forEach { (key, value) -> put(key, value) }
+        reasoningFields.forEach { (key, value) -> put(key, value) }
         if (request.tools.isNotEmpty()) {
             val sortedTools = request.tools.sortedBy { it.name }
             put("tools", buildJsonArray {

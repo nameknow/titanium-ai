@@ -11,9 +11,15 @@ enum class CacheFallbackOverride {
     DROP_CACHE_CONTROL
 }
 
+enum class StreamOptionsFallbackOverride {
+    NONE,
+    DROP_STREAM_OPTIONS
+}
+
 class CapabilityFallbackCache {
     private val reasoningOverrides = ConcurrentHashMap<String, ReasoningFallbackOverride>()
     private val cacheOverrides = ConcurrentHashMap<String, CacheFallbackOverride>()
+    private val streamOptionsOverrides = ConcurrentHashMap<String, StreamOptionsFallbackOverride>()
 
     fun reasoningOverride(modelKey: String): ReasoningFallbackOverride =
         reasoningOverrides[modelKey] ?: ReasoningFallbackOverride.NONE
@@ -29,9 +35,17 @@ class CapabilityFallbackCache {
         cacheOverrides[modelKey] = override
     }
 
+    fun streamOptionsOverride(modelKey: String): StreamOptionsFallbackOverride =
+        streamOptionsOverrides[modelKey] ?: StreamOptionsFallbackOverride.NONE
+
+    fun setStreamOptionsOverride(modelKey: String, override: StreamOptionsFallbackOverride) {
+        streamOptionsOverrides[modelKey] = override
+    }
+
     fun clear() {
         reasoningOverrides.clear()
         cacheOverrides.clear()
+        streamOptionsOverrides.clear()
     }
 }
 
@@ -70,6 +84,13 @@ object CapabilityFallback {
         return hay.contains("prompt_cache_key") || hay.contains("cache_control")
     }
 
+    fun isStreamOptionsParamError(error: AiError): Boolean {
+        val code = error.httpCode ?: return false
+        if (code != 400 && code != 422) return false
+        val hay = extractText(error)
+        return hay.contains("stream_options") || hay.contains("include_usage")
+    }
+
     fun nextReasoningFallback(
         model: ModelSpec,
         current: ReasoningFallbackOverride
@@ -100,6 +121,12 @@ object CapabilityFallback {
             else -> null
         }
     }
+
+    fun nextStreamOptionsFallback(
+        current: StreamOptionsFallbackOverride
+    ): StreamOptionsFallbackOverride? =
+        if (current == StreamOptionsFallbackOverride.NONE) StreamOptionsFallbackOverride.DROP_STREAM_OPTIONS
+        else null
 
     private fun isGemini3Or4(modelId: String): Boolean {
         val lower = modelId.lowercase()

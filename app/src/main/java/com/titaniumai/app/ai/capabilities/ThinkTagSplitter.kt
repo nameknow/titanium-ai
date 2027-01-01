@@ -7,10 +7,12 @@ package com.titaniumai.app.ai.capabilities
 class ThinkTagSplitter {
     data class SplitOutput(
         val textDelta: String = "",
-        val thinkingDelta: String = ""
+        val thinkingDelta: String = "",
+        val unclosedThinkRecovered: Boolean = false
     )
 
     private val pending = StringBuilder()
+    private val currentUnclosedThink = StringBuilder()
     private var inThink = false
     private var trimLeadingNewlines = false
     private var emittedAnyText = false
@@ -32,9 +34,11 @@ class ThinkTagSplitter {
                 pending.delete(0, idx + tag.length)
                 if (inThink) {
                     inThink = false
+                    currentUnclosedThink.clear()
                     if (!emittedAnyText) trimLeadingNewlines = true
                 } else {
                     inThink = true
+                    currentUnclosedThink.clear()
                     trimLeadingNewlines = false
                 }
                 continue
@@ -56,6 +60,25 @@ class ThinkTagSplitter {
     }
 
     fun flush(): SplitOutput {
+        if (inThink && !emittedAnyText) {
+            if (pending.isNotEmpty()) {
+                currentUnclosedThink.append(pending)
+                pending.clear()
+            }
+            inThink = false
+            val recovered = currentUnclosedThink.toString().trim()
+            currentUnclosedThink.clear()
+            return if (recovered.isNotEmpty()) {
+                emittedAnyText = true
+                SplitOutput(
+                    textDelta = recovered,
+                    thinkingDelta = "",
+                    unclosedThinkRecovered = true
+                )
+            } else {
+                SplitOutput()
+            }
+        }
         if (pending.isEmpty()) return SplitOutput()
         val textOut = StringBuilder()
         val thinkOut = StringBuilder()
@@ -76,6 +99,7 @@ class ThinkTagSplitter {
         if (segment.isEmpty()) return
         if (asThinking) {
             thinkOut.append(segment)
+            currentUnclosedThink.append(segment)
             return
         }
         val content = if (trimLeadingNewlines) {

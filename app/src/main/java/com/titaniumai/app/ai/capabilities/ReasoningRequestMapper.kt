@@ -39,7 +39,7 @@ object ReasoningRequestMapper {
             ProviderId.TOGETHER, ProviderId.FIREWORKS, ProviderId.CUSTOM ->
                 mapOpenSourceCompat(lowerId, requestedEffort, effective)
             ProviderId.XAI, ProviderId.MISTRAL, ProviderId.PERPLEXITY ->
-                if (requestedEffort == ReasoningEffort.OFF) emptyMap()
+                if (requestedEffort == ReasoningEffort.OFF || effective == ReasoningEffort.OFF) emptyMap()
                 else mapOf("reasoning_effort" to JsonPrimitive(effortString(effective)))
             else -> emptyMap()
         }
@@ -56,6 +56,7 @@ object ReasoningRequestMapper {
         if (requestedEffort == ReasoningEffort.OFF && caps.supportsDisable) return emptyMap()
 
         val effective = caps.resolveEffectiveEffort(requestedEffort)
+        if (effective == ReasoningEffort.OFF) return emptyMap()
         val useAdaptive = (caps.mode == ReasoningMode.ADAPTIVE || CapabilityDiscovery.isClaudeAdaptiveId(model.id)) &&
             fallback != ReasoningFallbackOverride.ANTHROPIC_LEGACY_BUDGET
 
@@ -69,7 +70,7 @@ object ReasoningRequestMapper {
                 ReasoningEffort.LOW -> 1024
                 ReasoningEffort.MEDIUM -> 2048
                 ReasoningEffort.HIGH -> 4096
-                ReasoningEffort.OFF -> 1024
+                ReasoningEffort.OFF -> error("Unreachable: OFF filtered above")
             }
             mapOf(
                 "thinking" to buildJsonObject {
@@ -95,7 +96,7 @@ object ReasoningRequestMapper {
         val effective = caps.resolveEffectiveEffort(requestedEffort)
 
         return if (isGemini3Or4 && fallback != ReasoningFallbackOverride.GEMINI_LEGACY_BUDGET) {
-            if (requestedEffort == ReasoningEffort.OFF && caps.supportsDisable) {
+            if ((requestedEffort == ReasoningEffort.OFF && caps.supportsDisable) || effective == ReasoningEffort.OFF) {
                 buildJsonObject {
                     put("includeThoughts", false)
                     put("thinkingLevel", "minimal")
@@ -107,7 +108,7 @@ object ReasoningRequestMapper {
                 }
             }
         } else {
-            if (requestedEffort == ReasoningEffort.OFF && caps.supportsDisable) {
+            if ((requestedEffort == ReasoningEffort.OFF && caps.supportsDisable) || effective == ReasoningEffort.OFF) {
                 buildJsonObject {
                     put("includeThoughts", false)
                     put("thinkingBudget", 0)
@@ -117,7 +118,7 @@ object ReasoningRequestMapper {
                     ReasoningEffort.LOW -> 1024
                     ReasoningEffort.MEDIUM -> 4096
                     ReasoningEffort.HIGH -> 8192
-                    ReasoningEffort.OFF -> 1024
+                    ReasoningEffort.OFF -> error("Unreachable: OFF filtered above")
                 }
                 buildJsonObject {
                     put("includeThoughts", true)
@@ -139,6 +140,9 @@ object ReasoningRequestMapper {
             requested == ReasoningEffort.OFF && !caps.supportsDisable -> buildJsonObject {
                 put("effort", "minimal")
             }
+            effective == ReasoningEffort.OFF -> buildJsonObject {
+                put("enabled", false)
+            }
             else -> buildJsonObject {
                 put("effort", effortString(effective))
             }
@@ -151,10 +155,8 @@ object ReasoningRequestMapper {
         requested: ReasoningEffort,
         effective: ReasoningEffort
     ): Map<String, JsonElement> = when {
-        requested == ReasoningEffort.OFF && caps.supportsDisable ->
+        (requested == ReasoningEffort.OFF && caps.supportsDisable) || effective == ReasoningEffort.OFF ->
             mapOf("reasoning_effort" to JsonPrimitive("none"))
-        requested == ReasoningEffort.OFF && !caps.supportsDisable ->
-            mapOf("reasoning_effort" to JsonPrimitive(effortString(effective)))
         else ->
             mapOf("reasoning_effort" to JsonPrimitive(effortString(effective)))
     }
@@ -172,7 +174,7 @@ object ReasoningRequestMapper {
         requested: ReasoningEffort,
         effective: ReasoningEffort
     ): Map<String, JsonElement> {
-        if (requested == ReasoningEffort.OFF) {
+        if (requested == ReasoningEffort.OFF || effective == ReasoningEffort.OFF) {
             return mapOf("think" to JsonPrimitive(false))
         }
         return if (lowerId.contains("gpt-oss")) {
@@ -187,7 +189,7 @@ object ReasoningRequestMapper {
         requested: ReasoningEffort,
         effective: ReasoningEffort
     ): Map<String, JsonElement> = when {
-        requested == ReasoningEffort.OFF && caps.supportsDisable ->
+        (requested == ReasoningEffort.OFF && caps.supportsDisable) || effective == ReasoningEffort.OFF ->
             mapOf("reasoning_effort" to JsonPrimitive("none"))
         else ->
             mapOf("reasoning_effort" to JsonPrimitive(effortString(effective)))
@@ -209,14 +211,17 @@ object ReasoningRequestMapper {
                 }
             )
         }
-        return if (requested == ReasoningEffort.OFF) emptyMap()
+        return if (requested == ReasoningEffort.OFF || effective == ReasoningEffort.OFF) emptyMap()
         else mapOf("reasoning_effort" to JsonPrimitive(effortString(effective)))
     }
 
-    private fun effortString(effort: ReasoningEffort): String = when (effort) {
-        ReasoningEffort.OFF -> "low"
-        ReasoningEffort.LOW -> "low"
-        ReasoningEffort.MEDIUM -> "medium"
-        ReasoningEffort.HIGH -> "high"
+    internal fun effortString(effort: ReasoningEffort): String {
+        require(effort != ReasoningEffort.OFF) { "ReasoningEffort.OFF cannot be mapped to a reasoning effort string" }
+        return when (effort) {
+            ReasoningEffort.LOW -> "low"
+            ReasoningEffort.MEDIUM -> "medium"
+            ReasoningEffort.HIGH -> "high"
+            ReasoningEffort.OFF -> error("Unreachable")
+        }
     }
 }
