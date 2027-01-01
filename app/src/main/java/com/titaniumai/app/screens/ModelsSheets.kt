@@ -1,6 +1,7 @@
 package com.titaniumai.app.screens
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -26,6 +27,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.titaniumai.app.components.BrandIcon
 import com.titaniumai.app.components.TitaniumSheetActions
@@ -44,6 +47,7 @@ internal fun ProviderPillSelector(
     onSelect: (ProviderId) -> Unit
 ) {
     val palette = LocalTitaniumPalette.current
+    val shape = RoundedCornerShape(12.dp)
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Text(
             text = "Sağlayıcı",
@@ -56,21 +60,23 @@ internal fun ProviderPillSelector(
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(if (active) palette.primaryAction else palette.surfaceContainerHigh)
+                        .clip(shape)
+                        .background(if (active) palette.surfaceContainerHigh else palette.surfaceContainer)
+                        .border(
+                            width = 1.dp,
+                            color = if (active) palette.primaryAction else Color.Transparent,
+                            shape = shape
+                        )
                         .clickable { onSelect(provider) }
                         .padding(horizontal = 12.dp, vertical = 9.dp)
                 ) {
-                    BrandIcon(
-                        brand = resolveProviderBrand(provider),
-                        size = 15.dp,
-                        tint = if (active) palette.onPrimaryAction else palette.onBackground
-                    )
+                    BrandIcon(brand = resolveProviderBrand(provider), size = 16.dp)
                     Spacer(modifier = Modifier.width(6.dp))
                     Text(
                         text = provider.displayName,
                         style = MaterialTheme.typography.labelMedium,
-                        color = if (active) palette.onPrimaryAction else palette.onBackground,
+                        fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
+                        color = if (active) palette.onBackground else palette.onSurfaceVariant,
                         maxLines = 1
                     )
                 }
