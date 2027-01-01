@@ -171,13 +171,40 @@ fun ComposerControlSheet(
                         .fillMaxWidth()
                         .padding(vertical = 12.dp)
                 ) {
+                    val caps = activeModel.reasoningCapabilities
                     Text("Efor", style = MaterialTheme.typography.bodyLarge, color = palette.onBackground)
-                    TitaniumSegmentedRow(
-                        options = ReasoningEffort.entries,
-                        selected = settings.reasoningEffort,
-                        labelOf = { it.label },
-                        onSelect = onSelectEffort
-                    )
+                    when (caps.mode) {
+                        com.titaniumai.app.ai.capabilities.ReasoningMode.NONE -> {
+                            Text(
+                                text = "Bu model efor ayarı desteklemiyor.",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = palette.onSurfaceVariant
+                            )
+                        }
+                        com.titaniumai.app.ai.capabilities.ReasoningMode.MANDATORY -> {
+                            TitaniumSegmentedRow(
+                                options = ReasoningEffort.entries,
+                                selected = caps.resolveEffectiveEffort(settings.reasoningEffort),
+                                disabledOptions = setOf(ReasoningEffort.OFF),
+                                labelOf = { it.label },
+                                onSelect = onSelectEffort
+                            )
+                            Text(
+                                text = "Bu model akıl yürütmeyi zorunlu tutar.",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = palette.onSurfaceVariant
+                            )
+                        }
+                        com.titaniumai.app.ai.capabilities.ReasoningMode.OPTIONAL,
+                        com.titaniumai.app.ai.capabilities.ReasoningMode.ADAPTIVE -> {
+                            TitaniumSegmentedRow(
+                                options = ReasoningEffort.entries,
+                                selected = settings.reasoningEffort,
+                                labelOf = { it.label },
+                                onSelect = onSelectEffort
+                            )
+                        }
+                    }
                 }
 
                 HorizontalDivider(color = palette.outlineVariant)

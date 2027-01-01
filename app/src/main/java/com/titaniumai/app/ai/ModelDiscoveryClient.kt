@@ -6,6 +6,9 @@ import com.titaniumai.app.ai.JsonSafe.asPrim
 import com.titaniumai.app.ai.JsonSafe.int
 import com.titaniumai.app.ai.JsonSafe.obj
 import com.titaniumai.app.ai.JsonSafe.str
+import com.titaniumai.app.ai.capabilities.CapabilityDiscovery
+import com.titaniumai.app.ai.capabilities.ReasoningCapabilities
+import com.titaniumai.app.ai.capabilities.ReasoningMode
 import com.titaniumai.app.data.ApiFormat
 import com.titaniumai.app.data.ModelSpec
 import com.titaniumai.app.data.ProviderId
@@ -13,6 +16,8 @@ import com.titaniumai.app.data.SecretStore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import java.net.HttpURLConnection
 import java.net.URL
 
@@ -69,7 +74,7 @@ object ModelDiscoveryClient {
         val baseUrl = (baseUrlOverride ?: vault.getBaseUrl(provider)).trim().trimEnd('/')
         if (baseUrl.isBlank()) {
             throw IllegalStateException(
-                "${provider.displayName} için Base URL boş. Örnek: http://192.168.1.x:11434/v1"
+                "${provider.displayName} için Base URL boş. Örnek: http://bilgisayar.local:11434/v1"
             )
         }
         val endpoint = when (provider) {
@@ -111,22 +116,53 @@ object ModelDiscoveryClient {
 
         val root = JsonSafe.parse(raw).asObj() ?: return@withContext emptyList()
         val array = root.arr("data") ?: root.arr("models") ?: return@withContext emptyList()
-        array.mapNotNull { el ->
-            val item = el.asObj() ?: return@mapNotNull null
-            val rawId = item.str("id") ?: item.str("name") ?: return@mapNotNull null
+        array.take(60).mapIndexedNotNull { idx, el ->
+            val item = el.asObj() ?: return@mapIndexedNotNull null
+            val rawId = item.str("id") ?: item.str("name") ?: return@mapIndexedNotNull null
             val cleanId = rawId.removePrefix("models/")
             val label = item.str("displayName") ?: item.str("name")?.removePrefix("models/") ?: cleanId
+            val baseCaps = CapabilityDiscovery.inferFromDiscoveryItem(provider, cleanId, item)
+            val resolvedCaps = if (provider == ProviderId.OLLAMA && idx < 12) {
+                probeOllamaShow(baseUrl, apiKey, cleanId) ?: baseCaps
+            } else {
+                baseCaps
+            }
             ModelSpec(
                 id = cleanId,
                 displayName = label.take(48),
                 provider = provider,
-                supportsReasoning = inferReasoning(cleanId, item),
+                supportsReasoning = resolvedCaps.mode != ReasoningMode.NONE,
                 supportsVision = inferVision(cleanId, item),
                 isCustom = true,
-                contextWindow = inferContextWindow(cleanId, item)
+                contextWindow = inferContextWindow(cleanId, item),
+                reasoningMode = resolvedCaps.mode,
+                supportedEfforts = resolvedCaps.supportedEfforts
             )
-        }.take(60)
+        }
     }
+
+    private fun probeOllamaShow(baseUrl: String, apiKey: String, modelId: String): ReasoningCapabilities? =
+        runCatching {
+            val showUrl = "${baseUrl.removeSuffix("/v1")}/api/show"
+            val payload = buildJsonObject { put("name", modelId) }.toString()
+            val conn = (URL(showUrl).openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                doOutput = true
+                connectTimeout = 2_000
+                readTimeout = 2_000
+                setRequestProperty("Content-Type", "application/json")
+                if (apiKey.isNotBlank()) setRequestProperty("Authorization", "Bearer $apiKey")
+            }
+            try {
+                conn.outputStream.use { it.write(payload.toByteArray(Charsets.UTF_8)) }
+                if (conn.responseCode !in 200..299) return null
+                val body = conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+                val obj = JsonSafe.parse(body).asObj() ?: return null
+                CapabilityDiscovery.parseOllamaShowCapabilities(obj)
+            } finally {
+                conn.disconnect()
+            }
+        }.getOrNull()
 
     internal fun inferVision(modelId: String, item: JsonObject): Boolean {
         val arch = item.obj("architecture")
@@ -153,23 +189,8 @@ object ModelDiscoveryClient {
         }
     }
 
-    internal fun inferReasoning(modelId: String, item: JsonObject): Boolean {
-        val supportedParams = item.arr("supported_parameters")
-        if (supportedParams != null) {
-            if (supportedParams.any {
-                    val p = it.asPrim()?.content?.lowercase().orEmpty()
-                    p == "reasoning" || p == "include_reasoning" || p == "reasoning_effort"
-                }
-            ) return true
-        }
-        val lower = modelId.lowercase()
-        return lower.contains("reason") || lower.contains("think") || lower.contains("r1") ||
-            lower.contains("o1") || lower.contains("o3") || lower.contains("o4") ||
-            lower.contains("claude-3-7") || lower.contains("claude-4") || lower.contains("claude-5") ||
-            lower.contains("gemini-2.5") || lower.contains("gemini-3") || lower.contains("gemini-4") ||
-            lower.contains("gpt-5") || lower.contains("gpt-6") || lower.contains("deepseek-v4") ||
-            lower.contains("grok-3") || lower.contains("grok-4") || lower.contains("qwen3") || lower.contains("qwen4")
-    }
+    internal fun inferReasoning(modelId: String, item: JsonObject): Boolean =
+        CapabilityDiscovery.inferFromDiscoveryItem(ProviderId.OPENROUTER, modelId, item).mode != ReasoningMode.NONE
 
     internal fun inferContextWindow(modelId: String, item: JsonObject): Int {
         val direct = item.int("context_length")

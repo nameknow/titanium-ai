@@ -51,6 +51,7 @@ internal class ChatTurnExecutor(
         val thinkBuf = StringBuilder(if (isContinuation) targetAssistant.thinking else "")
         var thinkingStartedMs = 0L
         var thinkingDoneSec = targetAssistant.thinkingSeconds
+        var thinkingForced = targetAssistant.thinkingForcedByModel
         val turn = AgentTurn(
             maxSteps = AgentLoop.DEFAULT_MAX_STEPS,
             baseUsage = TokenUsage(targetAssistant.inputTokens, targetAssistant.outputTokens),
@@ -92,6 +93,7 @@ internal class ChatTurnExecutor(
                 onChunk = { chunk ->
                     if (chunk.thinkingDelta.isNotEmpty()) {
                         if (thinkingStartedMs == 0L) thinkingStartedMs = clockMs()
+                        if (settings.reasoningEffort == ReasoningEffort.OFF) thinkingForced = true
                         thinkBuf.append(chunk.thinkingDelta)
                     }
                     if (chunk.textDelta.isNotEmpty()) {
@@ -104,11 +106,17 @@ internal class ChatTurnExecutor(
                     if (lastFlushMs == 0L || now - lastFlushMs >= 40L) {
                         lastFlushMs = now
                         val usageNow = turn.totalUsage
+                        val phase = when {
+                            textBuf.isNotEmpty() -> ProcessPhase.IDLE
+                            chunk.thinkingDelta.isNotEmpty() || thinkBuf.isNotEmpty() -> ProcessPhase.THINKING
+                            else -> ProcessPhase.RESPONDING
+                        }
                         val snap = current.copy(
                             content = textBuf.toString(),
                             thinking = thinkBuf.toString(),
                             thinkingSeconds = thinkingDoneSec,
-                            activePhase = if (textBuf.isNotEmpty()) ProcessPhase.IDLE else ProcessPhase.THINKING,
+                            thinkingForcedByModel = thinkingForced,
+                            activePhase = phase,
                             inputTokens = usageNow.inputTokens,
                             outputTokens = usageNow.outputTokens
                         )
@@ -120,7 +128,7 @@ internal class ChatTurnExecutor(
                     val snap = current.copy(
                         searchTrace = update.traceMarkdown,
                         searchSourceCount = update.sourceCount,
-                        activePhase = if (update.isRunningTool) ProcessPhase.SEARCHING else ProcessPhase.THINKING
+                        activePhase = if (update.isRunningTool) ProcessPhase.SEARCHING else ProcessPhase.RESPONDING
                     )
                     current = snap
                     onUpdate(snap)
@@ -153,6 +161,10 @@ internal class ChatTurnExecutor(
                         attachmentsByMessageId = plan.attachmentsByMessageId,
                         tools = stepTools,
                         toolTurns = toolTurns,
+                        options = com.titaniumai.app.ai.StreamOptions(
+                            sessionId = targetAssistant.sessionId,
+                            onFallbackNotice = onNotice
+                        ),
                         onChunk = stepChunk
                     )
                 }
@@ -170,6 +182,7 @@ internal class ChatTurnExecutor(
                 searchTrace = loopResult.traceMarkdown.ifBlank { current.searchTrace },
                 searchSourceCount = loopResult.sourceCount.coerceAtLeast(current.searchSourceCount),
                 thinkingSeconds = elapsedSec,
+                thinkingForcedByModel = thinkingForced,
                 activePhase = ProcessPhase.IDLE,
                 isInterrupted = false,
                 isTruncated = loopResult.isTruncated,

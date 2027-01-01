@@ -57,6 +57,7 @@ fun ThinkingInlineRow(
     searchTrace: String,
     thinkingSeconds: Int,
     searchSourceCount: Int,
+    thinkingForcedByModel: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val hasContent = thinking.isNotBlank() || searchTrace.isNotBlank()
@@ -66,19 +67,21 @@ fun ThinkingInlineRow(
     val palette = LocalTitaniumPalette.current
     var expanded by rememberSaveable { mutableStateOf(false) }
 
+    val forcedTag = if (thinkingForcedByModel) " (model varsayılanı)" else ""
     val label = when {
         activePhase == ProcessPhase.SEARCHING -> "Araştırılıyor..."
         activePhase == ProcessPhase.THINKING -> "Düşünüyor..."
+        activePhase == ProcessPhase.RESPONDING -> "Yanıtlanıyor..."
         searchTrace.isNotBlank() && thinking.isNotBlank() -> {
             val src = if (searchSourceCount > 0) "$searchSourceCount kaynak" else "Araştırıldı"
-            val sec = if (thinkingSeconds > 0) " · $thinkingSeconds sn düşünüldü" else " · düşünüldü"
+            val sec = if (thinkingSeconds > 0) " · $thinkingSeconds sn düşünüldü$forcedTag" else " · düşünüldü$forcedTag"
             "$src$sec"
         }
         searchTrace.isNotBlank() -> {
             if (searchSourceCount > 0) "$searchSourceCount kaynak araştırıldı" else "Araştırma tamamlandı"
         }
         else -> {
-            if (thinkingSeconds > 0) "$thinkingSeconds sn düşünüldü" else "Düşünme süreci"
+            if (thinkingSeconds > 0) "$thinkingSeconds sn düşünüldü$forcedTag" else "Düşünme süreci$forcedTag"
         }
     }
 

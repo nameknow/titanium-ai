@@ -6,7 +6,6 @@ import com.titaniumai.app.ai.JsonSafe.obj
 import com.titaniumai.app.ai.JsonSafe.str
 import com.titaniumai.app.data.ChatMessage
 import com.titaniumai.app.data.MessageRole
-import com.titaniumai.app.data.ReasoningEffort
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonArray
@@ -173,18 +172,11 @@ class AnthropicProtocol : ChatProtocol {
         put("max_tokens", 8192)
         put("stream", true)
         if (request.systemPrompt.isNotBlank()) put("system", request.systemPrompt)
-        if (request.model.supportsReasoning && request.effort != ReasoningEffort.OFF) {
-            val budget = when (request.effort) {
-                ReasoningEffort.LOW -> 1024
-                ReasoningEffort.MEDIUM -> 2048
-                ReasoningEffort.HIGH -> 4096
-                ReasoningEffort.OFF -> 0
-            }
-            put("thinking", buildJsonObject {
-                put("type", "enabled")
-                put("budget_tokens", budget)
-            })
-        }
+        com.titaniumai.app.ai.capabilities.ReasoningRequestMapper.mapAnthropicFields(
+            model = request.model,
+            requestedEffort = request.effort,
+            fallback = request.reasoningFallback
+        ).forEach { (key, value) -> put(key, value) }
         if (request.tools.isNotEmpty()) {
             put("tools", buildJsonArray {
                 request.tools.forEach { tool ->

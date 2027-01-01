@@ -213,8 +213,7 @@ class ChatController(
         val userMsg = ChatMessage(sessionId = sessionId, role = MessageRole.USER, content = cleanText.ifBlank { "Ekli içerikleri incele." }, attachmentNames = namesList, attachments = initialStored, createdAt = nowMs)
         val detectedRepo = repoInspector.detectRepoRef(cleanText)
         val activeMcps = if (settings.mcpSkillsEnabled) mcpServers.value.filter { it.enabled } else emptyList()
-        val needsResearch = settings.webSearchEnabled || detectedRepo != null || activeMcps.isNotEmpty()
-        val assistantMsg = ChatMessage(sessionId = sessionId, role = MessageRole.ASSISTANT, content = "", activePhase = if (needsResearch) ProcessPhase.SEARCHING else ProcessPhase.THINKING, modelName = model.displayName, createdAt = nowMs + 1)
+        val assistantMsg = ChatMessage(sessionId = sessionId, role = MessageRole.ASSISTANT, content = "", activePhase = ProcessPhase.RESPONDING, modelName = model.displayName, createdAt = nowMs + 1)
         val baseHistory = _messages.value
         _messages.value = baseHistory + userMsg + assistantMsg
 
@@ -256,7 +255,7 @@ class ChatController(
         val lastUser = preceding.lastOrNull { it.role == MessageRole.USER }
         val settings = settingsStore.settings.value
         val activeMcps = if (settings.mcpSkillsEnabled) mcpServers.value.filter { it.enabled } else emptyList()
-        val resuming = partialMsg.copy(activePhase = ProcessPhase.THINKING, isInterrupted = false, isTruncated = false, isError = false, errorMessage = "")
+        val resuming = partialMsg.copy(activePhase = ProcessPhase.RESPONDING, isInterrupted = false, isTruncated = false, isError = false, errorMessage = "")
         updateMessageInList(resuming)
         val promptText = if (partialMsg.isTruncated) "Önceki yanıt maksimum uzunluk sınırına ulaştığı için kesildi. Tekrar etmeden kaldığın yerden doğrudan devam et."
         else "Önceki yanıt yarıda kesildi. Tekrar etmeden kaldığın yerden doğrudan devam et."

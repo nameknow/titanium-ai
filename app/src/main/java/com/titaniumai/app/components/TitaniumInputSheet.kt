@@ -277,7 +277,8 @@ fun <T> TitaniumSegmentedRow(
     selected: T,
     labelOf: (T) -> String,
     onSelect: (T) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    disabledOptions: Set<T> = emptySet()
 ) {
     val palette = LocalTitaniumPalette.current
     val containerShape = RoundedCornerShape(12.dp)
@@ -291,7 +292,8 @@ fun <T> TitaniumSegmentedRow(
             .padding(4.dp)
     ) {
         options.forEach { option ->
-            val active = option == selected
+            val enabled = option !in disabledOptions
+            val active = enabled && option == selected
             val itemShape = RoundedCornerShape(9.dp)
             Box(
                 contentAlignment = Alignment.Center,
@@ -304,7 +306,7 @@ fun <T> TitaniumSegmentedRow(
                         if (active) Modifier.border(1.dp, palette.primaryAction, itemShape)
                         else Modifier
                     )
-                    .selectable(selected = active, role = Role.Tab) { onSelect(option) }
+                    .selectable(selected = active, enabled = enabled, role = Role.Tab) { onSelect(option) }
                     .padding(vertical = 8.dp, horizontal = 4.dp)
             ) {
                 Text(
@@ -312,7 +314,11 @@ fun <T> TitaniumSegmentedRow(
                     style = MaterialTheme.typography.labelMedium.copy(
                         fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal
                     ),
-                    color = if (active) palette.onPrimaryAction else palette.onSurfaceVariant,
+                    color = when {
+                        active -> palette.onPrimaryAction
+                        !enabled -> palette.onSurfaceVariant.copy(alpha = 0.38f)
+                        else -> palette.onSurfaceVariant
+                    },
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )

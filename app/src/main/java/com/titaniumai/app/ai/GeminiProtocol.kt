@@ -8,7 +8,6 @@ import com.titaniumai.app.ai.JsonSafe.obj
 import com.titaniumai.app.ai.JsonSafe.str
 import com.titaniumai.app.data.ChatMessage
 import com.titaniumai.app.data.MessageRole
-import com.titaniumai.app.data.ReasoningEffort
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
@@ -106,18 +105,13 @@ class GeminiProtocol : ChatProtocol {
                 })
             })
         }
-        if (request.model.supportsReasoning && request.effort != ReasoningEffort.OFF) {
-            val budget = when (request.effort) {
-                ReasoningEffort.LOW -> 1024
-                ReasoningEffort.MEDIUM -> 4096
-                ReasoningEffort.HIGH -> 8192
-                ReasoningEffort.OFF -> 0
-            }
+        com.titaniumai.app.ai.capabilities.ReasoningRequestMapper.mapGeminiThinkingConfig(
+            model = request.model,
+            requestedEffort = request.effort,
+            fallback = request.reasoningFallback
+        )?.let { thinkingCfg ->
             put("generationConfig", buildJsonObject {
-                put("thinkingConfig", buildJsonObject {
-                    put("includeThoughts", true)
-                    put("thinkingBudget", budget)
-                })
+                put("thinkingConfig", thinkingCfg)
             })
         }
         if (request.tools.isNotEmpty()) {

@@ -1,5 +1,8 @@
 package com.titaniumai.app.ai
 
+import com.titaniumai.app.ai.capabilities.CapabilityFallback
+import com.titaniumai.app.ai.capabilities.CapabilityFallbackCache
+import com.titaniumai.app.ai.capabilities.ReasoningFallbackOverride
 import com.titaniumai.app.data.ApiFormat
 import com.titaniumai.app.data.AttachmentItem
 import com.titaniumai.app.data.ChatMessage
@@ -8,8 +11,15 @@ import com.titaniumai.app.data.ProviderId
 import com.titaniumai.app.data.ReasoningEffort
 import com.titaniumai.app.data.SecretReadStatus
 import com.titaniumai.app.data.SecretStore
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+
+data class StreamOptions(
+    val dynamicTurnContext: String = "",
+    val sessionId: String? = null,
+    val onFallbackNotice: (String) -> Unit = {}
+)
 
 interface AiGateway {
     suspend fun streamReply(
@@ -23,6 +33,27 @@ interface AiGateway {
         onChunk: (StreamChunk) -> Unit
     ): ProtocolStreamResult
 
+    suspend fun streamReply(
+        model: ModelSpec,
+        history: List<ChatMessage>,
+        systemPrompt: String,
+        effort: ReasoningEffort,
+        attachmentsByMessageId: Map<String, List<AttachmentItem>>,
+        tools: List<ToolDefinition>,
+        toolTurns: List<ToolTurnRecord>,
+        options: StreamOptions,
+        onChunk: (StreamChunk) -> Unit
+    ): ProtocolStreamResult = streamReply(
+        model = model,
+        history = history,
+        systemPrompt = systemPrompt,
+        effort = effort,
+        attachmentsByMessageId = attachmentsByMessageId,
+        tools = tools,
+        toolTurns = toolTurns,
+        onChunk = onChunk
+    )
+
     suspend fun fetchAvailableModels(provider: ProviderId): List<ModelSpec>
 }
 
@@ -30,7 +61,8 @@ class AiClient(
     private val vault: SecretStore,
     private val openAiProtocol: ChatProtocol = OpenAiProtocol(),
     private val geminiProtocol: ChatProtocol = GeminiProtocol(),
-    private val anthropicProtocol: ChatProtocol = AnthropicProtocol()
+    private val anthropicProtocol: ChatProtocol = AnthropicProtocol(),
+    private val fallbackCache: CapabilityFallbackCache = CapabilityFallbackCache()
 ) : AiGateway {
 
     override suspend fun streamReply(
@@ -41,6 +73,28 @@ class AiClient(
         attachmentsByMessageId: Map<String, List<AttachmentItem>>,
         tools: List<ToolDefinition>,
         toolTurns: List<ToolTurnRecord>,
+        onChunk: (StreamChunk) -> Unit
+    ): ProtocolStreamResult = streamReply(
+        model = model,
+        history = history,
+        systemPrompt = systemPrompt,
+        effort = effort,
+        attachmentsByMessageId = attachmentsByMessageId,
+        tools = tools,
+        toolTurns = toolTurns,
+        options = StreamOptions(),
+        onChunk = onChunk
+    )
+
+    override suspend fun streamReply(
+        model: ModelSpec,
+        history: List<ChatMessage>,
+        systemPrompt: String,
+        effort: ReasoningEffort,
+        attachmentsByMessageId: Map<String, List<AttachmentItem>>,
+        tools: List<ToolDefinition>,
+        toolTurns: List<ToolTurnRecord>,
+        options: StreamOptions,
         onChunk: (StreamChunk) -> Unit
     ): ProtocolStreamResult = withContext(Dispatchers.IO) {
         val keyStatus = vault.readApiKeyStatus(model.provider)
@@ -69,30 +123,63 @@ class AiClient(
             ApiFormat.ANTHROPIC -> anthropicProtocol
         }
 
-        val request = ProtocolRequest(
-            baseUrl = baseUrl,
-            apiKey = apiKey,
-            model = model,
-            history = history,
-            systemPrompt = systemPrompt,
-            effort = effort,
-            attachmentsByMessageId = attachmentsByMessageId,
-            tools = tools,
-            toolTurns = toolTurns
-        )
-
+        var reasoningOverride = fallbackCache.reasoningOverride(model.uniqueKey)
+        var cacheOverride = fallbackCache.cacheOverride(model.uniqueKey)
+        var fallbackRetried = false
         var emittedAnyText = false
-        AiError.withRetry(
-            maxRetries = 2,
-            canRetry = { !emittedAnyText }
-        ) {
-            protocol.stream(request) { chunk ->
-                if (chunk.textDelta.isNotEmpty() || chunk.thinkingDelta.isNotEmpty()) {
-                    emittedAnyText = true
+
+        while (true) {
+            val request = ProtocolRequest(
+                baseUrl = baseUrl,
+                apiKey = apiKey,
+                model = model,
+                history = history,
+                systemPrompt = systemPrompt,
+                effort = effort,
+                attachmentsByMessageId = attachmentsByMessageId,
+                tools = tools,
+                toolTurns = toolTurns,
+                reasoningFallback = reasoningOverride,
+                cacheFallback = cacheOverride
+            )
+            try {
+                return@withContext AiError.withRetry(
+                    maxRetries = 2,
+                    canRetry = { !emittedAnyText }
+                ) {
+                    protocol.stream(request) { chunk ->
+                        if (chunk.textDelta.isNotEmpty() || chunk.thinkingDelta.isNotEmpty()) {
+                            emittedAnyText = true
+                        }
+                        onChunk(chunk)
+                    }
                 }
-                onChunk(chunk)
+            } catch (c: CancellationException) {
+                throw c
+            } catch (err: AiError) {
+                if (emittedAnyText || fallbackRetried) throw err
+                if (CapabilityFallback.isCacheParamError(err)) {
+                    val nextCache = CapabilityFallback.nextCacheFallback(err, cacheOverride) ?: throw err
+                    cacheOverride = nextCache
+                    fallbackCache.setCacheOverride(model.uniqueKey, nextCache)
+                    fallbackRetried = true
+                    continue
+                }
+                if (CapabilityFallback.isReasoningParamError(err)) {
+                    val nextReasoning = CapabilityFallback.nextReasoningFallback(model, reasoningOverride) ?: throw err
+                    reasoningOverride = nextReasoning
+                    fallbackCache.setReasoningOverride(model.uniqueKey, nextReasoning)
+                    if (effort == ReasoningEffort.OFF && nextReasoning == ReasoningFallbackOverride.DROP_REASONING) {
+                        options.onFallbackNotice("${model.displayName} düşünme kapatma parametresini desteklemiyor; varsayılan ayar ile devam edildi.")
+                    }
+                    fallbackRetried = true
+                    continue
+                }
+                throw err
             }
         }
+        @Suppress("UNREACHABLE_CODE")
+        error("Unreachable")
     }
 
     override suspend fun fetchAvailableModels(provider: ProviderId): List<ModelSpec> =

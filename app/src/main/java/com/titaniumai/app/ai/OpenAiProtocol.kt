@@ -5,6 +5,8 @@ import com.titaniumai.app.ai.JsonSafe.asObj
 import com.titaniumai.app.ai.JsonSafe.int
 import com.titaniumai.app.ai.JsonSafe.obj
 import com.titaniumai.app.ai.JsonSafe.str
+import com.titaniumai.app.ai.capabilities.ReasoningRequestMapper
+import com.titaniumai.app.ai.capabilities.ThinkTagSplitter
 import com.titaniumai.app.data.MessageRole
 import com.titaniumai.app.data.ProviderId
 import kotlinx.serialization.json.JsonArray
@@ -43,6 +45,7 @@ class OpenAiProtocol : ChatProtocol {
         val textBuf = StringBuilder()
         val thinkBuf = StringBuilder()
         val pendingTools = linkedMapOf<Int, PendingToolCall>()
+        val thinkSplitter = ThinkTagSplitter()
         var usage = TokenUsage()
         var finishReason = ""
 
@@ -63,8 +66,10 @@ class OpenAiProtocol : ChatProtocol {
             val choice = root.arr("choices")?.firstOrNull().asObj()
             choice.str("finish_reason")?.takeIf { it.isNotBlank() }?.let { finishReason = it }
             val delta = choice.obj("delta") ?: return@readSse
-            val reasoning = delta.str("reasoning_content") ?: delta.str("reasoning").orEmpty()
-            val text = delta.str("content").orEmpty()
+            val explicitReasoning = delta.str("reasoning_content") ?: delta.str("reasoning").orEmpty()
+            val rawText = delta.str("content").orEmpty()
+            val split = if (rawText.isNotEmpty()) thinkSplitter.process(rawText) else ThinkTagSplitter.SplitOutput()
+            val combinedThinking = explicitReasoning + split.thinkingDelta
 
             delta.arr("tool_calls")?.forEachIndexed { fallbackIdx, el ->
                 val tc = el.asObj() ?: return@forEachIndexed
@@ -76,11 +81,18 @@ class OpenAiProtocol : ChatProtocol {
                 fn.str("arguments")?.let { slot.args.append(it) }
             }
 
-            if (text.isNotEmpty() || reasoning.isNotEmpty()) {
-                textBuf.append(text)
-                thinkBuf.append(reasoning)
-                onChunk(StreamChunk(textDelta = text, thinkingDelta = reasoning))
+            if (split.textDelta.isNotEmpty() || combinedThinking.isNotEmpty()) {
+                textBuf.append(split.textDelta)
+                thinkBuf.append(combinedThinking)
+                onChunk(StreamChunk(textDelta = split.textDelta, thinkingDelta = combinedThinking))
             }
+        }
+
+        val tail = thinkSplitter.flush()
+        if (tail.textDelta.isNotEmpty() || tail.thinkingDelta.isNotEmpty()) {
+            textBuf.append(tail.textDelta)
+            thinkBuf.append(tail.thinkingDelta)
+            onChunk(StreamChunk(textDelta = tail.textDelta, thinkingDelta = tail.thinkingDelta))
         }
 
         val toolCalls = pendingTools.entries.sortedBy { it.key }.mapIndexedNotNull { idx, (_, slot) ->
@@ -101,15 +113,17 @@ class OpenAiProtocol : ChatProtocol {
         )
     }
 
-    private fun buildRequestBody(request: ProtocolRequest): JsonObject = buildJsonObject {
+    internal fun buildRequestBody(request: ProtocolRequest): JsonObject = buildJsonObject {
         put("model", request.model.id)
         put("stream", true)
         if (request.model.provider != ProviderId.PERPLEXITY) {
             put("stream_options", buildJsonObject { put("include_usage", true) })
         }
-        if (request.model.supportsReasoning && request.effort.apiValue != null && request.model.provider != ProviderId.GROQ) {
-            put("reasoning_effort", request.effort.apiValue)
-        }
+        ReasoningRequestMapper.mapOpenAiCompatFields(
+            model = request.model,
+            requestedEffort = request.effort,
+            fallback = request.reasoningFallback
+        ).forEach { (key, value) -> put(key, value) }
         if (request.tools.isNotEmpty()) {
             put("tools", buildJsonArray {
                 request.tools.forEach { tool ->

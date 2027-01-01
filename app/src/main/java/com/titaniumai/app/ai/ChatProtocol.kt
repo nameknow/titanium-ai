@@ -1,5 +1,7 @@
 package com.titaniumai.app.ai
 
+import com.titaniumai.app.ai.capabilities.CacheFallbackOverride
+import com.titaniumai.app.ai.capabilities.ReasoningFallbackOverride
 import com.titaniumai.app.data.AttachmentItem
 import com.titaniumai.app.data.ChatMessage
 import com.titaniumai.app.data.ModelSpec
@@ -82,7 +84,9 @@ data class ProtocolRequest(
     val effort: ReasoningEffort,
     val attachmentsByMessageId: Map<String, List<AttachmentItem>>,
     val tools: List<ToolDefinition> = emptyList(),
-    val toolTurns: List<ToolTurnRecord> = emptyList()
+    val toolTurns: List<ToolTurnRecord> = emptyList(),
+    val reasoningFallback: ReasoningFallbackOverride = ReasoningFallbackOverride.NONE,
+    val cacheFallback: CacheFallbackOverride = CacheFallbackOverride.NONE
 )
 
 interface ChatProtocol {
