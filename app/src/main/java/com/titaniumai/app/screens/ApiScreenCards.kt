@@ -49,7 +49,7 @@ internal fun isRawLanIpv4HttpUrl(rawUrl: String): Boolean {
     val clean = rawUrl.trim().lowercase()
     if (!clean.startsWith("http://")) return false
     val host = clean.removePrefix("http://").substringBefore('/').substringBefore('?').substringBefore(':')
-    if (host == "localhost" || host == "127.0.0.1" || host.endsWith(".local")) return false
+    if (host == "localhost" || host == "127.0.0.1" || host == "10.0.2.2" || host.endsWith(".local")) return false
     val match = ipv4HostRegex.matchEntire(host) ?: return false
     val octets = match.groupValues.drop(1).map { it.toIntOrNull() ?: return false }
     if (octets.any { it !in 0..255 } || octets[0] == 127) return false
