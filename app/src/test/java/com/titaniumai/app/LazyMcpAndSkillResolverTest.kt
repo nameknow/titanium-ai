@@ -8,6 +8,7 @@ import com.titaniumai.app.ai.ToolDefinition
 import com.titaniumai.app.ai.ToolExecutionResult
 import com.titaniumai.app.ai.prompt.DynamicTurnContextBuilder
 import com.titaniumai.app.ai.prompt.StaticPromptBuilder
+import com.titaniumai.app.ai.tools.CapabilityActivator
 import com.titaniumai.app.ai.tools.McpToolSelector
 import com.titaniumai.app.ai.tools.SkillResolver
 import com.titaniumai.app.ai.tools.SlashCommandParser
@@ -17,6 +18,7 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.JsonObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -41,12 +43,14 @@ class LazyMcpAndSkillResolverTest {
         assertTrue("Simple greeting must preload zero MCP schemas", preloaded.isEmpty())
 
         val usedNames = mutableSetOf<String>()
-        val metaTool = McpToolSelector.createActivateServerTool(
+        val metaTool = CapabilityActivator.createToolOrNull(
             unloadedServers = servers,
+            unloadedSkills = emptyList(),
             usedToolNames = usedNames,
             loadServerTools = { _, _ -> emptyList<AppTool>() to null }
         )
-        assertEquals(McpToolSelector.ACTIVATE_TOOL_NAME, metaTool.definition.name)
+        assertNotNull(metaTool)
+        assertEquals(CapabilityActivator.TOOL_NAME, metaTool!!.definition.name)
         assertTrue(metaTool.isReadOnly)
         assertTrue(metaTool.definition.description.contains("mcp_github"))
         assertTrue(metaTool.definition.description.contains("mcp_vercel"))
@@ -76,7 +80,7 @@ class LazyMcpAndSkillResolverTest {
     }
 
     @Test
-    fun agentLoopDynamicallyRegistersToolsDiscoveredByActivateMcpServer() = runTest {
+    fun agentLoopDynamicallyRegistersToolsDiscoveredByActivateCapability() = runTest {
         val servers = sampleServers()
         val usedNames = mutableSetOf<String>()
         var remoteToolCalled = false
@@ -92,13 +96,14 @@ class LazyMcpAndSkillResolverTest {
                 return ToolExecutionResult(content = "PR #42 açık", summary = "PR listesi alındı")
             }
         }
-        val activateTool = McpToolSelector.createActivateServerTool(
+        val activateTool = CapabilityActivator.createToolOrNull(
             unloadedServers = servers,
+            unloadedSkills = emptyList(),
             usedToolNames = usedNames,
             loadServerTools = { srv, _ ->
                 if (srv.id == "mcp_github") listOf(discoveredGitHubTool) to null else emptyList<AppTool>() to null
             }
-        )
+        )!!
 
         var step = 0
         val stepToolNames = mutableListOf<List<String>>()
@@ -113,7 +118,7 @@ class LazyMcpAndSkillResolverTest {
                 1 -> ProtocolStreamResult(
                     text = "",
                     thinking = "",
-                    toolCalls = listOf(ToolCallRequest("c1", McpToolSelector.ACTIVATE_TOOL_NAME, """{"server_id":"mcp_github"}"""))
+                    toolCalls = listOf(ToolCallRequest("c1", CapabilityActivator.TOOL_NAME, """{"type":"mcp","id":"mcp_github"}"""))
                 )
                 2 -> ProtocolStreamResult(
                     text = "",
@@ -124,7 +129,7 @@ class LazyMcpAndSkillResolverTest {
             }
         }
 
-        assertEquals(listOf(McpToolSelector.ACTIVATE_TOOL_NAME), stepToolNames[0])
+        assertEquals(listOf(CapabilityActivator.TOOL_NAME), stepToolNames[0])
         assertTrue(stepToolNames[1].contains("mcp_github_list_prs"))
         assertTrue(remoteToolCalled)
         assertEquals(3, result.stepsExecuted)

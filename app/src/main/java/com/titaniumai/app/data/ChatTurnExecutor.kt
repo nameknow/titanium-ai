@@ -4,7 +4,6 @@ import com.titaniumai.app.ai.AgentLoop
 import com.titaniumai.app.ai.AgentTurn
 import com.titaniumai.app.ai.AiError
 import com.titaniumai.app.ai.AiGateway
-import com.titaniumai.app.ai.AppTool
 import com.titaniumai.app.ai.ContextWindowManager
 import com.titaniumai.app.ai.GitHubRepoInspector
 import com.titaniumai.app.ai.McpSessionManager
@@ -17,7 +16,6 @@ import com.titaniumai.app.ai.capabilities.ReasoningFallbackOverride
 import com.titaniumai.app.ai.capabilities.ReasoningMode
 import com.titaniumai.app.ai.prompt.DynamicTurnContextBuilder
 import com.titaniumai.app.ai.prompt.StaticPromptBuilder
-import com.titaniumai.app.ai.tools.McpToolSelector
 import com.titaniumai.app.ai.tools.SkillResolver
 import com.titaniumai.app.ai.tools.SlashCommandParser
 import com.titaniumai.app.ai.trace.ProcessPhaseResolver
@@ -29,12 +27,13 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
 
 internal class ChatTurnExecutor(
-    private val db: ChatStore, private val vault: SecretStore, private val aiClient: AiGateway,
-    private val webSearcher: WebSearcher, private val repoInspector: GitHubRepoInspector,
-    private val mcpSessionManager: McpSessionManager, private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    private val db: ChatStore, vault: SecretStore, private val aiClient: AiGateway,
+    webSearcher: WebSearcher, repoInspector: GitHubRepoInspector,
+    mcpSessionManager: McpSessionManager, private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
     private val clockMs: () -> Long = { System.nanoTime() / 1_000_000L }
 ) {
     private val agentLoop = AgentLoop(maxSteps = AgentLoop.DEFAULT_MAX_STEPS)
+    private val toolAssembler = TurnToolAssembler(db, vault, webSearcher, repoInspector, mcpSessionManager, ioDispatcher)
 
     suspend fun executeTurn(
         model: ModelSpec, settings: AppSettings, activeSkills: List<SkillItem>, activeMcpServers: List<McpServerConfig>,
@@ -70,9 +69,12 @@ internal class ChatTurnExecutor(
             val resolvedMcpIds = (explicitMcpIds + parsedSlash.matchedMcpIds).distinct()
             val resolvedSkillIds = (explicitSkillIds + parsedSlash.matchedSkillIds).distinct()
             val resolvedSkills = SkillResolver.resolveForTurn(parsedSlash.cleanedPrompt, activeSkills, resolvedSkillIds)
-            val (tools, preloadedMcpNames) = assembleTools(
-                prompt = parsedSlash.cleanedPrompt, settings = settings, activeMcpServers = activeMcpServers,
-                explicitMcpIds = resolvedMcpIds, detectedRepo = detectedRepo, isContinuation = isContinuation, turn = turn,
+            val preloadedSkillIds = resolvedSkills.selectedSkills.map { it.id }.toSet()
+            val (tools, preloadedMcpNames) = toolAssembler.assemble(
+                prompt = parsedSlash.cleanedPrompt, settings = settings,
+                activeMcpServers = activeMcpServers, activeSkills = activeSkills,
+                explicitMcpIds = resolvedMcpIds, preloadedSkillIds = preloadedSkillIds,
+                detectedRepo = detectedRepo, isContinuation = isContinuation, turn = turn,
                 onSearching = {
                     val phase = ProcessPhaseResolver.resolve(effectiveRequestedEffort, 1, thinkBuf.isNotEmpty(), true, textBuf.isNotEmpty(), false)
                     current = current.copy(activePhase = phase)
@@ -239,71 +241,5 @@ internal class ChatTurnExecutor(
             onUpdate(failed)
             withContext(ioDispatcher) { db.upsertMessage(failed) }
         }
-    }
-
-    private suspend fun assembleTools(
-        prompt: String,
-        settings: AppSettings,
-        activeMcpServers: List<McpServerConfig>,
-        explicitMcpIds: List<String>,
-        detectedRepo: Pair<String, String>?,
-        isContinuation: Boolean,
-        turn: AgentTurn,
-        onSearching: () -> Unit
-    ): Pair<List<AppTool>, List<String>> {
-        val tools = mutableListOf<AppTool>()
-        val usedNames = java.util.Collections.synchronizedSet(mutableSetOf<String>())
-        val preloadedNames = mutableListOf<String>()
-        if (!isContinuation && settings.webSearchEnabled) {
-            val webTool = webSearcher.asAppTool(settings.webSearchProvider)
-            tools.add(webTool)
-            usedNames.add(webTool.definition.name)
-        }
-        if (detectedRepo != null) {
-            val repoTools = repoInspector.createTools()
-            tools.addAll(repoTools)
-            repoTools.forEach { usedNames.add(it.definition.name) }
-        }
-        if (activeMcpServers.isNotEmpty()) {
-            val preloadTargets = if (isContinuation) {
-                activeMcpServers.filter { mcpSessionManager.isCached(it.id) }
-            } else {
-                McpToolSelector.selectPreloadServers(prompt, activeMcpServers, explicitMcpIds)
-            }
-            val preloadIds = preloadTargets.map { it.id }.toSet()
-            if (preloadTargets.isNotEmpty() && !isContinuation) onSearching()
-            preloadTargets.forEach { server ->
-                val (mcpTools, err) = loadMcpServerTools(server, usedNames)
-                if (err != null) turn.addTraceLine(err) else {
-                    tools.addAll(mcpTools)
-                    preloadedNames.add(server.name)
-                }
-            }
-            val unloaded = activeMcpServers.filterNot { it.id in preloadIds }
-            if (!isContinuation && unloaded.isNotEmpty()) {
-                tools.add(
-                    McpToolSelector.createActivateServerTool(
-                        unloadedServers = unloaded,
-                        usedToolNames = usedNames,
-                        loadServerTools = { srv, names -> loadMcpServerTools(srv, names) }
-                    )
-                )
-            }
-        }
-        return tools to preloadedNames
-    }
-
-    private suspend fun loadMcpServerTools(
-        server: McpServerConfig,
-        usedNames: MutableSet<String>
-    ): Pair<List<AppTool>, String?> {
-        val token = vault.getMcpToken(server.id)
-        val (mcpTools, err) = mcpSessionManager.buildAppTools(server, token, usedNames)
-        if (err == null && mcpTools.size != server.discoveredToolCount) {
-            withContext(ioDispatcher) {
-                db.upsertMcpServer(server.copy(discoveredToolCount = mcpTools.size))
-            }
-        }
-        return mcpTools to err
     }
 }
