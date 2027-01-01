@@ -177,7 +177,7 @@ class KeyRotationAndModelBindingTest {
                 callsPreOutput.add(request.apiKey)
                 if (request.apiKey == "key-1") throw AiError.RateLimitError(retryAfterSeconds = 15)
                 onChunk(com.titaniumai.app.ai.StreamChunk(textDelta = "ok"))
-                return com.titaniumai.app.ai.ProtocolStreamResult(text = "ok")
+                return com.titaniumai.app.ai.ProtocolStreamResult(text = "ok", thinking = "")
             }
         }
         val client1 = com.titaniumai.app.ai.AiClient(secrets, geminiProtocol = preOutputProtocol)
