@@ -98,7 +98,13 @@ jobs:
           validate-wrappers: false
 
       - name: Run Unit Tests
-        run: gradle testDebugUnitTest --no-daemon
+        run: |
+          mkdir -p "$GITHUB_WORKSPACE/.robolectric"
+          curl --fail --location --retry 5 --retry-all-errors \
+            --output "$GITHUB_WORKSPACE/.robolectric/android-all-instrumented-14-robolectric-10818077-i7.jar" \
+            "https://repo1.maven.org/maven2/org/robolectric/android-all-instrumented/14-robolectric-10818077-i7/android-all-instrumented-14-robolectric-10818077-i7.jar"
+          gradle testDebugUnitTest --no-daemon \
+            -Drobolectric.dependency.dir="$GITHUB_WORKSPACE/.robolectric"
 
       - name: Run Android Lint
         run: gradle lintDebug --no-daemon
