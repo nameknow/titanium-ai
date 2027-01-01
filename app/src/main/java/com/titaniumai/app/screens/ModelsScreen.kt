@@ -20,10 +20,12 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.StarOutline
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Menu
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -41,17 +43,26 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.titaniumai.app.components.BrandIcon
 import com.titaniumai.app.components.ConfirmDestructiveDialog
+import com.titaniumai.app.components.EditorialTabItem
 import com.titaniumai.app.components.LocalTitaniumFeedback
+import com.titaniumai.app.components.TitaniumEditorialTabs
 import com.titaniumai.app.components.TitaniumTextField
 import com.titaniumai.app.components.formatContextWindow
 import com.titaniumai.app.components.resolveModelBrand
 import com.titaniumai.app.components.resolveProviderBrand
 import com.titaniumai.app.data.ChatController
 import com.titaniumai.app.data.DefaultCatalog
+import com.titaniumai.app.data.ModelCategory
 import com.titaniumai.app.data.ModelSpec
 import com.titaniumai.app.data.SettingsStore
 import com.titaniumai.app.ui.LocalTitaniumPalette
 import com.titaniumai.app.ui.titaniumCardBorder
+
+private enum class ModelsCategoryTab(val label: String) {
+    ALL("Tümü"),
+    CHAT("Sohbet"),
+    IMAGE("Görsel")
+}
 
 @Composable
 fun ModelsScreen(
@@ -68,15 +79,29 @@ fun ModelsScreen(
         DefaultCatalog.resolveModel(allModels, settings.activeModelId)
     }
 
+    var activeTab by remember { mutableStateOf(ModelsCategoryTab.ALL) }
     var searchQuery by remember { mutableStateOf("") }
     var showAddSheet by remember { mutableStateOf(false) }
     var showSyncSheet by remember { mutableStateOf(false) }
     var deletingModel by remember { mutableStateOf<ModelSpec?>(null) }
 
-    val filtered = remember(allModels, searchQuery) {
+    val tabs = remember(allModels) {
+        listOf(
+            EditorialTabItem(ModelsCategoryTab.ALL, ModelsCategoryTab.ALL.label, allModels.size),
+            EditorialTabItem(ModelsCategoryTab.CHAT, ModelsCategoryTab.CHAT.label, allModels.count { it.category == ModelCategory.CHAT }),
+            EditorialTabItem(ModelsCategoryTab.IMAGE, ModelsCategoryTab.IMAGE.label, allModels.count { it.category == ModelCategory.IMAGE_GEN })
+        )
+    }
+
+    val filtered = remember(allModels, searchQuery, activeTab) {
+        val byCat = when (activeTab) {
+            ModelsCategoryTab.ALL -> allModels
+            ModelsCategoryTab.CHAT -> allModels.filter { it.category == ModelCategory.CHAT }
+            ModelsCategoryTab.IMAGE -> allModels.filter { it.category == ModelCategory.IMAGE_GEN }
+        }
         val q = searchQuery.trim().lowercase()
-        if (q.isEmpty()) allModels
-        else allModels.filter {
+        if (q.isEmpty()) byCat
+        else byCat.filter {
             it.displayName.lowercase().contains(q) ||
                 it.id.lowercase().contains(q) ||
                 it.provider.displayName.lowercase().contains(q)
@@ -116,19 +141,35 @@ fun ModelsScreen(
             }
         }
 
+        TitaniumEditorialTabs(
+            items = tabs,
+            selected = activeTab,
+            onSelect = { activeTab = it }
+        )
+
         TitaniumTextField(
             value = searchQuery,
             onValueChange = { searchQuery = it },
             label = "Model ara",
             placeholder = "Ad, kimlik veya sağlayıcı...",
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
         )
 
         LazyColumn(
-            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
             modifier = Modifier.fillMaxSize()
         ) {
+            if (activeTab == ModelsCategoryTab.IMAGE) {
+                item(key = "image_default_hint") {
+                    Text(
+                        text = "Yıldızladığınız görsel modeli, sohbet modellerinin generate_image aracıyla görsel üretirken varsayılan olarak kullanılır.",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = palette.onSurfaceVariant,
+                        modifier = Modifier.padding(bottom = 4.dp, start = 4.dp)
+                    )
+                }
+            }
             if (grouped.isEmpty()) {
                 item(key = "no_models") {
                     Text(
@@ -155,12 +196,18 @@ fun ModelsScreen(
                     }
                 }
                 items(models, key = { it.uniqueKey }) { model ->
-                    val isSelected = !com.titaniumai.app.data.AgentCouncil.isCouncilKey(settings.activeModelId) && model.uniqueKey == activeModel.uniqueKey
+                    val isSelected = model.uniqueKey == activeModel.uniqueKey
+                    val isDefaultImg = model.category == ModelCategory.IMAGE_GEN && settings.defaultImageModelId == model.uniqueKey
                     val shape = RoundedCornerShape(14.dp)
                     val meta = buildList {
-                        add(formatContextWindow(model.contextWindow))
-                        if (model.supportsVision) add("Vision")
-                        if (model.supportsReasoning) add("Akıl Yürütme")
+                        if (model.category == ModelCategory.IMAGE_GEN) {
+                            add("Görsel Üretim")
+                            if (isDefaultImg) add("Varsayılan Görsel")
+                        } else {
+                            add(formatContextWindow(model.contextWindow))
+                            if (model.supportsVision) add("Vision")
+                            if (model.supportsReasoning) add("Akıl Yürütme")
+                        }
                     }.joinToString(" · ")
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
@@ -192,7 +239,7 @@ fun ModelsScreen(
                                     Text(
                                         text = model.badge,
                                         style = MaterialTheme.typography.labelMedium,
-                                        color = palette.onSurfaceVariant,
+                                        color = palette.accent,
                                         modifier = Modifier
                                             .clip(RoundedCornerShape(6.dp))
                                             .background(palette.background)
@@ -215,6 +262,22 @@ fun ModelsScreen(
                                 overflow = TextOverflow.Ellipsis
                             )
                         }
+                        if (model.category == ModelCategory.IMAGE_GEN) {
+                            IconButton(
+                                onClick = {
+                                    settingsStore.update { it.copy(defaultImageModelId = model.uniqueKey) }
+                                    feedback.showInfo("${model.displayName} varsayılan görsel modeli oldu")
+                                },
+                                modifier = Modifier.size(48.dp)
+                            ) {
+                                Icon(
+                                    imageVector = if (isDefaultImg) Icons.Rounded.Star else Icons.Outlined.StarOutline,
+                                    contentDescription = "Varsayılan görsel modeli yap",
+                                    tint = if (isDefaultImg) palette.accent else palette.onSurfaceVariant,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                        }
                         if (model.isCustom) {
                             IconButton(
                                 onClick = { deletingModel = model },
@@ -232,7 +295,7 @@ fun ModelsScreen(
                             Icon(
                                 imageVector = Icons.Rounded.Check,
                                 contentDescription = "Aktif",
-                                tint = palette.onBackground,
+                                tint = palette.accent,
                                 modifier = Modifier.size(20.dp)
                             )
                         }

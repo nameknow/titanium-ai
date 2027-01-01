@@ -67,16 +67,12 @@ fun ChatScreen(
     val skills by controller.skills.collectAsState()
     val settings by settingsStore.settings.collectAsState()
     val customModels by controller.customModels.collectAsState()
-    val councils by controller.councils.collectAsState()
     val allModels = remember(customModels) { controller.allModels() }
-    val activeCouncil = remember(councils, settings.activeModelId) {
-        com.titaniumai.app.data.AgentCouncil.findActive(councils, settings.activeModelId)
+    val activeModel = remember(allModels, settings.activeModelId) {
+        DefaultCatalog.resolveModel(allModels, settings.activeModelId)
     }
-    val activeModel = remember(allModels, settings.activeModelId, activeCouncil) {
-        activeCouncil?.leaderModel(allModels) ?: DefaultCatalog.resolveModel(allModels, settings.activeModelId)
-    }
-    val activeSupportsVision = activeCouncil?.supportsVision(allModels) ?: activeModel.supportsVision
-    val activeSelectionLabel = activeCouncil?.displayChipName ?: activeModel.displayName
+    val activeSupportsVision = activeModel.supportsVision
+    val activeSelectionLabel = activeModel.displayName
 
     val draft = drafts[ChatDraftStore.keyFor(activeSessionId)] ?: ChatDraft()
     val inputText = draft.text
@@ -190,7 +186,6 @@ fun ChatScreen(
     ) {
         ChatTopHeaderBar(
             activeModel = activeModel,
-            activeCouncil = activeCouncil,
             onOpenDrawer = onOpenDrawer,
             onOpenModelPicker = {
                 openSheetInModelPicker = true
@@ -290,16 +285,14 @@ fun ChatScreen(
             settings = settings,
             models = allModels,
             initialPickingModel = openSheetInModelPicker,
-            councils = councils,
-            activeCouncil = activeCouncil,
             onDismiss = { showControlSheet = false },
             onPickImage = { pendingPickerSessionId = activeSessionId; imagePicker.launch("image/*") },
             onTakePhoto = { pendingPickerSessionId = activeSessionId; cameraLauncher.launch(null) },
             onPickFile = { pendingPickerSessionId = activeSessionId; filePicker.launch("*/*") },
             onVisionUnsupported = { controller.showNotice(it, NoticeTone.ERROR) },
             onSelectModel = { model -> settingsStore.update { it.copy(activeModelId = model.uniqueKey) } },
-            onSelectCouncil = { council -> controller.selectCouncil(council.id) },
             onSelectEffort = { effort -> settingsStore.update { it.copy(reasoningEffort = effort) } },
+            onSelectThinkingStyle = { style -> settingsStore.update { it.copy(thinkingStyle = style) } },
             onSelectWebSearchMode = { mode -> settingsStore.update { it.withWebSearchMode(mode) } }
         )
     }

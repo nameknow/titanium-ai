@@ -39,50 +39,39 @@ private data class DocSection(
 
 private val TitaniumDocs = listOf(
     DocSection(
-        title = "Modeller Konseyi (Orkestra Sistemi)",
-        summary = "Farklı modelleri rollere atayarak kendi çok-modelli ajan ekibinizi kurabilirsiniz.",
+        title = "Çoklu API Havuzu & Modele Özel API",
+        summary = "Tek sağlayıcıya birden fazla anahtar ekleyin; limit dolunca sistem otomatik devir yapar.",
         bullets = listOf(
-            "Roller: Yönlendirici / Hızlı Ajan, Araştırmacı Ajan, Uzman Ajan, Baş Sentezci ve isteğe bağlı Eleştirmen / Doğrulayıcı.",
-            "Akıllı Yönlendirme: Basit soruları tek hızlı model çağrısıyla, araştırma/fiyat sorularını en fazla 2 çağrıyla, kod/analiz işlerini uzman hattıyla çözer.",
-            "Paralel Konsey: Atanan uzmanlar paralel görüş üretir; Baş Sentezci çelişkileri belirtip tek yanıtı akışla yazar. Alt ajan hatasında sistem yedek modele düşer.",
-            "Veritabanı v7: Orkestralar councils tablosunda saklanır; aktif orkestra silindiğinde varsayılan tekil modele geri dönülür."
+            "Otomatik Kota Devri: 429 (hız sınırı), 402 (kota), 401/403 (yetki) veya 503 hatalarında havuzdaki bir sonraki aktif anahtara anında geçilir; hatalı anahtar dinlenmeye alınır.",
+            "Modele Özel API: API ekranındaki 'Modele Özel API' sekmesinden belirli bir modele özel API anahtarı, proxy Base URL veya protokol biçimi bağlayabilirsiniz.",
+            "Tam Güvenlik: Tüm anahtarlar ve model bağlantıları Android Keystore (AES-256-GCM) ile şifrelenir; API ve ayar sayfalarında ekran görüntüsü koruması (FLAG_SECURE) açıktır."
         )
     ),
     DocSection(
-        title = "Zero-Waste Akıllı Araştırma (Hızlı / Derin)",
-        summary = "Daha az token ve çağrı ile daha güncel, yüksek sinyalli sonuçlar üretilir.",
+        title = "Çok-Kategorili Modeller ve Görsel Üretimi",
+        summary = "Sohbet ve görsel modellerini tek katalogda yönetin; doğrudan veya sohbetten aracılı görsel üretin.",
         bullets = listOf(
-            "Kapalı | Hızlı | Derin Seçici: '+' kontrol panelinde tek dokunuşla web arama modu değiştirilir.",
-            "Hızlı Mod (SearchFirstRunner): 0 LLM tokenıyla 1–2 paralel arama yapılır; EvidencePacker en iyi 5 kanıtı [1]..[N] olarak paketler ve model tam 1 çağrıda yanıtlar.",
-            "Yerel Yeniden Sıralama: Fiyat/mağaza sorgularında canlı TL fiyatları öne alınır, eski lansman haberleri ve 6+ ay eski sonuçlar alta itilir; en iyi 2 kaynak [1] ve [N] uçlarına konur.",
-            "Derin Mod & Doğrusal Bellek: Derin modda web_search + web_read_page araçları etkindir; ToolTurnCompactor eski 500+ karakterlik araç çıktılarını ~320 karakterlik özete sıkıştırır."
+            "Sağlayıcı Desteği: Hugging Face Inference Providers (FLUX.1-schnell, SDXL), Cloudflare Workers AI, Gemini Imagen 3 ve OpenAI Images (gpt-image-1 / DALL-E 3).",
+            "Sohbetten Aracılı Üretim (generate_image): Sohbet ederken görsel istediğinizde model, Modeller ekranında yıldızladığınız varsayılan görsel modelini çağırıp görseli sohbete ekler.",
+            "Kaydet, Paylaş ve Tam Ekran: Üretilen her görsel tek dokunuşla tam ekran açılır, Pictures/TitaniumAI klasörüne kaydedilir veya paylaşılır."
         )
     ),
     DocSection(
-        title = "Tıklanabilir [1] Atıflar, Markdown ve Duyarlı Tablolar",
-        summary = "İç içe biçimlendirme, kaynak atıfları ve tablolar mobil ekrana tam uyum sağlar.",
+        title = "Keşif Motoru (İlk İlkeler Düşünme Stili)",
+        summary = "Sohbet '+' kontrol panelinden Dengeli veya Keşif modunu seçebilirsiniz.",
         bullets = listOf(
-            "Özyinelemeli Inline Ayrıştırıcı: Kalın, italik ve üstü çizili metinler içindeki bağlantılar, kodlar ve [1] atıfları kayıpsız ayrıştırılır.",
-            "Tıklanabilir [1] Rozetleri: TraceStep (veya eski search_trace) kaynaklarıyla eşleşen [1], [2] atıfları doğrudan ilgili kaynağı tarayıcıda açar.",
-            "Duyarlı Tablolar: 2–3 sütunlu tablolar esnek sütun genişliğiyle kesilmeden sığar; 4+ sütunda yatay kaydırma ve 'Kaydır' ipucu gösterilir."
+            "Dengeli Mod: Günlük sorular, hızlı kodlama ve özetleme için doğrudan ve akıcı yanıtlar üretir.",
+            "Keşif Modu: Varsayımları temel gerçeklere indirger, tersine çevirme (inversion) ile zayıf noktaları bulur ve doğrulanabilir mekanizmalar önerir.",
+            "Prompt Caching Dostu: Keşif disiplini yalnızca dinamik tur bağlamına eklenir; sabit sistem önbelleğini bozmaz."
         )
     ),
     DocSection(
-        title = "Stabilizasyon, Durum Makinesi ve Token Bütçesi",
-        summary = "Araç ve düşünme durumları tek akışta tutarlı ve güvenilir yönetilir.",
+        title = "Akıllı Web Araştırması, Atıflar ve Güvenlik Kilitleri",
+        summary = "Hızlı/Derin web araması, çoklu [1, 2] atıflar ve SSRF/MCP korumaları tek akışta çalışır.",
         bullets = listOf(
-            "SYNTHESIZING Fazı: Araçlar bittikten sonra ilk yanıt metni gelene kadar 'Yanıt hazırlanıyor...' gösterilir; kaynak sayacı yalnızca gerçek URL/kaynakları sayar.",
-            "Kilitler ve Geri Uyumluluk: CapabilityActivator sunucu bazlı Mutex ve hata izolasyonu kullanır; eski v5 search_trace kayıtları TraceStep çipleriyle açılır.",
-            "Bildirim ve Bütçe: Model değişiminde TURN bildirimleri ChatController içinde temizlenir; tek araç çıktısı 6.000, tur toplamı 18.000 karakterle sınırlıdır."
-        )
-    ),
-    DocSection(
-        title = "BYOK Güvenliği, Protokol ve Dışa Aktarma",
-        summary = "Tüm anahtarlar cihazda şifreli saklanır; protokol kurtarma ve yedekleme korunur.",
-        bullets = listOf(
-            "Gemini thoughtSignature kardeş yerleşimi, GLM/kapanmayan <think> kurtarma, Prompt Caching ve bağımsız 5 saniye Geri Al zamanlayıcısı etkindir.",
-            "Android Keystore (AES-256-GCM) ve FLAG_SECURE koruması API, Kurulum Rehberi ve MCP token düzenleyicilerinde aktiftir.",
-            "Gemini istekleri x-goog-api-key başlığı kullanır; McpUrlValidator dış ağda yalnızca https:// kabul eder."
+            "Hızlı & Derin Arama: Hızlı mod tek LLM çağrısıyla kanıt paketler; GitHub reposu veya aktif MCP varken gereksiz web aramasını otomatik atlar.",
+            "Çoklu Atıflar ve Tablolar: [1, 2, 3] birleşik atıfları ayrı tıklanabilir rozetler olarak açılır; tablolar kod içi dikey çizgileri (|) korur.",
+            "Güvenlik & Bütçe: WebPageReader yerel/özel IP aralıklarını (SSRF) ve güvenli olmayan yönlendirmeleri engeller; ajan tur bütçesi 8 adım / 32.000 karakterle dengelenir."
         )
     )
 )
@@ -128,7 +117,7 @@ fun DocsScreen(onOpenDrawer: () -> Unit) {
                 )
                 Spacer(modifier = Modifier.height(4.dp))
                 Text(
-                    text = "Modeller Konseyi, Hızlı/Derin web araması, tıklanabilir atıflar, güvenlik ve token optimizasyonu.",
+                    text = "Çoklu API havuzları, modele özel API, görsel üretimi, Keşif modu ve güvenlik kilitleri.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = palette.onSurfaceVariant
                 )

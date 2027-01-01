@@ -1,7 +1,6 @@
 package com.titaniumai.app.screens
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -19,7 +18,6 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
@@ -38,12 +36,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.titaniumai.app.components.BrandIcon
+import com.titaniumai.app.components.EditorialTabItem
 import com.titaniumai.app.components.LocalTitaniumFeedback
+import com.titaniumai.app.components.TitaniumEditorialTabs
 import com.titaniumai.app.components.resolveMcpBrand
 import com.titaniumai.app.data.ChatController
 import com.titaniumai.app.data.McpCatalog
@@ -75,6 +73,13 @@ fun McpSkillsScreen(
 
     val installedUrls = remember(servers) { servers.map { it.endpointUrl.trimEnd('/') }.toSet() }
     val addDescription = if (activeTab == McpTab.SKILLS) "Yeni Skill Ekle" else "Özel MCP Sunucusu Ekle"
+    val tabs = remember(servers.size, skills.size) {
+        listOf(
+            EditorialTabItem(McpTab.CATALOG, McpTab.CATALOG.label),
+            EditorialTabItem(McpTab.INSTALLED, McpTab.INSTALLED.label, servers.size),
+            EditorialTabItem(McpTab.SKILLS, McpTab.SKILLS.label, skills.size)
+        )
+    }
 
     Column(
         modifier = Modifier
@@ -111,45 +116,11 @@ fun McpSkillsScreen(
             }
         }
 
-        Row(
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 18.dp, vertical = 6.dp)
-                .clip(RoundedCornerShape(14.dp))
-                .background(palette.surfaceContainer)
-                .border(1.dp, palette.outlineVariant, RoundedCornerShape(14.dp))
-                .padding(4.dp)
-        ) {
-            McpTab.entries.forEach { tab ->
-                val selected = activeTab == tab
-                val label = if (tab == McpTab.INSTALLED && servers.isNotEmpty()) {
-                    "${tab.label} (${servers.size})"
-                } else {
-                    tab.label
-                }
-                Box(
-                    contentAlignment = Alignment.Center,
-                    modifier = Modifier
-                        .weight(1f)
-                        .heightIn(min = 48.dp)
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(if (selected) palette.primaryAction else palette.surfaceContainer)
-                        .selectable(selected = selected, role = Role.Tab) { activeTab = tab }
-                        .padding(horizontal = 4.dp, vertical = 10.dp)
-                ) {
-                    Text(
-                        text = label,
-                        style = MaterialTheme.typography.labelMedium.copy(
-                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal
-                        ),
-                        color = if (selected) palette.onPrimaryAction else palette.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-            }
-        }
+        TitaniumEditorialTabs(
+            items = tabs,
+            selected = activeTab,
+            onSelect = { activeTab = it }
+        )
 
         when (activeTab) {
             McpTab.CATALOG -> McpCatalogList(

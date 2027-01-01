@@ -34,11 +34,13 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.titaniumai.app.components.BrandIcon
+import com.titaniumai.app.components.TitaniumSegmentedRow
 import com.titaniumai.app.components.TitaniumSheetActions
 import com.titaniumai.app.components.TitaniumSheetSurface
 import com.titaniumai.app.components.TitaniumTextField
 import com.titaniumai.app.components.resolveProviderBrand
 import com.titaniumai.app.data.ChatController
+import com.titaniumai.app.data.ModelCategory
 import com.titaniumai.app.data.ModelSpec
 import com.titaniumai.app.data.ProviderId
 import com.titaniumai.app.ui.LocalTitaniumPalette
@@ -68,7 +70,7 @@ internal fun ProviderPillSelector(
                         .background(if (active) palette.surfaceContainerHigh else palette.surfaceContainer)
                         .border(
                             width = 1.dp,
-                            color = if (active) palette.primaryAction else if (!palette.isDark) palette.outlineVariant else Color.Transparent,
+                            color = if (active) palette.accent else palette.outlineVariant,
                             shape = shape
                         )
                         .selectable(selected = active, role = Role.Tab) { onSelect(provider) }
@@ -98,37 +100,51 @@ internal fun AddCustomModelSheet(
     var modelId by remember { mutableStateOf("") }
     var displayName by remember { mutableStateOf("") }
     var provider by remember { mutableStateOf(ProviderId.OPENROUTER) }
+    var category by remember { mutableStateOf(ModelCategory.CHAT) }
     var reasoning by remember { mutableStateOf(false) }
     var vision by remember { mutableStateOf(false) }
 
     TitaniumSheetSurface(
         title = "Özel Model Ekle",
-        subtitle = "Sağlayıcıyı seçin ve API model kimliğini girin.",
+        subtitle = "Sağlayıcı, kategori ve API model kimliğini girin.",
         onDismiss = onDismiss
     ) {
         ProviderPillSelector(selected = provider, onSelect = { provider = it })
+
+        Text(
+            text = "Kategori",
+            style = MaterialTheme.typography.labelMedium,
+            color = palette.onSurfaceVariant
+        )
+        TitaniumSegmentedRow(
+            options = listOf(ModelCategory.CHAT, ModelCategory.IMAGE_GEN),
+            selected = category,
+            labelOf = { it.label },
+            onSelect = { category = it }
+        )
 
         TitaniumTextField(
             value = modelId,
             onValueChange = { modelId = it },
             label = "Model Kimliği",
-            placeholder = "ör. qwen/qwen4-max"
+            placeholder = if (category == ModelCategory.IMAGE_GEN) "ör. black-forest-labs/FLUX.1-schnell" else "ör. qwen/qwen4-max"
         )
         TitaniumTextField(
             value = displayName,
             onValueChange = { displayName = it },
             label = "Görünen Ad (İsteğe bağlı)",
-            placeholder = "ör. Qwen4 Max"
+            placeholder = if (category == ModelCategory.IMAGE_GEN) "ör. FLUX.1 Schnell" else "ör. Qwen4 Max"
         )
 
-        Text(
-            text = "Yetenekler varsayılan olarak kapalıdır; modelin gerçekten desteklediklerini açın.",
-            style = MaterialTheme.typography.labelMedium,
-            color = palette.onSurfaceVariant
-        )
-
-        SingleTargetToggleCard("Akıl yürütme (Reasoning)", reasoning) { reasoning = it }
-        SingleTargetToggleCard("Görsel desteği (Vision)", vision) { vision = it }
+        if (category == ModelCategory.CHAT) {
+            Text(
+                text = "Yetenekler varsayılan olarak kapalıdır; modelin gerçekten desteklediklerini açın.",
+                style = MaterialTheme.typography.labelMedium,
+                color = palette.onSurfaceVariant
+            )
+            SingleTargetToggleCard("Akıl yürütme (Reasoning)", reasoning) { reasoning = it }
+            SingleTargetToggleCard("Görsel desteği (Vision)", vision) { vision = it }
+        }
 
         TitaniumSheetActions(
             confirmLabel = "Ekle",
@@ -141,8 +157,9 @@ internal fun AddCustomModelSheet(
                         id = id,
                         displayName = displayName.trim().ifBlank { id },
                         provider = provider,
-                        supportsReasoning = reasoning,
-                        supportsVision = vision,
+                        category = category,
+                        supportsReasoning = category == ModelCategory.CHAT && reasoning,
+                        supportsVision = category == ModelCategory.CHAT && vision,
                         isCustom = true
                     )
                 )
