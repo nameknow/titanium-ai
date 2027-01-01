@@ -9,17 +9,19 @@ import java.net.URI
 data class TraceSource(
     val title: String,
     val url: String,
-    val domain: String
+    val domain: String,
+    val citationIndex: Int? = null
 ) {
     companion object {
-        fun fromUrl(title: String, url: String): TraceSource {
+        fun fromUrl(title: String, url: String, citationIndex: Int? = null): TraceSource {
             val cleanUrl = url.trim()
             val domain = extractDomain(cleanUrl)
             val cleanTitle = title.trim().ifBlank { domain.ifBlank { cleanUrl } }
             return TraceSource(
                 title = cleanTitle,
                 url = cleanUrl,
-                domain = domain.ifBlank { cleanTitle.take(28) }
+                domain = domain.ifBlank { cleanTitle.take(28) },
+                citationIndex = citationIndex
             )
         }
 
@@ -39,7 +41,7 @@ enum class TraceStepType {
     GITHUB,
     MCP,
     CAPABILITY,
-    COUNCIL,
+    IMAGE_GEN,
     TOOL
 }
 
@@ -156,6 +158,7 @@ object TraceStepCodec {
             lower.startsWith("github_") -> TraceStepType.GITHUB
             lower.startsWith("mcp_") -> TraceStepType.MCP
             lower == "activate_capability" -> TraceStepType.CAPABILITY
+            lower == "generate_image" -> TraceStepType.IMAGE_GEN
             else -> TraceStepType.TOOL
         }
     }

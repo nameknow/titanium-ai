@@ -94,7 +94,7 @@ class McpJsonRpcClient(
             val exposedName = buildUniqueToolName(server, discovered.remoteName, usedToolNames)
             val def = ToolDefinition(
                 name = exposedName,
-                description = "[MCP: ${server.name}] ${discovered.description.ifBlank { discovered.remoteName }}",
+                description = "[MCP: ${server.name}] ${McpSchemaTrimmer.trimDescription(discovered.description, discovered.remoteName)}",
                 inputSchemaJson = discovered.inputSchemaJson
             )
             val approvalMeta = ToolApprovalMeta(
@@ -134,7 +134,7 @@ class McpJsonRpcClient(
             put("capabilities", buildJsonObject {})
             put("clientInfo", buildJsonObject {
                 put("name", "TitaniumAI")
-                put("version", "3.5.0")
+                put("version", "5.0.0")
             })
         }
         val resp = sendRpc(endpointUrl, bearerToken, null, "initialize", params)
@@ -161,8 +161,8 @@ class McpJsonRpcClient(
         return toolsArr.mapNotNull { el ->
             val item = el.asObj() ?: return@mapNotNull null
             val name = item.str("name")?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
-            val desc = item.str("description").orEmpty()
-            val schema = item.obj("inputSchema")?.toString() ?: """{"type":"object","properties":{}}"""
+            val desc = McpSchemaTrimmer.trimDescription(item.str("description").orEmpty(), name)
+            val schema = McpSchemaTrimmer.trimSchema(item.obj("inputSchema"))
             McpDiscoveredTool(name, desc, schema)
         }
     }

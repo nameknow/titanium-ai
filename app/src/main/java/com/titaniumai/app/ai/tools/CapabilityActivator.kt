@@ -30,6 +30,7 @@ object CapabilityActivator {
         unloadedServers: List<McpServerConfig>,
         unloadedSkills: List<SkillItem>,
         usedToolNames: MutableSet<String>,
+        preloadedServers: List<McpServerConfig> = emptyList(),
         loadServerTools: suspend (McpServerConfig, MutableSet<String>) -> Pair<List<AppTool>, String?>
     ): AppTool? {
         if (unloadedServers.isEmpty() && unloadedSkills.isEmpty()) return null
@@ -72,7 +73,7 @@ object CapabilityActivator {
                     )
                 }
                 return when (type) {
-                    "mcp" -> activateMcp(rawId, sortedServers, activatedMcpIds, serverLocks, usedToolNames, loadServerTools)
+                    "mcp" -> activateMcp(rawId, sortedServers, preloadedServers, activatedMcpIds, serverLocks, usedToolNames, loadServerTools)
                     "skill" -> activateSkill(rawId, sortedSkills, activatedSkillIds)
                     else -> ToolExecutionResult(
                         content = "Hata: Geçersiz yetenek türü '$type'. Yalnızca 'mcp' veya 'skill' desteklenir.",
@@ -85,21 +86,39 @@ object CapabilityActivator {
         }
     }
 
+    private fun normalizeMcpLookupSlug(raw: String): String {
+        val stripped = raw.trim().lowercase()
+            .removePrefix("mcp_")
+            .replace(Regex("_[0-9a-f]{4}$"), "")
+        return SlashCommandParser.slugify(stripped)
+    }
+
+    private fun matchesMcp(server: McpServerConfig, rawId: String, slug: String): Boolean =
+        server.id.equals(rawId, ignoreCase = true) ||
+            server.name.equals(rawId, ignoreCase = true) ||
+            SlashCommandParser.slugify(server.name) == slug ||
+            normalizeMcpLookupSlug(server.name) == slug ||
+            normalizeMcpLookupSlug(server.id) == slug
+
     private suspend fun activateMcp(
         rawId: String,
         servers: List<McpServerConfig>,
+        preloadedServers: List<McpServerConfig>,
         activatedIds: MutableSet<String>,
         serverLocks: ConcurrentHashMap<String, Mutex>,
         usedToolNames: MutableSet<String>,
         loadServerTools: suspend (McpServerConfig, MutableSet<String>) -> Pair<List<AppTool>, String?>
     ): ToolExecutionResult {
-        val slug = SlashCommandParser.slugify(rawId)
-        val target = servers.firstOrNull {
-            it.id.equals(rawId, ignoreCase = true) ||
-                it.name.equals(rawId, ignoreCase = true) ||
-                SlashCommandParser.slugify(it.name) == slug ||
-                SlashCommandParser.slugify(it.id.removePrefix("mcp_")) == slug
-        } ?: return ToolExecutionResult(
+        val slug = normalizeMcpLookupSlug(rawId)
+        preloadedServers.firstOrNull { matchesMcp(it, rawId, slug) }?.let { already ->
+            return ToolExecutionResult(
+                content = "${already.name} sunucusunun araçları bu turda zaten yüklü; araçlarını doğrudan çağırabilirsin.",
+                summary = "${already.name} zaten yüklü",
+                isError = false,
+                traceType = TraceStepType.CAPABILITY
+            )
+        }
+        val target = servers.firstOrNull { matchesMcp(it, rawId, slug) } ?: return ToolExecutionResult(
             content = "Hata: '$rawId' ile eşleşen aktif MCP sunucusu bulunamadı. Geçerli kimlikler: ${servers.joinToString(", ") { it.id }}",
             summary = "Bilinmeyen MCP: $rawId",
             isError = true,

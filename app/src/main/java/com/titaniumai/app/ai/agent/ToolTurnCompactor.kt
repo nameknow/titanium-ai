@@ -12,7 +12,7 @@ object ToolTurnCompactor {
     private const val COMPACT_THRESHOLD_CHARS = 500
     const val DEFAULT_OLDER_MAX_CHARS = 320
     private val HIGH_SIGNAL_REGEX = Regex(
-        """(\[\d+]|^\s*#{1,4}\s|\d{1,3}(?:\.\d{3})+(?:,\d{2})?\s*(?:tl|₺)|\d{4}-\d{2}-\d{2}|[$€]\s*\d+)""",
+        """(\[\d+]|^\s*#{1,4}\s|^\s*\d+\s*[:|]|\b(?:fun|class|interface|object|val|var|def|function|const|import|error|exception|failed|http\s+[45]\d\d)\b|"[^"]+"\s*:|\d{1,3}(?:\.\d{3})+(?:,\d{2})?\s*(?:tl|₺)|\d{4}-\d{2}-\d{2}|[$€]\s*\d+)""",
         RegexOption.IGNORE_CASE
     )
     private const val COMPACT_TAG = " …[özetlendi]"

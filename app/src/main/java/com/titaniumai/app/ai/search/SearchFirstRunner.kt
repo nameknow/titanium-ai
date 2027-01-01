@@ -79,7 +79,10 @@ object SearchFirstRunner {
             return SearchFirstResult(empty, step, "**web_search**: $lastError", errorMessage = lastError)
         }
 
-        val packed = EvidencePacker.pack(prompt, mergedHits, maxResults = maxResults, today = today)
+        val rawPacked = EvidencePacker.pack(prompt, mergedHits, maxResults = maxResults, today = today)
+        val packed = if (rawPacked.sources.isEmpty()) {
+            rawPacked.copy(formattedContext = NO_EVIDENCE_CONTEXT)
+        } else rawPacked
         val summary = if (packed.sources.isEmpty()) {
             "Web araması · sonuç bulunamadı"
         } else {
@@ -101,4 +104,7 @@ object SearchFirstRunner {
         }.trim()
         return SearchFirstResult(packed, step, traceMd)
     }
+
+    internal const val NO_EVIDENCE_CONTEXT =
+        "[WEB_KANIT_YOK — Hızlı web aramasında doğrulanmış sonuç bulunamadı. Güncel fiyat, tarih veya canlı veri uydurma; kullanıcıya canlı web sonucu bulunamadığını açıkça belirt.]"
 }

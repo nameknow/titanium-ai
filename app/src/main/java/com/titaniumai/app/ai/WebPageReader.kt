@@ -15,12 +15,17 @@ import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import java.net.HttpURLConnection
+import java.net.Inet4Address
+import java.net.Inet6Address
+import java.net.InetAddress
+import java.net.URI
 import java.net.URL
 
 class WebPageReader(
     private val secretStore: SecretStore? = null,
     private val httpRequester: WebHttpRequester? = null,
-    private val maxChars: Int = MAX_PAGE_CHARS
+    private val maxChars: Int = MAX_PAGE_CHARS,
+    private val hostResolver: (String) -> Array<InetAddress> = { InetAddress.getAllByName(it) }
 ) {
     fun asAppTool(): AppTool = object : AppTool {
         override val isReadOnly: Boolean = true
@@ -34,10 +39,11 @@ class WebPageReader(
         override suspend fun execute(args: JsonObject): ToolExecutionResult {
             val url = args.str("url")?.trim().orEmpty()
             val query = args.str("query")?.trim().orEmpty()
-            if (!isValidHttpUrl(url)) {
+            val urlError = validatePublicHttpUrl(url, hostResolver)
+            if (urlError != null) {
                 return ToolExecutionResult(
-                    content = "Hata: 'url' yalnızca geçerli bir http:// veya https:// adresi olmalıdır.",
-                    summary = "Geçersiz sayfa URL'si",
+                    content = "Hata: $urlError",
+                    summary = "Geçersiz veya engellenen URL",
                     isError = true,
                     traceType = TraceStepType.WEB_SEARCH
                 )
@@ -67,6 +73,8 @@ class WebPageReader(
 
     internal suspend fun readPage(url: String, query: String = ""): Triple<String, String, String?> =
         withContext(Dispatchers.IO) {
+            val urlErr = validatePublicHttpUrl(url, hostResolver)
+            if (urlErr != null) return@withContext Triple("", "", urlErr)
             val tavilyKey = secretStore?.getTavilyApiKey().orEmpty().trim()
             if (tavilyKey.isNotBlank()) {
                 val extracted = extractViaTavily(url, query, tavilyKey)
@@ -99,7 +107,7 @@ class WebPageReader(
     }
 
     private suspend fun fetchHtmlAsText(url: String): Triple<String, String, String?> {
-        val headers = mapOf("User-Agent" to "Mozilla/5.0 (Linux; Android 15) TitaniumAI/3.5", "Accept" to "text/html,*/*")
+        val headers = mapOf("User-Agent" to "Mozilla/5.0 (Linux; Android 15) TitaniumAI/5.0", "Accept" to "text/html,*/*")
         val (err, http) = executeHttp("GET", url, headers, null)
         if (err != null || http == null) return Triple("", "", err ?: "Bağlantı kurulamadı.")
         if (http.statusCode !in 200..299) return Triple("", "", "HTTP ${http.statusCode}")
@@ -124,27 +132,44 @@ class WebPageReader(
     }
 
     private fun defaultRequest(method: String, endpoint: String, headers: Map<String, String>, body: String?): WebHttpResponse {
-        val conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
-            requestMethod = method
-            connectTimeout = 10_000
-            readTimeout = 15_000
-            instanceFollowRedirects = true
-            headers.forEach { (k, v) -> setRequestProperty(k, v) }
-            if (body != null) doOutput = true
-        }
-        return try {
-            if (body != null) conn.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
-            val code = conn.responseCode
-            val stream = if (code in 200..299) conn.inputStream else conn.errorStream
-            val text = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
-            WebHttpResponse(code, text)
-        } finally {
-            conn.disconnect()
+        var currentUrl = endpoint
+        var redirects = 0
+        while (true) {
+            val conn = (URL(currentUrl).openConnection() as HttpURLConnection).apply {
+                requestMethod = method
+                connectTimeout = 10_000
+                readTimeout = 15_000
+                instanceFollowRedirects = false
+                headers.forEach { (k, v) -> setRequestProperty(k, v) }
+                if (body != null && redirects == 0) doOutput = true
+            }
+            try {
+                if (body != null && redirects == 0) conn.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
+                val code = conn.responseCode
+                if (code in REDIRECT_CODES) {
+                    if (redirects >= MAX_REDIRECTS) throw IllegalStateException("Çok fazla yönlendirme (>$MAX_REDIRECTS).")
+                    val loc = conn.getHeaderField("Location")?.trim().orEmpty()
+                    if (loc.isBlank()) throw IllegalStateException("Yönlendirme adresi boş.")
+                    val resolved = URI(currentUrl).resolve(loc).toString()
+                    val ssrfErr = validatePublicHttpUrl(resolved, hostResolver)
+                    if (ssrfErr != null) throw SecurityException(ssrfErr)
+                    currentUrl = resolved
+                    redirects++
+                    continue
+                }
+                val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+                val text = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
+                return WebHttpResponse(code, text)
+            } finally {
+                conn.disconnect()
+            }
         }
     }
 
     companion object {
         const val MAX_PAGE_CHARS = 4_000
+        const val MAX_REDIRECTS = 3
+        private val REDIRECT_CODES = setOf(301, 302, 303, 307, 308)
         private val BLOCK_NOISE = Regex("(?is)<(script|style|noscript)[^>]*>.*?</\\1>|<!--.*?-->")
         private val TAG_REGEX = Regex("(?s)<[^>]+>")
         private val TITLE_REGEX = Regex("(?is)<title[^>]*>(.*?)</title>")
@@ -152,6 +177,43 @@ class WebPageReader(
         internal fun isValidHttpUrl(url: String): Boolean =
             (url.startsWith("https://", ignoreCase = true) || url.startsWith("http://", ignoreCase = true)) &&
                 url.length > 10 && !url.any { it.isWhitespace() }
+
+        internal fun validatePublicHttpUrl(
+            url: String,
+            resolver: (String) -> Array<InetAddress> = { InetAddress.getAllByName(it) }
+        ): String? {
+            if (!isValidHttpUrl(url)) return "'url' yalnızca geçerli bir http:// veya https:// adresi olmalıdır."
+            val host = runCatching { URI(url).host?.lowercase()?.trimEnd('.') }.getOrNull().orEmpty()
+            if (host.isBlank() || host == "localhost" || host.endsWith(".local") || host.endsWith(".internal")) {
+                return "Yerel veya özel ağ adreslerine erişim engellendi."
+            }
+            val addrs = runCatching { resolver(host) }.getOrNull() ?: return null
+            if (addrs.any { isBlockedAddress(it) }) {
+                return "Özel veya dahili IP adreslerine erişim güvenlik nedeniyle engellendi."
+            }
+            return null
+        }
+
+        internal fun isBlockedAddress(addr: InetAddress): Boolean {
+            if (addr.isAnyLocalAddress || addr.isLoopbackAddress || addr.isLinkLocalAddress ||
+                addr.isSiteLocalAddress || addr.isMulticastAddress
+            ) return true
+            val b = addr.address
+            if (addr is Inet4Address && b.size == 4) {
+                val b0 = b[0].toInt() and 0xFF
+                val b1 = b[1].toInt() and 0xFF
+                if (b0 == 0 || b0 == 127 || b0 == 10) return true
+                if (b0 == 100 && b1 in 64..127) return true
+                if (b0 == 169 && b1 == 254) return true
+                if (b0 == 172 && b1 in 16..31) return true
+                if (b0 == 192 && b1 == 168) return true
+            }
+            if (addr is Inet6Address && b.size == 16) {
+                val first = b[0].toInt() and 0xFF
+                if ((first and 0xFE) == 0xFC) return true
+            }
+            return false
+        }
 
         internal fun htmlToPlainText(html: String): String =
             decodeEntities(html.replace(BLOCK_NOISE, " ").replace(TAG_REGEX, " "))

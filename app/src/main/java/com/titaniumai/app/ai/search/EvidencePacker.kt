@@ -39,7 +39,7 @@ object EvidencePacker {
     )
 
     private val PRICE_STRONG_TERMS = listOf(
-        "fiyat", "ne kadar", "kaç tl", "kac tl", "kaç lira", "kac lira",
+        "fiyat", "ne kadara", "kaç tl", "kac tl", "kaç lira", "kac lira",
         "satın al", "satin al", "en ucuz", "price", "cost", "buy", "₺"
     )
     private val HARDWARE_SHOPPING_TERMS = listOf(
@@ -227,7 +227,7 @@ object EvidencePacker {
     ): PackedEvidence {
         val intent = classifyIntent(prompt)
         val ranked = rankHits(prompt, hits, maxResults = maxResults, applyPrimacyRecency = true, today = today)
-        val sources = ranked.map { TraceSource.fromUrl(it.title, it.url) }
+        val sources = ranked.mapIndexed { idx, hit -> TraceSource.fromUrl(hit.title, hit.url, citationIndex = idx + 1) }
         val formatted = if (ranked.isEmpty()) {
             ""
         } else {
