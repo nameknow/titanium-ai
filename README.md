@@ -2,15 +2,15 @@
 
 Sade, hızlı ve çoklu-model destekli Android AI uygulaması (**Kotlin + Jetpack Compose**).
 
-## v3.1.0 Özellikleri
+## v3.3.0 Özellikleri
 
-- **Çift Tema & Akıcı Streaming UX:** Sıcak kömür koyu (`#141413`), sıcak kâğıt açık (`#FAF8F5`) ve sistem modu; çerçevesiz Markdown akışı, önbellekli blok ayrıştırma, akıllı otomatik kaydırma (yukarı kaydırıldığında **En alta in** butonu) ve Kotlin/Java, JS/TS, Python, Bash, **JSON, SQL, YAML, HTML/XML** kod renklendirmesi.
-- **Kutusuz `Düşünüyor... >` / `Araştırılıyor... >`:** Akıl yürütme, web araması, GitHub inceleme ve MCP araç adımlarını yanıtın üstünde satır içi gösterir.
-- **Eşzamanlılık, Anında İptal ve Kesilme Koruması:** `generationId` yarış koruması, tek sıralı SQLite transaction ile `editAndResend`/`regenerateLast`, soket seviyesinde anında SSE iptali, boş taslak mesaj temizliği ve `max_tokens`/`length` kesilmelerinde tek dokunuş **Devam et**.
-- **`AgentTurn` Sözleşmesi & Protokol Uyumu:** Çok adımlı ajan turlarında doğru birikimli token toplamı, döngü koruması, Anthropic `thinking`/`redacted_thinking` blok bütünlüğü, Gemini `x-goog-api-key` başlık doğrulaması ile özyinelemeli şema temizliği ve `user`-hizalı güven sınırlı bağlam yönetimi (**Önceki N mesaj özetlendi**).
-- **MCP Güven Politikası & Oturum Önbelleği:** Sunucu bazlı **Her zaman sor** / **Güvenilen** politikası, araç çalıştırma onay paneli, oturum içi `McpSessionManager` önbelleği + elle **Araçları Yenile**, 64 karakter uyumlu çakışmasız araç adlandırma ve 1 MB yanıt sınırı.
-- **Web Arama API & Güvenli Ek Yaşam Döngüsü:** Şifreli **Brave Search** / **Tavily** API anahtarı desteği (+ DuckDuckGo yedeği), gönderilmemiş taslak eklerin `cacheDir` üzerinde yönetilmesi, yetim dosya temizliği, 40.000 karakter kesilme uyarısı ve ayarlanabilir **Geçmişte Gönderilecek Görsel Sayısı** (`Son 1` / `Son 2` / `Son 3` / `Tümü`).
-- **BYOK Güvenliği & FTS5 Arama:** Android Keystore (`AES-256-GCM`) şifreleme, şifre çözme hata netliği, API ekranında `FLAG_SECURE`, Ollama ham LAN IP uyarısı, `provider:id` bileşik model kimliği, SQLite v4 + FTS5 tam metin arama ve Markdown/JSON dışa aktarma.
+- **Yaşam Döngüsü ve Navigasyon Güvenliği:** `Application` kapsamlı `AppContainer` (`TitaniumApplication`) ile ekran döndürmede aktif SSE akışı korunur; `rememberSaveable` ekran durumu ve `BackHandler` ile çekmece / alt ekran geri navigasyonu düzgün çalışır.
+- **Oturumlar Arası Taslak İzolasyonu & Akıllı Akış:** Her sohbet kendi taslak metin ve dosya eklerini `ChatDraftStore` üzerinden bağımsız saklar; akıllı otomatik kaydırma geçmiş okurken zorla dibe çekmez; `NoticeTone` (`INFO` / `WARNING` / `ERROR`) ile bildirim tonları ayrışır; boş ekranda anahtar yokken doğrudan **API Anahtarı Ekle** çağrısı, anahtar varken örnek istem çipleri sunulur.
+- **Çekmece Sohbet Yönetimi & Geri Alma:** `is_pinned` sabitlenme desteği, yeniden adlandırma, `ConfirmDestructiveDialog` onaylı silme + **5 saniyelik Geri Al (Undo)** Snackbar bildirimi, 250 ms debounce FTS5 arama ve `imePadding` klavye uyumu.
+- **MCP Güven Onayı & URL Doğrulama:** `ToolApprovalSheet` sade Türkçe eylem özeti, kaydırılabilir parametre önizlemesi ve `"Bu sunucuya güven"` için ikinci onay diyalogu içerir; `McpUrlValidator` dış ağda yalnızca `https://` kabul eder; katalogdan ekleme otomatik keşif tetikler; MCP Bearer token düzenleyicileri `FLAG_SECURE` ile korunur.
+- **Onboarding, API, Modeller ve Ayarlar Cilası:** `Dispatchers.IO` üzerinde arka plan Keystore yüklemesi, açık silme/kaldırma aksiyonları, GitHub PAT ve Tavily/Brave bağlantı testleri, kurulum rehberi bağlantıları ve tekrar gösterme seçeneği, model arama + bağlam/yetenek etiketleri, `BuildConfig.VERSION_NAME` sürüm eşitlemesi ve **Ayarları Sıfırla** / **Hakkında** bölümleri.
+- **Açık Tema Kontrastı & 48dp Erişilebilirlik:** Ortak `titaniumCardBorder` kenarlık hiyerarşisi, `MONOCHROME_ADAPTIVE` Together AI ikonu, tamamlanmış `bodySmall`/`labelSmall` tipografi ölçeği, evrensel 48dp dokunma hedefleri ve TalkBack `Role` / `selected` / `stateDescription` semantiği.
+- **Mevcut Çekirdek Korundu:** Soket seviyesi anında SSE iptali, `AgentTurn` birikimli token sayacı, `McpSessionManager` önbelleği, 1 MB yanıt sınırı, Android Keystore (`AES-256-GCM`), Gemini `x-goog-api-key` başlık doğrulaması, SQLite v4 + FTS5 ve Markdown/JSON dışa aktarma.
 
 ## Derleme ve Doğrulama
 
