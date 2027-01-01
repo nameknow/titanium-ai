@@ -29,13 +29,15 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.withLink
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.titaniumai.app.ai.trace.TraceSource
 import com.titaniumai.app.ui.LocalTitaniumPalette
 import com.titaniumai.app.ui.TitaniumPalette
 
 @Composable
 fun MarkdownText(
     markdown: String,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    citations: List<TraceSource> = emptyList()
 ) {
     val palette = LocalTitaniumPalette.current
     val uriHandler = LocalUriHandler.current
@@ -62,7 +64,7 @@ fun MarkdownText(
                             else -> MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold)
                         }
                         Text(
-                            text = buildInlineAnnotated(block.text, palette, uriHandler, onLinkError),
+                            text = buildInlineAnnotated(block.text, palette, uriHandler, onLinkError, citations),
                             style = style,
                             color = palette.onBackground,
                             modifier = Modifier.padding(top = 4.dp)
@@ -71,7 +73,7 @@ fun MarkdownText(
 
                     is MdBlock.Paragraph -> {
                         Text(
-                            text = buildInlineAnnotated(block.text, palette, uriHandler, onLinkError),
+                            text = buildInlineAnnotated(block.text, palette, uriHandler, onLinkError, citations),
                             style = MaterialTheme.typography.bodyLarge,
                             color = palette.onBackground
                         )
@@ -92,7 +94,7 @@ fun MarkdownText(
                                     .padding(end = 6.dp)
                             )
                             Text(
-                                text = buildInlineAnnotated(block.text, palette, uriHandler, onLinkError),
+                                text = buildInlineAnnotated(block.text, palette, uriHandler, onLinkError, citations),
                                 style = MaterialTheme.typography.bodyLarge,
                                 color = palette.onBackground,
                                 modifier = Modifier.weight(1f)
@@ -103,7 +105,7 @@ fun MarkdownText(
                     is MdBlock.Quote -> {
                         val barColor = palette.onSurfaceVariant.copy(alpha = 0.4f)
                         Text(
-                            text = buildInlineAnnotated(block.text, palette, uriHandler, onLinkError),
+                            text = buildInlineAnnotated(block.text, palette, uriHandler, onLinkError, citations),
                             style = MaterialTheme.typography.bodyLarge.copy(fontStyle = FontStyle.Italic),
                             color = palette.onSurfaceVariant,
                             modifier = Modifier
@@ -123,7 +125,7 @@ fun MarkdownText(
 
                     is MdBlock.CodeBlock -> CodeBlockView(block.language, block.code, palette)
 
-                    is MdBlock.Table -> TableView(block.headers, block.rows, palette, uriHandler, onLinkError)
+                    is MdBlock.Table -> TableView(block.headers, block.rows, palette, uriHandler, onLinkError, citations)
                 }
             }
         }
@@ -134,60 +136,99 @@ internal fun buildInlineAnnotated(
     text: String,
     palette: TitaniumPalette,
     uriHandler: UriHandler,
-    onLinkError: () -> Unit
+    onLinkError: () -> Unit,
+    citations: List<TraceSource> = emptyList()
 ): AnnotatedString {
     val linkColor = if (palette.isDark) Color(0xFF8AB4F8) else Color(0xFF1A56DB)
     val tokens = MarkdownParser.parseInlineTokens(text)
     return buildAnnotatedString {
-        tokens.forEach { token ->
-            when (token) {
-                is InlineToken.Plain -> append(token.text)
-                is InlineToken.Code -> {
-                    pushStyle(
-                        SpanStyle(
-                            fontFamily = FontFamily.Monospace,
-                            background = palette.codeSurface,
-                            fontSize = 14.sp
-                        )
+        appendInlineTokens(tokens, palette, linkColor, uriHandler, onLinkError, citations)
+    }
+}
+
+private fun AnnotatedString.Builder.appendInlineTokens(
+    tokens: List<InlineToken>,
+    palette: TitaniumPalette,
+    linkColor: Color,
+    uriHandler: UriHandler,
+    onLinkError: () -> Unit,
+    citations: List<TraceSource>
+) {
+    tokens.forEach { token ->
+        when (token) {
+            is InlineToken.Plain -> append(token.text)
+            is InlineToken.Code -> {
+                pushStyle(
+                    SpanStyle(
+                        fontFamily = FontFamily.Monospace,
+                        background = palette.codeSurface,
+                        fontSize = 14.sp
                     )
-                    append(" ${token.text} ")
-                    pop()
-                }
-                is InlineToken.Bold -> {
-                    pushStyle(SpanStyle(fontWeight = FontWeight.SemiBold))
-                    append(token.text)
-                    pop()
-                }
-                is InlineToken.Strike -> {
-                    pushStyle(SpanStyle(textDecoration = TextDecoration.LineThrough))
-                    append(token.text)
-                    pop()
-                }
-                is InlineToken.Italic -> {
-                    pushStyle(SpanStyle(fontStyle = FontStyle.Italic))
-                    append(token.text)
-                    pop()
-                }
-                is InlineToken.Link -> {
+                )
+                append(" ${token.text} ")
+                pop()
+            }
+            is InlineToken.Bold -> {
+                pushStyle(SpanStyle(fontWeight = FontWeight.SemiBold))
+                appendInlineTokens(token.children, palette, linkColor, uriHandler, onLinkError, citations)
+                pop()
+            }
+            is InlineToken.Strike -> {
+                pushStyle(SpanStyle(textDecoration = TextDecoration.LineThrough))
+                appendInlineTokens(token.children, palette, linkColor, uriHandler, onLinkError, citations)
+                pop()
+            }
+            is InlineToken.Italic -> {
+                pushStyle(SpanStyle(fontStyle = FontStyle.Italic))
+                appendInlineTokens(token.children, palette, linkColor, uriHandler, onLinkError, citations)
+                pop()
+            }
+            is InlineToken.Link -> {
+                val annotation = LinkAnnotation.Url(
+                    url = token.url,
+                    styles = TextLinkStyles(
+                        style = SpanStyle(
+                            color = linkColor,
+                            textDecoration = TextDecoration.Underline
+                        )
+                    ),
+                    linkInteractionListener = {
+                        try {
+                            uriHandler.openUri(token.url)
+                        } catch (_: Throwable) {
+                            onLinkError()
+                        }
+                    }
+                )
+                withLink(annotation) { append(token.label) }
+            }
+            is InlineToken.Citation -> {
+                val target = citations.getOrNull(token.index - 1)
+                    ?.takeIf { it.url.startsWith("http://", ignoreCase = true) || it.url.startsWith("https://", ignoreCase = true) }
+                if (target != null) {
+                    val badgeStyle = SpanStyle(
+                        color = linkColor,
+                        background = linkColor.copy(alpha = if (palette.isDark) 0.18f else 0.12f),
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        fontStyle = FontStyle.Normal
+                    )
                     val annotation = LinkAnnotation.Url(
-                        url = token.url,
-                        styles = TextLinkStyles(
-                            style = SpanStyle(
-                                color = linkColor,
-                                textDecoration = TextDecoration.Underline
-                            )
-                        ),
+                        url = target.url,
+                        styles = TextLinkStyles(style = badgeStyle),
                         linkInteractionListener = {
                             try {
-                                uriHandler.openUri(token.url)
+                                uriHandler.openUri(target.url)
                             } catch (_: Throwable) {
                                 onLinkError()
                             }
                         }
                     )
-                    withLink(annotation) {
-                        append(token.label)
-                    }
+                    withLink(annotation) { append(" [${token.index}] ") }
+                } else {
+                    pushStyle(SpanStyle(color = palette.onSurfaceVariant, fontSize = 12.sp, fontStyle = FontStyle.Normal))
+                    append("[${token.index}]")
+                    pop()
                 }
             }
         }

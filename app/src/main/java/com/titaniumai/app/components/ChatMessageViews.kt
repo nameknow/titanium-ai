@@ -232,7 +232,12 @@ fun AssistantFlowItem(
         if (msg.content.isNotBlank()) {
             Spacer(modifier = Modifier.height(4.dp))
             if (msg.isError) Text(msg.content, style = MaterialTheme.typography.bodyLarge, color = palette.errorText)
-            else MarkdownText(markdown = msg.content)
+            else {
+                val citations = remember(msg.traceSteps, msg.searchTrace) {
+                    msg.traceSteps.ifEmpty { com.titaniumai.app.ai.trace.TraceStepCodec.fromLegacyMarkdown(msg.searchTrace) }.flatMap { it.sources }.distinctBy { it.url }
+                }
+                MarkdownText(markdown = msg.content, citations = citations)
+            }
         }
 
         if ((msg.isInterrupted || msg.isTruncated) && !msg.isError && !streamingNow) {

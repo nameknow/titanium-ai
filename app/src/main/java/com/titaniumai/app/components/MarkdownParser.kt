@@ -11,20 +11,41 @@ sealed interface MdBlock {
 
 sealed interface InlineToken {
     data class Plain(val text: String) : InlineToken
-    data class Bold(val text: String) : InlineToken
-    data class Italic(val text: String) : InlineToken
-    data class Strike(val text: String) : InlineToken
+    data class Bold(val children: List<InlineToken>) : InlineToken {
+        constructor(text: String) : this(listOf(Plain(text)))
+        val text: String get() = children.joinToString("") { it.plainText() }
+    }
+    data class Italic(val children: List<InlineToken>) : InlineToken {
+        constructor(text: String) : this(listOf(Plain(text)))
+        val text: String get() = children.joinToString("") { it.plainText() }
+    }
+    data class Strike(val children: List<InlineToken>) : InlineToken {
+        constructor(text: String) : this(listOf(Plain(text)))
+        val text: String get() = children.joinToString("") { it.plainText() }
+    }
     data class Code(val text: String) : InlineToken
     data class Link(val label: String, val url: String) : InlineToken
+    data class Citation(val index: Int) : InlineToken
+
+    fun plainText(): String = when (this) {
+        is Plain -> text
+        is Bold -> text
+        is Italic -> text
+        is Strike -> text
+        is Code -> text
+        is Link -> label
+        is Citation -> "[$index]"
+    }
 }
 
 object MarkdownParser {
     private val ORDERED_LIST_REGEX = Regex("^(\\d+\\.)\\s+(.*)$")
     private val TABLE_SEP_REGEX = Regex("^\\|?[\\s:|-]+\\|?$")
     private val ESCAPE_REGEX = Regex("""\\([*_`~\\\[\]])""")
-    private val INLINE_REGEX = Regex(
-        """(`[^`\n]+`|\\[*_`~\\\[\]]|\[[^\]\n]+]\(https?://[^\s)]+\)|\*\*(?:\\.|[^*\n])+\*\*|~~(?:\\.|[^~\n])+~~|\*(?:\\.|[^*\n])+\*)"""
-    )
+    private val LINK_PREFIX_REGEX = Regex("""^\[([^\]\n]+)]\((https?://[^\s)]+)\)""")
+    private val CITATION_PREFIX_REGEX = Regex("""^\[([1-9]\d?)](?!\()""")
+    private const val MAX_INLINE_DEPTH = 4
+    private const val ESCAPABLE_CHARS = "*_`~\\[]"
 
     fun splitStablePrefix(raw: String): Pair<String, String> {
         val normalized = raw.replace("\r\n", "\n")
@@ -38,9 +59,7 @@ object MarkdownParser {
             val trimmed = normalized.substring(lineStart, lineEnd).trim()
             if (trimmed.startsWith("```")) {
                 inCodeFence = !inCodeFence
-                if (!inCodeFence && nl >= 0) {
-                    lastSafeBoundary = nl + 1
-                }
+                if (!inCodeFence && nl >= 0) lastSafeBoundary = nl + 1
             } else if (!inCodeFence && trimmed.isEmpty() && nl >= 0) {
                 lastSafeBoundary = nl + 1
             }
@@ -57,10 +76,7 @@ object MarkdownParser {
         while (i < lines.size) {
             val line = lines[i]
             val trimmed = line.trim()
-            if (trimmed.isEmpty()) {
-                i++
-                continue
-            }
+            if (trimmed.isEmpty()) { i++; continue }
             if (trimmed.startsWith("```")) {
                 val lang = trimmed.removePrefix("```").trim()
                 val code = StringBuilder()
@@ -74,18 +90,9 @@ object MarkdownParser {
                 out.add(MdBlock.CodeBlock(lang, code.toString()))
                 continue
             }
-            if (trimmed.startsWith("### ")) {
-                out.add(MdBlock.Heading(3, trimmed.removePrefix("### ").trim()))
-                i++; continue
-            }
-            if (trimmed.startsWith("## ")) {
-                out.add(MdBlock.Heading(2, trimmed.removePrefix("## ").trim()))
-                i++; continue
-            }
-            if (trimmed.startsWith("# ")) {
-                out.add(MdBlock.Heading(1, trimmed.removePrefix("# ").trim()))
-                i++; continue
-            }
+            if (trimmed.startsWith("### ")) { out.add(MdBlock.Heading(3, trimmed.removePrefix("### ").trim())); i++; continue }
+            if (trimmed.startsWith("## ")) { out.add(MdBlock.Heading(2, trimmed.removePrefix("## ").trim())); i++; continue }
+            if (trimmed.startsWith("# ")) { out.add(MdBlock.Heading(1, trimmed.removePrefix("# ").trim())); i++; continue }
             if (trimmed.startsWith("> ") || trimmed == ">") {
                 val quoteBuf = StringBuilder(trimmed.removePrefix(">").trim())
                 i++
@@ -94,23 +101,18 @@ object MarkdownParser {
                     if (nextTrim.startsWith("> ") || nextTrim == ">") {
                         quoteBuf.append('\n').append(nextTrim.removePrefix(">").trim())
                         i++
-                    } else {
-                        break
-                    }
+                    } else break
                 }
                 out.add(MdBlock.Quote(quoteBuf.toString()))
                 continue
             }
-            val leadingSpaces = countLeadingSpaces(line)
-            val indentLevel = (leadingSpaces / 2).coerceIn(0, 4)
+            val indentLevel = (countLeadingSpaces(line) / 2).coerceIn(0, 4)
             if (trimmed.startsWith("- ") || trimmed.startsWith("* ")) {
-                out.add(MdBlock.BulletItem("•", trimmed.drop(2).trim(), indentLevel))
-                i++; continue
+                out.add(MdBlock.BulletItem("•", trimmed.drop(2).trim(), indentLevel)); i++; continue
             }
             val numMatch = ORDERED_LIST_REGEX.find(trimmed)
             if (numMatch != null) {
-                out.add(MdBlock.BulletItem(numMatch.groupValues[1], numMatch.groupValues[2], indentLevel))
-                i++; continue
+                out.add(MdBlock.BulletItem(numMatch.groupValues[1], numMatch.groupValues[2], indentLevel)); i++; continue
             }
             if (trimmed.startsWith("|") && i + 1 < lines.size && isTableSeparator(lines[i + 1].trim())) {
                 val headers = splitTableRow(trimmed)
@@ -139,67 +141,126 @@ object MarkdownParser {
         return out
     }
 
-    fun parseInlineTokens(text: String): List<InlineToken> {
+    fun parseInlineTokens(text: String, depth: Int = 0): List<InlineToken> {
         val tokens = mutableListOf<InlineToken>()
-        var cursor = 0
-        INLINE_REGEX.findAll(text).forEach { match ->
-            if (match.range.first > cursor) {
-                appendPlain(tokens, text.substring(cursor, match.range.first))
+        var i = 0
+        val len = text.length
+        while (i < len) {
+            val ch = text[i]
+            if (ch == '\\' && i + 1 < len && text[i + 1] in ESCAPABLE_CHARS) {
+                appendPlain(tokens, text[i + 1].toString())
+                i += 2
+                continue
             }
-            val raw = match.value
-            when {
-                raw.startsWith("`") -> tokens.add(InlineToken.Code(raw.drop(1).dropLast(1)))
-                raw.startsWith("\\") && raw.length == 2 -> appendPlain(tokens, raw.substring(1))
-                raw.startsWith("[") -> {
-                    val splitIdx = raw.indexOf("](")
-                    if (splitIdx > 1 && raw.endsWith(")")) {
-                        val label = unescapeInline(raw.substring(1, splitIdx))
-                        val url = raw.substring(splitIdx + 2, raw.length - 1)
-                        tokens.add(InlineToken.Link(label, url))
-                    } else {
-                        appendPlain(tokens, raw)
+            if (ch == '`') {
+                val close = findClosingMarker(text, i + 1, "`", allowEscape = false)
+                if (close > i + 1) {
+                    tokens.add(InlineToken.Code(text.substring(i + 1, close)))
+                    i = close + 1
+                    continue
+                }
+            }
+            if (ch == '[') {
+                val tail = text.substring(i)
+                val linkMatch = LINK_PREFIX_REGEX.find(tail)
+                if (linkMatch != null) {
+                    val label = unescapeInline(linkMatch.groupValues[1])
+                    val url = linkMatch.groupValues[2]
+                    tokens.add(InlineToken.Link(label, url))
+                    i += linkMatch.value.length
+                    continue
+                }
+                val citMatch = CITATION_PREFIX_REGEX.find(tail)
+                if (citMatch != null) {
+                    tokens.add(InlineToken.Citation(citMatch.groupValues[1].toInt()))
+                    i += citMatch.value.length
+                    continue
+                }
+            }
+            if (depth < MAX_INLINE_DEPTH) {
+                if (text.startsWith("**", i)) {
+                    val close = findClosingMarker(text, i + 2, "**", allowEscape = true)
+                    if (close > i + 2) {
+                        val inner = parseInlineTokens(text.substring(i + 2, close), depth + 1)
+                        tokens.add(InlineToken.Bold(inner))
+                        i = close + 2
+                        continue
                     }
                 }
-                raw.startsWith("**") -> tokens.add(InlineToken.Bold(unescapeInline(raw.drop(2).dropLast(2))))
-                raw.startsWith("~~") -> tokens.add(InlineToken.Strike(unescapeInline(raw.drop(2).dropLast(2))))
-                raw.startsWith("*") -> tokens.add(InlineToken.Italic(unescapeInline(raw.drop(1).dropLast(1))))
+                if (text.startsWith("~~", i)) {
+                    val close = findClosingMarker(text, i + 2, "~~", allowEscape = true)
+                    if (close > i + 2) {
+                        val inner = parseInlineTokens(text.substring(i + 2, close), depth + 1)
+                        tokens.add(InlineToken.Strike(inner))
+                        i = close + 2
+                        continue
+                    }
+                }
+                if (ch == '*' && !text.startsWith("**", i)) {
+                    val close = findClosingSingleAsterisk(text, i + 1)
+                    if (close > i + 1) {
+                        val inner = parseInlineTokens(text.substring(i + 1, close), depth + 1)
+                        tokens.add(InlineToken.Italic(inner))
+                        i = close + 1
+                        continue
+                    }
+                }
             }
-            cursor = match.range.last + 1
-        }
-        if (cursor < text.length) {
-            appendPlain(tokens, text.substring(cursor))
+            appendPlain(tokens, ch.toString())
+            i++
         }
         return tokens
+    }
+
+    private fun findClosingMarker(text: String, start: Int, marker: String, allowEscape: Boolean): Int {
+        var i = start
+        val len = text.length
+        while (i < len) {
+            if (text[i] == '\n') return -1
+            if (allowEscape && text[i] == '\\' && i + 1 < len) { i += 2; continue }
+            if (text.startsWith(marker, i)) return i
+            i++
+        }
+        return -1
+    }
+
+    private fun findClosingSingleAsterisk(text: String, start: Int): Int {
+        var i = start
+        val len = text.length
+        while (i < len) {
+            if (text[i] == '\n') return -1
+            if (text[i] == '\\' && i + 1 < len) { i += 2; continue }
+            if (text.startsWith("**", i)) {
+                val innerBoldEnd = findClosingMarker(text, i + 2, "**", allowEscape = true)
+                if (innerBoldEnd > i + 2) {
+                    i = innerBoldEnd + 2
+                    continue
+                }
+                return -1
+            }
+            if (text[i] == '*') return i
+            i++
+        }
+        return -1
     }
 
     private fun appendPlain(tokens: MutableList<InlineToken>, segment: String) {
         if (segment.isEmpty()) return
         val last = tokens.lastOrNull()
-        if (last is InlineToken.Plain) {
-            tokens[tokens.lastIndex] = InlineToken.Plain(last.text + segment)
-        } else {
-            tokens.add(InlineToken.Plain(segment))
-        }
+        if (last is InlineToken.Plain) tokens[tokens.lastIndex] = InlineToken.Plain(last.text + segment)
+        else tokens.add(InlineToken.Plain(segment))
     }
 
-    private fun unescapeInline(segment: String): String =
-        ESCAPE_REGEX.replace(segment) { it.groupValues[1] }
+    private fun unescapeInline(segment: String): String = ESCAPE_REGEX.replace(segment) { it.groupValues[1] }
 
     private fun countLeadingSpaces(line: String): Int {
         var count = 0
         for (ch in line) {
-            when (ch) {
-                ' ' -> count++
-                '\t' -> count += 2
-                else -> break
-            }
+            when (ch) { ' ' -> count++; '\t' -> count += 2; else -> break }
         }
         return count
     }
 
-    private fun isTableSeparator(line: String): Boolean =
-        line.contains("---") && TABLE_SEP_REGEX.matches(line)
-
-    private fun splitTableRow(row: String): List<String> =
-        row.trim().removePrefix("|").removeSuffix("|").split("|").map { it.trim() }
+    private fun isTableSeparator(line: String): Boolean = line.contains("---") && TABLE_SEP_REGEX.matches(line)
+    private fun splitTableRow(row: String): List<String> = row.trim().removePrefix("|").removeSuffix("|").split("|").map { it.trim() }
 }
