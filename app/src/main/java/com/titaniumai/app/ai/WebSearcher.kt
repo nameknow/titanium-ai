@@ -123,12 +123,17 @@ class WebSearcher(
         val braveKey = secretStore?.getBraveApiKey().orEmpty().trim()
         val tavilyKey = secretStore?.getTavilyApiKey().orEmpty().trim()
         val resolved = resolveProvider(preferredProvider, braveKey, tavilyKey)
-        val primary = executeProviderSearch(resolved, query, options, braveKey, tavilyKey)
-        if (options.includeDomains.isNotEmpty() && primary.errorMessage.isNullOrBlank() && primary.hits.isEmpty()) {
-            executeProviderSearch(resolved, query, options.copy(includeDomains = emptyList()), braveKey, tavilyKey)
-        } else {
-            primary
+        var effective = options
+        var current = executeProviderSearch(resolved, query, effective, braveKey, tavilyKey)
+        if (effective.includeDomains.isNotEmpty() && current.errorMessage.isNullOrBlank() && current.hits.isEmpty()) {
+            effective = effective.copy(includeDomains = emptyList())
+            current = executeProviderSearch(resolved, query, effective, braveKey, tavilyKey)
         }
+        if (effective.timeRange != null && current.errorMessage.isNullOrBlank() && current.hits.isEmpty()) {
+            effective = effective.copy(timeRange = null)
+            current = executeProviderSearch(resolved, query, effective, braveKey, tavilyKey)
+        }
+        current
     }
 
     private suspend fun executeProviderSearch(
@@ -158,18 +163,30 @@ class WebSearcher(
         }
     }
 
-    internal fun normalizeHits(raw: List<WebSearchHit>): List<WebSearchHit> {
-        val seenDomains = mutableSetOf<String>()
+    internal fun normalizeHits(
+        raw: List<WebSearchHit>,
+        options: WebSearchOptions = WebSearchOptions()
+    ): List<WebSearchHit> {
+        val seenUrls = mutableSetOf<String>()
+        val domainCounts = mutableMapOf<String, Int>()
         val maxHits = budgetConfig.maxWebResults.coerceAtLeast(1)
+        val maxPerDomain = if (options.includeDomains.isNotEmpty()) maxHits else 2
         val maxSnippet = budgetConfig.maxWebSnippetChars.coerceAtLeast(24)
         return raw.mapNotNull { hit ->
             val cleanTitle = hit.title.replace(Regex("\\s+"), " ").trim()
             val cleanUrl = hit.url.trim()
             if (cleanTitle.isBlank() || cleanUrl.isBlank()) return@mapNotNull null
-            val domainKey = TraceSource.extractDomain(cleanUrl).ifBlank { cleanUrl.lowercase() }
-            if (!seenDomains.add(domainKey)) return@mapNotNull null
-            val compactSnippet = hit.snippet.replace(Regex("\\s+"), " ").trim().let { s ->
-                if (s.length > maxSnippet) s.take((maxSnippet - 3).coerceAtLeast(0)).trimEnd() + "..." else s
+            val urlKey = WebSearchOptions.canonicalUrlKey(cleanUrl)
+            if (!seenUrls.add(urlKey)) return@mapNotNull null
+            val domainKey = TraceSource.extractDomain(cleanUrl).ifBlank { urlKey }
+            val count = domainCounts[domainKey] ?: 0
+            if (count >= maxPerDomain) return@mapNotNull null
+            domainCounts[domainKey] = count + 1
+            val cleanedSnippet = WebSearchOptions.stripLeadingTitleNoise(hit.snippet, cleanTitle)
+            val compactSnippet = if (cleanedSnippet.length > maxSnippet) {
+                cleanedSnippet.take((maxSnippet - 3).coerceAtLeast(0)).trimEnd() + "..."
+            } else {
+                cleanedSnippet
             }
             val cleanDate = WebSearchOptions.normalizePublishedDate(hit.publishedDate)
             WebSearchHit(cleanTitle, cleanUrl, compactSnippet, cleanDate)
@@ -196,17 +213,13 @@ class WebSearcher(
             val age = item.str("age").orEmpty().ifBlank { item.str("page_age").orEmpty() }
             WebSearchHit(item.str("title").orEmpty(), item.str("url").orEmpty(), item.str("description").orEmpty(), age)
         }
-        return successResult(query, normalizeHits(rawHits), WebSearchProvider.BRAVE)
+        return successResult(query, normalizeHits(rawHits, options), WebSearchProvider.BRAVE)
     }
 
     private suspend fun searchTavily(query: String, apiKey: String, options: WebSearchOptions): WebSearchResult {
         val fetchCount = (budgetConfig.maxWebResults * 2).coerceAtLeast(4)
         val endpoint = "https://api.tavily.com/search"
-        val headers = mapOf(
-            "Content-Type" to "application/json",
-            "Accept" to "application/json",
-            "Authorization" to "Bearer $apiKey"
-        )
+        val headers = mapOf("Content-Type" to "application/json", "Accept" to "application/json", "Authorization" to "Bearer $apiKey")
         val payload = buildJsonObject {
             put("query", query.trim())
             put("max_results", fetchCount)
@@ -215,9 +228,7 @@ class WebSearcher(
             options.timeRange?.let { put("time_range", it) }
             options.topic?.let { put("topic", it) }
             if (options.includeDomains.isNotEmpty()) {
-                put("include_domains", buildJsonArray {
-                    options.includeDomains.forEach { add(it) }
-                })
+                put("include_domains", buildJsonArray { options.includeDomains.forEach { add(it) } })
             }
         }.toString()
         val (err, http) = executeHttp("POST", endpoint, headers, payload)
@@ -230,14 +241,9 @@ class WebSearcher(
             ?: return errorResult(query, "Tavily JSON yanıtı ayrıştırılamadı.", WebSearchProvider.TAVILY)
         val rawHits = (root.arr("results") ?: emptyList()).mapNotNull { el ->
             val item = el.asObj() ?: return@mapNotNull null
-            WebSearchHit(
-                title = item.str("title").orEmpty(),
-                url = item.str("url").orEmpty(),
-                snippet = item.str("content").orEmpty(),
-                publishedDate = item.str("published_date").orEmpty()
-            )
+            WebSearchHit(item.str("title").orEmpty(), item.str("url").orEmpty(), item.str("content").orEmpty(), item.str("published_date").orEmpty())
         }
-        return successResult(query, normalizeHits(rawHits), WebSearchProvider.TAVILY)
+        return successResult(query, normalizeHits(rawHits, options), WebSearchProvider.TAVILY)
     }
 
     private suspend fun searchDuckDuckGo(query: String, options: WebSearchOptions): WebSearchResult {
@@ -263,7 +269,7 @@ class WebSearcher(
                 WebSearchProvider.DUCKDUCKGO
             )
         }
-        return successResult(query, normalizeHits(rawHits), WebSearchProvider.DUCKDUCKGO)
+        return successResult(query, normalizeHits(rawHits, options), WebSearchProvider.DUCKDUCKGO)
     }
 
     private suspend fun executeHttp(

@@ -11,6 +11,7 @@ import com.titaniumai.app.ai.JsonSafe.asPrim
 import com.titaniumai.app.ai.JsonSafe.bool
 import com.titaniumai.app.ai.JsonSafe.str
 import com.titaniumai.app.ai.WebHttpResponse
+import com.titaniumai.app.ai.WebPageReader
 import com.titaniumai.app.ai.WebSearcher
 import com.titaniumai.app.ai.agent.AgentBudgetConfig
 import com.titaniumai.app.ai.trace.TraceSource
@@ -27,6 +28,7 @@ import com.titaniumai.app.data.WebSearchProvider
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.contentOrNull
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -38,6 +40,18 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
 class TraceStepAndBudgetTest {
+
+    private fun testSecrets(tavily: String = "tvly-test", brave: String = "brave-test") = object : SecretStore {
+        override fun getApiKey(provider: ProviderId) = ""
+        override fun getBaseUrl(provider: ProviderId) = ""
+        override fun getGitHubToken() = ""
+        override fun getTavilyApiKey() = tavily
+        override fun getBraveApiKey() = brave
+        override fun getMcpToken(serverId: String) = ""
+        override fun hasMcpToken(serverId: String) = false
+        override fun saveMcpToken(serverId: String, token: String) = Unit
+        override fun deleteMcpToken(serverId: String) = Unit
+    }
 
     private class LegacyV5Helper(context: Context, name: String) : SQLiteOpenHelper(context, name, null, 5) {
         override fun onCreate(db: SQLiteDatabase) {
@@ -91,12 +105,8 @@ class TraceStepAndBudgetTest {
             assertTrue(legacyMsg.traceSteps.isEmpty())
 
             val v6Msg = ChatMessage(
-                id = "m6",
-                sessionId = "s5",
-                role = MessageRole.ASSISTANT,
-                content = "Yeni yapısal yanıt",
-                createdAt = 6000L,
-                traceSteps = sampleSteps
+                id = "m6", sessionId = "s5", role = MessageRole.ASSISTANT,
+                content = "Yeni yapısal yanıt", createdAt = 6000L, traceSteps = sampleSteps
             )
             db.upsertMessage(v6Msg)
             val loadedV6 = db.listMessages("s5").first { it.id == "m6" }
@@ -106,72 +116,75 @@ class TraceStepAndBudgetTest {
     }
 
     @Test
-    fun webSearcherDeduplicatesDomainsLimitsToFourClipsSnippetsAt180AndProducesStructuredTraceSources() = runTest {
-        val longSnippet = "a".repeat(300)
-        val tavilyJson = """
+    fun webSearcherPreservesPriceAt220CharsStripsHeadingNoiseAndEnforcesUrlAndDomainDedupRules() = runTest {
+        val pad = "x".repeat(160)
+        val noisyPriceSnippet = "# RTX 5070 Fiyatları\\n## En Ucuz RTX 5070 Fiyatları ve Modelleri\\n$pad Canlı mağaza fiyatı: 29.999 TL stokta."
+        val longSnippet = "b".repeat(700)
+        val generalJson = """
             {
               "results": [
-                {"title":"Birinci","url":"https://www.example.com/a","content":"$longSnippet"},
-                {"title":"Tekrar Domain","url":"https://example.com/b","content":"elenecek"},
-                {"title":"İkinci","url":"https://kotlinlang.org/1","content":"kısa 2"},
-                {"title":"Üçüncü","url":"https://developer.android.com/1","content":"kısa 3"},
-                {"title":"Dördüncü","url":"https://github.com/nameknow/titanium-ai","content":"kısa 4"},
-                {"title":"Beşinci","url":"https://arxiv.org/abs/1","content":"limit dışı"}
+                {"title":"RTX 5070 Fiyatları","url":"https://www.akakce.com/ekran-karti/rtx-5070.html","content":"$noisyPriceSnippet"},
+                {"title":"Aynı URL Tekrar","url":"https://akakce.com/ekran-karti/rtx-5070.html#fiyat","content":"elenmeli"},
+                {"title":"Akakçe İkinci Ürün","url":"https://www.akakce.com/ekran-karti/rtx-5070-ti.html","content":"$longSnippet"},
+                {"title":"Akakçe Üçüncü Ürün","url":"https://www.akakce.com/ekran-karti/rtx-5070-oc.html","content":"genelde elenmeli"},
+                {"title":"Epey Ürün","url":"https://www.epey.com/ekran-karti/rtx-5070.html","content":"kısa özet"},
+                {"title":"İncehesap Ürün","url":"https://www.incehesap.com/rtx-5070","content":"stokta"}
               ]
             }
         """.trimIndent()
-        val secrets = object : SecretStore {
-            override fun getApiKey(provider: ProviderId) = ""
-            override fun getBaseUrl(provider: ProviderId) = ""
-            override fun getGitHubToken() = ""
-            override fun getTavilyApiKey() = "tvly-test"
-            override fun getMcpToken(serverId: String) = ""
-            override fun hasMcpToken(serverId: String) = false
-            override fun saveMcpToken(serverId: String, token: String) = Unit
-            override fun deleteMcpToken(serverId: String) = Unit
-        }
-        val searcher = WebSearcher(
-            secretStore = secrets,
+        val generalSearcher = WebSearcher(
+            secretStore = testSecrets(),
             providerSelector = { WebSearchProvider.TAVILY },
-            httpRequester = { _, _, _, _ -> WebHttpResponse(200, tavilyJson) }
+            httpRequester = { _, _, _, _ -> WebHttpResponse(200, generalJson) }
         )
 
-        val result = searcher.asAppTool(WebSearchProvider.TAVILY).execute(
-            JsonSafe.parse("""{"query":"kotlin 2.5"}""").asObj()!!
+        val generalRes = generalSearcher.asAppTool(WebSearchProvider.TAVILY).execute(
+            JsonSafe.parse("""{"query":"RTX 5070 fiyat TL"}""").asObj()!!
         )
-        assertEquals(TraceStepType.WEB_SEARCH, result.traceType)
-        assertEquals(4, result.traceSources.size)
-        assertEquals("Web araması · 4 kaynak", result.summary)
+        assertEquals(TraceStepType.WEB_SEARCH, generalRes.traceType)
+        assertEquals(4, generalRes.traceSources.size)
         assertEquals(
-            listOf("example.com", "kotlinlang.org", "developer.android.com", "github.com"),
-            result.traceSources.map { it.domain }
+            listOf("akakce.com", "akakce.com", "epey.com", "incehesap.com"),
+            generalRes.traceSources.map { it.domain }
         )
-        assertTrue(result.content.startsWith("[1] Birinci | https://www.example.com/a\n"))
-        val firstSnippetLine = result.content.lineSequence().drop(1).first()
-        assertTrue(firstSnippetLine.length <= 180)
-        assertTrue(firstSnippetLine.endsWith("..."))
+        assertTrue(generalRes.content.contains("29.999 TL"))
+        assertFalse(generalRes.content.contains("## En Ucuz"))
+        val secondSnippet = generalRes.content.lineSequence().drop(3).first()
+        assertTrue(secondSnippet.length <= 520)
+        assertTrue(secondSnippet.endsWith("..."))
+
+        val domainJson = """
+            {
+              "results": [
+                {"title":"Ürün 1","url":"https://www.epey.com/ekran-karti/a.html","content":"28.500 TL"},
+                {"title":"Ürün 2","url":"https://www.epey.com/ekran-karti/b.html","content":"29.500 TL"},
+                {"title":"Ürün 3","url":"https://www.epey.com/ekran-karti/c.html","content":"30.500 TL"},
+                {"title":"Ürün 4","url":"https://www.epey.com/ekran-karti/d.html","content":"31.500 TL"},
+                {"title":"Ürün 5","url":"https://www.epey.com/ekran-karti/e.html","content":"limit dışı"}
+              ]
+            }
+        """.trimIndent()
+        val domainSearcher = WebSearcher(
+            secretStore = testSecrets(),
+            providerSelector = { WebSearchProvider.TAVILY },
+            httpRequester = { _, _, _, _ -> WebHttpResponse(200, domainJson) }
+        )
+        val domainRes = domainSearcher.asAppTool(WebSearchProvider.TAVILY).execute(
+            JsonSafe.parse("""{"query":"RTX 5070","include_domains":["epey.com"]}""").asObj()!!
+        )
+        assertEquals(4, domainRes.traceSources.size)
+        assertTrue(domainRes.traceSources.all { it.domain == "epey.com" })
     }
 
     @Test
-    fun webSearcherMapsTimeRangeIncludeDomainsPublishedDateAndFallsBackWhenDomainSearchEmpty() = runTest {
+    fun webSearcherMapsTimeRangeIncludeDomainsPublishedDateAndFallsBackInTwoStagesWhenEmpty() = runTest {
         val capturedPayloads = mutableListOf<String>()
-        val secrets = object : SecretStore {
-            override fun getApiKey(provider: ProviderId) = ""
-            override fun getBaseUrl(provider: ProviderId) = ""
-            override fun getGitHubToken() = ""
-            override fun getTavilyApiKey() = "tvly-test"
-            override fun getBraveApiKey() = "brave-test"
-            override fun getMcpToken(serverId: String) = ""
-            override fun hasMcpToken(serverId: String) = false
-            override fun saveMcpToken(serverId: String, token: String) = Unit
-            override fun deleteMcpToken(serverId: String) = Unit
-        }
         val tavilySearcher = WebSearcher(
-            secretStore = secrets,
+            secretStore = testSecrets(),
             providerSelector = { WebSearchProvider.TAVILY },
             httpRequester = { _, _, _, body ->
                 capturedPayloads.add(body.orEmpty())
-                if (capturedPayloads.size == 1) {
+                if (capturedPayloads.size < 3) {
                     WebHttpResponse(200, """{"results":[]}""")
                 } else {
                     WebHttpResponse(
@@ -187,30 +200,27 @@ class TraceStepAndBudgetTest {
                 """{"query":"RTX 5070 fiyat","time_range":"month","topic":"news","include_domains":["epey.com","akakce.com"]}"""
             ).asObj()!!
         )
-        assertEquals(2, capturedPayloads.size)
-        val firstReq = JsonSafe.parse(capturedPayloads[0]).asObj()!!
-        assertEquals("month", firstReq.str("time_range"))
-        assertEquals("news", firstReq.str("topic"))
-        assertEquals(true, firstReq.bool("include_published_date"))
-        assertEquals(
-            listOf("epey.com", "akakce.com"),
-            firstReq.arr("include_domains")?.mapNotNull { it.asPrim()?.contentOrNull }
-        )
-        val fallbackReq = JsonSafe.parse(capturedPayloads[1]).asObj()!!
-        assertEquals("month", fallbackReq.str("time_range"))
-        assertNull(fallbackReq.arr("include_domains"))
+        assertEquals(3, capturedPayloads.size)
+        val req1 = JsonSafe.parse(capturedPayloads[0]).asObj()!!
+        assertEquals("month", req1.str("time_range"))
+        assertEquals("news", req1.str("topic"))
+        assertEquals(true, req1.bool("include_published_date"))
+        assertEquals(listOf("epey.com", "akakce.com"), req1.arr("include_domains")?.mapNotNull { it.asPrim()?.contentOrNull })
+        val req2 = JsonSafe.parse(capturedPayloads[1]).asObj()!!
+        assertEquals("month", req2.str("time_range"))
+        assertNull(req2.arr("include_domains"))
+        val req3 = JsonSafe.parse(capturedPayloads[2]).asObj()!!
+        assertNull(req3.str("time_range"))
+        assertNull(req3.arr("include_domains"))
         assertTrue(tavilyRes.content.startsWith("[1] RTX 5070 Fiyatı (2026-12-28) | https://www.epey.com/ekran-karti/rtx-5070.html"))
 
         val capturedUrls = mutableListOf<String>()
         val braveSearcher = WebSearcher(
-            secretStore = secrets,
+            secretStore = testSecrets(),
             providerSelector = { WebSearchProvider.BRAVE },
             httpRequester = { _, url, _, _ ->
                 capturedUrls.add(url)
-                WebHttpResponse(
-                    200,
-                    """{"web":{"results":[{"title":"Brave Hit","url":"https://akakce.com/item","description":"Fiyat","age":"2 days ago"}]}}"""
-                )
+                WebHttpResponse(200, """{"web":{"results":[{"title":"Brave Hit","url":"https://akakce.com/item","description":"Fiyat","age":"2 days ago"}]}}""")
             }
         )
         val braveRes = braveSearcher.asAppTool(WebSearchProvider.BRAVE).execute(
@@ -222,11 +232,61 @@ class TraceStepAndBudgetTest {
     }
 
     @Test
-    fun agentBudgetDefaultsAndGitHubReadFileRespectUnified6k18kLimitsAndLineRange() = runTest {
+    fun webPageReaderExtractsViaTavilyFallsBackToCleanHtmlAndClipsAt4000Chars() = runTest {
+        val calls = mutableListOf<Pair<String, String>>()
+        val tavilyReader = WebPageReader(
+            secretStore = testSecrets(tavily = "tvly-key"),
+            httpRequester = { method, url, _, body ->
+                calls.add(method to url)
+                if (url.contains("tavily.com/extract")) {
+                    assertTrue(body.orEmpty().contains(""""format":"text""""))
+                    WebHttpResponse(200, """{"results":[{"title":"Epey RTX 5070","raw_content":"Güncel fiyat: 29.999 TL"}]}""")
+                } else {
+                    WebHttpResponse(404, "")
+                }
+            }
+        )
+        val res1 = tavilyReader.asAppTool().execute(
+            JsonSafe.parse("""{"url":"https://www.epey.com/ekran-karti/rtx-5070.html","query":"fiyat"}""").asObj()!!
+        )
+        assertFalse(res1.isError)
+        assertEquals(TraceStepType.WEB_SEARCH, res1.traceType)
+        assertEquals("epey.com", res1.traceSources.single().domain)
+        assertTrue(res1.content.contains("29.999 TL"))
+        assertEquals(1, calls.size)
+
+        val hugeBody = "Güncel stok: " + "z".repeat(5_000)
+        val fallbackReader = WebPageReader(
+            secretStore = testSecrets(tavily = "tvly-key"),
+            httpRequester = { _, url, _, _ ->
+                if (url.contains("tavily.com/extract")) {
+                    WebHttpResponse(500, """{"error":"down"}""")
+                } else {
+                    WebHttpResponse(
+                        200,
+                        "<html><head><title>Mağaza Sayfası</title><style>.x{color:red}</style><script>alert(1)</script></head><body><noscript>js</noscript><p>$hugeBody</p></body></html>"
+                    )
+                }
+            }
+        )
+        val res2 = fallbackReader.asAppTool().execute(
+            JsonSafe.parse("""{"url":"https://www.incehesap.com/rtx-5070"}""").asObj()!!
+        )
+        assertFalse(res2.isError)
+        assertFalse(res2.content.contains("alert(1)"))
+        assertFalse(res2.content.contains("color:red"))
+        assertTrue(res2.content.contains("Güncel stok:"))
+        val bodyPart = res2.content.substringAfter('\n')
+        assertTrue(bodyPart.length <= WebPageReader.MAX_PAGE_CHARS)
+        assertTrue(bodyPart.endsWith("..."))
+    }
+
+    @Test
+    fun agentBudgetDefaultsAndGitHubReadFileRespectUnifiedLimitsAndLineRange() = runTest {
         assertEquals(6_000, AgentBudgetConfig.DEFAULT_MAX_SINGLE_OUTPUT_CHARS)
         assertEquals(18_000, AgentBudgetConfig.DEFAULT_MAX_TOTAL_OUTPUT_CHARS)
         assertEquals(4, AgentBudgetConfig.DEFAULT_MAX_WEB_RESULTS)
-        assertEquals(180, AgentBudgetConfig.DEFAULT_MAX_WEB_SNIPPET_CHARS)
+        assertEquals(520, AgentBudgetConfig.DEFAULT_MAX_WEB_SNIPPET_CHARS)
         assertEquals(6_000, GitHubRepoInspector.SINGLE_FILE_CHAR_BUDGET)
         assertEquals(18_000, GitHubRepoInspector.TOTAL_CHAR_BUDGET)
 

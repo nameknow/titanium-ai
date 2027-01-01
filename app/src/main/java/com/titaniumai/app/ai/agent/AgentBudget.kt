@@ -17,7 +17,7 @@ data class AgentBudgetConfig(
         const val DEFAULT_MAX_SINGLE_OUTPUT_CHARS = 6_000
         const val DEFAULT_MAX_TOTAL_OUTPUT_CHARS = 18_000
         const val DEFAULT_MAX_WEB_RESULTS = 4
-        const val DEFAULT_MAX_WEB_SNIPPET_CHARS = 180
+        const val DEFAULT_MAX_WEB_SNIPPET_CHARS = 520
     }
 }
 

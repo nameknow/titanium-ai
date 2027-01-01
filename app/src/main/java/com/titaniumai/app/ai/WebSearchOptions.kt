@@ -42,18 +42,27 @@ data class WebSearchOptions(
         private val VALID_TIME_RANGES = setOf("day", "week", "month", "year")
         private val VALID_TOPICS = setOf("general", "news")
         private val ISO_DATE_PREFIX = Regex("^(\\d{4}-\\d{2}-\\d{2})(?:[T\\s].*)?$")
+        private val HEADING_PREFIX = Regex("^#{1,6}\\s+")
+        private val GENERIC_PRICE_HEADER = Regex(
+            "^(en ucuz|fiyatları ve modelleri|fiyat listesi)\\b",
+            RegexOption.IGNORE_CASE
+        )
+        private val PRICE_NUMBER_REGEX = Regex("\\d[\\d.,]*\\s*(tl|₺|usd|\\$|€)", RegexOption.IGNORE_CASE)
 
         const val TOOL_DESCRIPTION: String =
-            "Güncel web kaynaklarında arama yapar ve başlık, yayın tarihi, kısa özet ile kaynak URL'lerini döndürür. " +
-                "Kaynak pusulası: TR fiyat/donanım/elektronik için epey.com, akakce.com, cimri.com, itopya.com, " +
-                "incehesap.com, vatanbilgisayar.com, hepsiburada.com (eski çıkış MSRP haberlerini güncel fiyat gibi " +
-                "sunma; time_range:\"month\" + include_domains kullan); yazılım/API için resmi dokümanlar, github.com, " +
-                "developer.android.com; finans/döviz için tcmb.gov.tr, kap.org.tr, bloomberght.com; haber için " +
-                "reuters.com, apnews.com, aa.com.tr, bbc.com; bilim/akademik için arxiv.org, pubmed.ncbi.nlm.nih.gov. " +
-                "Canlı satış fiyatı bulunamazsa bunu açıkça belirt, aynı haber sitelerini tekrar tekrar sorgulama."
+            "Web kaynaklarında arama yapar; başlık, yayın tarihi, özet ve kaynak URL'lerini döndürür. " +
+                "Araştırma yöntemi: Fiyat, ürün veya doküman gibi canlı güncellenen sayfalarda ilk aramayı geniş ve " +
+                "niyet odaklı yap (örn. \"RTX 5070 ekran kartı fiyat TL satın al\") ve time_range KOYMA " +
+                "(time_range yayın tarihine göre filtreler, mağaza sayfalarını gizler; yalnızca haber, duyuru veya " +
+                "son olaylar için kullan). Eski çıkış/lansman (MSRP) haberlerini güncel piyasa fiyatı gibi sunma; " +
+                "ilk arama sadece haber getirirse ikincil adımda canlı karşılaştırma/mağaza veya birincil kaynaklara " +
+                "yönel (ör. TR fiyat: epey.com, akakce.com, cimri.com, incehesap.com, itopya.com, vatanbilgisayar.com; " +
+                "yazılım: resmi dokümanlar/github.com; finans: resmi kurumlar; haber: reuters.com, aa.com.tr, bbc.com). " +
+                "Aynı domain'i art arda tekrar sorgulama; özette doğru URL var ama detay/fiyat kesikse web_read_page " +
+                "aracıyla sayfayı oku."
 
         const val TOOL_INPUT_SCHEMA: String =
-            """{"type":"object","properties":{"query":{"type":"string","description":"Arama sorgusu"},"time_range":{"type":"string","enum":["day","week","month","year"],"description":"İsteğe bağlı zaman aralığı filtresi"},"include_domains":{"type":"array","items":{"type":"string"},"description":"İsteğe bağlı öncelikli alan adları (örn. [\"epey.com\", \"akakce.com\"])"},"topic":{"type":"string","enum":["general","news"],"description":"İsteğe bağlı konu kategorisi"}},"required":["query"]}"""
+            """{"type":"object","properties":{"query":{"type":"string","description":"Arama sorgusu"},"time_range":{"type":"string","enum":["day","week","month","year"],"description":"İsteğe bağlı zaman aralığı filtresi (yalnızca haber/duyuru/son olaylar için)"},"include_domains":{"type":"array","items":{"type":"string"},"description":"İsteğe bağlı öncelikli alan adları (örn. [\"epey.com\", \"akakce.com\"])"},"topic":{"type":"string","enum":["general","news"],"description":"İsteğe bağlı konu kategorisi"}},"required":["query"]}"""
 
         fun fromArgs(args: JsonObject): WebSearchOptions {
             val rawTime = args.str("time_range")?.trim()?.lowercase()
@@ -77,6 +86,39 @@ data class WebSearchOptions(
                 .trim()
             if (trimmed.isBlank() || !trimmed.contains('.') || trimmed.any { it.isWhitespace() }) return null
             return trimmed
+        }
+
+        fun canonicalUrlKey(url: String): String =
+            url.trim().lowercase()
+                .substringBefore('#')
+                .removePrefix("https://")
+                .removePrefix("http://")
+                .removePrefix("www.")
+                .trimEnd('/')
+
+        fun stripLeadingTitleNoise(snippet: String, title: String): String {
+            val lines = snippet.replace("\r\n", "\n").split("\n")
+            val kept = mutableListOf<String>()
+            var stripping = true
+            val normTitle = title.replace(Regex("\\s+"), " ").trim().lowercase()
+            for (rawLine in lines) {
+                val trimmed = rawLine.trim()
+                if (trimmed.isEmpty()) continue
+                val withoutHashes = trimmed.replace(HEADING_PREFIX, "").trim()
+                val hasPrice = PRICE_NUMBER_REGEX.containsMatchIn(withoutHashes)
+                val isHeading = trimmed.startsWith("#")
+                val isRepeatedTitle = normTitle.length >= 6 &&
+                    withoutHashes.lowercase().let { it == normTitle || normTitle.startsWith(it) || it.startsWith(normTitle) }
+                val isGenericHeader = GENERIC_PRICE_HEADER.containsMatchIn(withoutHashes)
+                if (stripping && !hasPrice && (isHeading || isRepeatedTitle || isGenericHeader)) {
+                    continue
+                }
+                stripping = false
+                kept.add(withoutHashes)
+            }
+            val joined = kept.joinToString(" ").replace(Regex("\\s+"), " ").trim()
+            if (joined.isNotBlank()) return joined
+            return snippet.replace(Regex("(^|\\s)#{1,6}\\s+"), " ").replace(Regex("\\s+"), " ").trim()
         }
 
         fun normalizePublishedDate(raw: String): String {

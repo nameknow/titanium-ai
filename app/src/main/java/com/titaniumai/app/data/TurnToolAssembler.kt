@@ -4,6 +4,7 @@ import com.titaniumai.app.ai.AgentTurn
 import com.titaniumai.app.ai.AppTool
 import com.titaniumai.app.ai.GitHubRepoInspector
 import com.titaniumai.app.ai.McpSessionManager
+import com.titaniumai.app.ai.WebPageReader
 import com.titaniumai.app.ai.WebSearcher
 import com.titaniumai.app.ai.tools.CapabilityActivator
 import com.titaniumai.app.ai.tools.McpToolSelector
@@ -39,6 +40,9 @@ internal class TurnToolAssembler(
             val webTool = webSearcher.asAppTool(settings.webSearchProvider)
             tools.add(webTool)
             usedNames.add(webTool.definition.name)
+            val pageTool = WebPageReader(vault).asAppTool()
+            tools.add(pageTool)
+            usedNames.add(pageTool.definition.name)
         }
         if (detectedRepo != null) {
             val repoTools = repoInspector.createTools()
