@@ -76,11 +76,11 @@ internal object ChatDatabaseSchema {
                 supports_vision INTEGER NOT NULL DEFAULT 1,
                 context_window INTEGER NOT NULL DEFAULT 128000,
                 reasoning_mode TEXT NOT NULL DEFAULT '',
+                category TEXT NOT NULL DEFAULT 'CHAT',
                 PRIMARY KEY (provider, model_id)
             )
             """.trimIndent()
         )
-        createCouncilsTable(db)
         createV3IndexesAndFts(db)
         seedDefaultSkills(db)
     }
@@ -117,30 +117,12 @@ internal object ChatDatabaseSchema {
         if (oldVersion < 6) {
             addColumnIfMissing(db, "messages", "trace_steps_json", "TEXT NOT NULL DEFAULT ''")
         }
-        if (oldVersion < 7) {
-            createCouncilsTable(db)
+        if (oldVersion < 8) {
+            addColumnIfMissing(db, "custom_models", "category", "TEXT NOT NULL DEFAULT 'CHAT'")
+            db.execSQL("DROP TABLE IF EXISTS councils")
         }
     }
 
-    private fun createCouncilsTable(db: SQLiteDatabase) {
-        db.execSQL(
-            """
-            CREATE TABLE IF NOT EXISTS councils (
-                id TEXT PRIMARY KEY,
-                name TEXT NOT NULL,
-                strategy TEXT NOT NULL DEFAULT 'SMART_ROUTE',
-                router_model_key TEXT NOT NULL,
-                researcher_model_key TEXT NOT NULL,
-                specialist_model_key TEXT NOT NULL,
-                synthesizer_model_key TEXT NOT NULL,
-                critic_model_key TEXT NOT NULL DEFAULT '',
-                critic_enabled INTEGER NOT NULL DEFAULT 0,
-                created_at INTEGER NOT NULL,
-                updated_at INTEGER NOT NULL
-            )
-            """.trimIndent()
-        )
-    }
 
     private fun migrateCustomModelsToCompositeKey(db: SQLiteDatabase) {
         if (hasColumn(db, "custom_models", "model_id")) return

@@ -20,6 +20,17 @@ enum class ReasoningEffort(val label: String, val apiValue: String?) {
     HIGH("Yüksek", "high")
 }
 
+enum class ModelCategory(val label: String) {
+    CHAT("Sohbet"),
+    IMAGE_GEN("Görsel"),
+    AUDIO("Ses")
+}
+
+enum class ThinkingStyle(val label: String) {
+    BALANCED("Dengeli"),
+    INVENTION("Keşif")
+}
+
 enum class ApiFormat {
     OPENAI_COMPAT,
     GEMINI,
@@ -99,6 +110,18 @@ enum class ProviderId(
         format = ApiFormat.OPENAI_COMPAT,
         keyHint = "fw_..."
     ),
+    HUGGINGFACE(
+        displayName = "Hugging Face",
+        defaultBaseUrl = "https://router.huggingface.co/v1",
+        format = ApiFormat.OPENAI_COMPAT,
+        keyHint = "hf_..."
+    ),
+    CLOUDFLARE(
+        displayName = "Cloudflare Workers AI",
+        defaultBaseUrl = "https://api.cloudflare.com/client/v4",
+        format = ApiFormat.OPENAI_COMPAT,
+        keyHint = "Cloudflare API Token"
+    ),
     OLLAMA(
         displayName = "Ollama (Yerel)",
         defaultBaseUrl = "",
@@ -124,7 +147,8 @@ data class ModelSpec(
     val badge: String = "",
     val contextWindow: Int = 128_000,
     val reasoningMode: ReasoningMode = if (supportsReasoning) ReasoningMode.OPTIONAL else ReasoningMode.NONE,
-    val supportedEfforts: List<ReasoningEffort> = defaultEffortsForMode(reasoningMode)
+    val supportedEfforts: List<ReasoningEffort> = defaultEffortsForMode(reasoningMode),
+    val category: ModelCategory = ModelCategory.CHAT
 ) {
     val uniqueKey: String get() = "${provider.name}:$id"
 
@@ -254,7 +278,9 @@ data class AppSettings(
     val themeMode: ThemeMode = ThemeMode.DARK,
     val serifHeadingsInLight: Boolean = true,
     val activeModelId: String = "ANTHROPIC:claude-sonnet-5-6",
+    val defaultImageModelId: String = "HUGGINGFACE:black-forest-labs/FLUX.1-schnell",
     val reasoningEffort: ReasoningEffort = ReasoningEffort.OFF,
+    val thinkingStyle: ThinkingStyle = ThinkingStyle.BALANCED,
     val webSearchEnabled: Boolean = false,
     val webSearchMode: WebSearchMode = if (webSearchEnabled) WebSearchMode.FAST else WebSearchMode.OFF,
     val webSearchProvider: WebSearchProvider = WebSearchProvider.AUTO,
@@ -277,65 +303,8 @@ data class AppSettings(
 enum class AppScreen(val title: String) {
     CHAT("Titanium AI"),
     MODELS("Modeller"),
-    COUNCIL("Modeller Konseyi"),
     API("API"),
     MCP_SKILLS("MCP & Skills"),
     DOCS("Docs"),
     SETTINGS("Ayarlar")
-}
-
-object DefaultCatalog {
-    val models: List<ModelSpec> = listOf(
-        // OpenRouter — Yalnızca doğrudan sağlayıcısı olmayan, açık ağırlıklı ve ücretsiz modeller
-        ModelSpec("moonshotai/kimi-k3.2-flash", "Kimi K3.2 Flash", ProviderId.OPENROUTER, true, true, badge = "1M", contextWindow = 1_000_000, reasoningMode = ReasoningMode.OPTIONAL),
-        ModelSpec("z-ai/glm-5.4", "GLM 5.4", ProviderId.OPENROUTER, true, true, badge = "F/P", contextWindow = 128_000, reasoningMode = ReasoningMode.OPTIONAL),
-        ModelSpec("qwen/qwen4-max", "Qwen4 Max", ProviderId.OPENROUTER, true, true, badge = "Amiral", contextWindow = 256_000, reasoningMode = ReasoningMode.OPTIONAL),
-        ModelSpec("minimax/minimax-m4", "MiniMax M4", ProviderId.OPENROUTER, true, true, badge = "1M", contextWindow = 1_000_000, reasoningMode = ReasoningMode.OPTIONAL),
-        ModelSpec("meta-llama/llama-4-maverick", "Llama 4 Maverick", ProviderId.OPENROUTER, false, true, badge = "Açık", contextWindow = 1_000_000, reasoningMode = ReasoningMode.NONE),
-        ModelSpec("nvidia/nemotron-3.5-super-vl:free", "Nemotron 3.5 Super VL", ProviderId.OPENROUTER, true, true, badge = "Ücretsiz", contextWindow = 128_000, reasoningMode = ReasoningMode.OPTIONAL),
-        ModelSpec("z-ai/glm-5.3:free", "GLM 5.3", ProviderId.OPENROUTER, true, false, badge = "Ücretsiz", contextWindow = 128_000, reasoningMode = ReasoningMode.OPTIONAL),
-        ModelSpec("qwen/qwen3-coder:free", "Qwen3 Coder", ProviderId.OPENROUTER, true, false, badge = "Ücretsiz", contextWindow = 256_000, reasoningMode = ReasoningMode.OPTIONAL),
-        ModelSpec("meta-llama/llama-4-scout:free", "Llama 4 Scout", ProviderId.OPENROUTER, false, true, badge = "Ücretsiz", contextWindow = 512_000, reasoningMode = ReasoningMode.NONE),
-        ModelSpec("stepfun/step-3.5-flash:free", "Step 3.5 Flash", ProviderId.OPENROUTER, true, false, badge = "Ücretsiz", contextWindow = 128_000, reasoningMode = ReasoningMode.OPTIONAL),
-
-        // Google Gemini (Direct)
-        ModelSpec("gemini-4-neon", "Gemini 4 Neon", ProviderId.GEMINI, true, true, badge = "Amiral", contextWindow = 1_000_000, reasoningMode = ReasoningMode.OPTIONAL),
-        ModelSpec("gemini-4-carbon", "Gemini 4 Carbon", ProviderId.GEMINI, true, true, badge = "Amiral", contextWindow = 1_000_000, reasoningMode = ReasoningMode.OPTIONAL),
-        ModelSpec("gemini-helium", "Gemini Helium", ProviderId.GEMINI, true, true, badge = "1M", contextWindow = 1_000_000, reasoningMode = ReasoningMode.OPTIONAL),
-        ModelSpec("gemini-3.8-flash", "Gemini 3.8 Flash", ProviderId.GEMINI, true, true, badge = "F/P", contextWindow = 1_000_000, reasoningMode = ReasoningMode.OPTIONAL),
-        ModelSpec("gemini-3.5-flash-lite", "Gemini 3.5 Flash-Lite", ProviderId.GEMINI, false, true, badge = "Ultra F/P", contextWindow = 1_000_000, reasoningMode = ReasoningMode.NONE),
-
-        // Anthropic (Direct)
-        ModelSpec("claude-fable-5-2", "Claude Fable 5.2", ProviderId.ANTHROPIC, true, true, badge = "Derin", contextWindow = 200_000, reasoningMode = ReasoningMode.ADAPTIVE),
-        ModelSpec("claude-opus-5-6", "Claude Opus 5.6", ProviderId.ANTHROPIC, true, true, badge = "Amiral", contextWindow = 200_000, reasoningMode = ReasoningMode.ADAPTIVE),
-        ModelSpec("claude-sonnet-5-6", "Claude Sonnet 5.6", ProviderId.ANTHROPIC, true, true, badge = "Dengeli", contextWindow = 200_000, reasoningMode = ReasoningMode.ADAPTIVE),
-        ModelSpec("claude-haiku-5-5", "Claude Haiku 5.5", ProviderId.ANTHROPIC, true, true, badge = "Hızlı F/P", contextWindow = 200_000, reasoningMode = ReasoningMode.ADAPTIVE),
-
-        // OpenAI (Direct)
-        ModelSpec("gpt-6.3-astra", "GPT-6.3 Astra", ProviderId.OPENAI, true, true, badge = "Amiral", contextWindow = 256_000, reasoningMode = ReasoningMode.OPTIONAL),
-        ModelSpec("gpt-6.2-sol", "GPT-6.2 Sol", ProviderId.OPENAI, true, true, badge = "Kod", contextWindow = 256_000, reasoningMode = ReasoningMode.OPTIONAL),
-        ModelSpec("gpt-6.1-terra", "GPT-6.1 Terra", ProviderId.OPENAI, true, true, badge = "F/P", contextWindow = 256_000, reasoningMode = ReasoningMode.OPTIONAL),
-
-        // DeepSeek (Direct)
-        ModelSpec("deepseek-flash", "DeepSeek V4.1 Flash", ProviderId.DEEPSEEK, true, true, badge = "En İyi F/P", contextWindow = 128_000, reasoningMode = ReasoningMode.OPTIONAL),
-        ModelSpec("deepseek-v4-pro", "DeepSeek V4 Pro", ProviderId.DEEPSEEK, true, true, badge = "Amiral", contextWindow = 128_000, reasoningMode = ReasoningMode.OPTIONAL),
-
-        // xAI (Direct)
-        ModelSpec("grok-4.7", "Grok 4.7", ProviderId.XAI, true, true, badge = "Amiral", contextWindow = 256_000, reasoningMode = ReasoningMode.OPTIONAL),
-
-        // Groq / Mistral / Ollama
-        ModelSpec("openai/gpt-oss-120b", "GPT-OSS 120B (Groq)", ProviderId.GROQ, true, false, badge = "Hızlı", contextWindow = 131_072, reasoningMode = ReasoningMode.OPTIONAL),
-        ModelSpec("mistral-5-flash", "Mistral 5 Flash", ProviderId.MISTRAL, true, true, badge = "F/P", contextWindow = 128_000, reasoningMode = ReasoningMode.OPTIONAL),
-        ModelSpec("qwen3.8:27b", "Qwen 3.8 27B (Yerel)", ProviderId.OLLAMA, true, false, badge = "Yerel", contextWindow = 64_000, reasoningMode = ReasoningMode.OPTIONAL)
-    )
-
-    fun defaultModelForProvider(provider: ProviderId): ModelSpec =
-        models.firstOrNull { it.provider == provider } ?: models.first()
-
-    fun resolveModel(available: List<ModelSpec>, storedKey: String): ModelSpec {
-        val exact = available.firstOrNull { it.uniqueKey == storedKey }
-        if (exact != null) return exact
-        val legacy = available.firstOrNull { it.id == storedKey }
-        return legacy ?: available.firstOrNull() ?: models.first()
-    }
 }

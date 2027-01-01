@@ -4,7 +4,10 @@ import android.content.Context
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
+import com.titaniumai.app.ai.JsonSafe
+import kotlinx.serialization.encodeToString
 import java.security.KeyStore
+import java.util.UUID
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
@@ -13,17 +16,112 @@ import javax.crypto.spec.GCMParameterSpec
 class KeystoreVault(context: Context) : SecretStore {
     private val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
-    fun saveApiKey(provider: ProviderId, apiKey: String) = saveSecret(keyPref(provider), apiKey)
-    override fun getApiKey(provider: ProviderId): String = getSecret(keyPref(provider))
-    override fun readApiKeyStatus(provider: ProviderId): SecretReadStatus = readSecretStatus(keyPref(provider))
-    fun hasApiKey(provider: ProviderId): Boolean = readApiKeyStatus(provider) is SecretReadStatus.Ok
+    fun saveApiKey(provider: ProviderId, apiKey: String) {
+        val clean = apiKey.trim()
+        saveSecret(keyPref(provider), clean)
+        val pool = readRawPool(provider).toMutableList()
+        if (clean.isEmpty()) {
+            pool.removeAll { it.id == legacyKeyId(provider) }
+        } else {
+            val idx = pool.indexOfFirst { it.id == legacyKeyId(provider) }
+            val entry = ApiKeyEntry(id = legacyKeyId(provider), label = "Birincil", apiKey = clean, enabled = true)
+            if (idx >= 0) pool[idx] = entry else pool.add(0, entry)
+        }
+        saveRawPool(provider, pool)
+    }
+
+    override fun getApiKey(provider: ProviderId): String {
+        val poolKey = getApiKeyPool(provider).firstOrNull { it.enabled && it.apiKey.isNotBlank() }?.apiKey
+        return poolKey ?: getSecret(keyPref(provider))
+    }
+
+    override fun readApiKeyStatus(provider: ProviderId): SecretReadStatus {
+        val poolStatus = readSecretStatus(poolPref(provider))
+        if (poolStatus is SecretReadStatus.Ok) {
+            val active = decodePool(poolStatus.value).firstOrNull { it.enabled && it.apiKey.isNotBlank() }
+            if (active != null) return SecretReadStatus.Ok(active.apiKey)
+        }
+        return readSecretStatus(keyPref(provider))
+    }
+
+    fun hasApiKey(provider: ProviderId): Boolean =
+        getApiKeyPool(provider).any { it.enabled && it.apiKey.isNotBlank() } || readApiKeyStatus(provider) is SecretReadStatus.Ok
+
+    override fun getApiKeyPool(provider: ProviderId): List<ApiKeyEntry> {
+        val rawPool = readRawPool(provider)
+        if (rawPool.isNotEmpty()) return rawPool
+        val legacy = getSecret(keyPref(provider))
+        return if (legacy.isBlank()) emptyList()
+        else listOf(ApiKeyEntry(id = legacyKeyId(provider), label = "Birincil", apiKey = legacy, enabled = true))
+    }
+
+    fun saveApiKeyPool(provider: ProviderId, entries: List<ApiKeyEntry>) {
+        val clean = entries.filter { it.apiKey.isNotBlank() }
+        saveRawPool(provider, clean)
+        val primary = clean.firstOrNull { it.enabled }?.apiKey.orEmpty()
+        saveSecret(keyPref(provider), primary)
+    }
+
+    fun addApiKeyToPool(provider: ProviderId, label: String, apiKey: String): ApiKeyEntry? {
+        val cleanKey = apiKey.trim()
+        if (cleanKey.isBlank()) return null
+        val current = getApiKeyPool(provider).toMutableList()
+        val entry = ApiKeyEntry(
+            id = UUID.randomUUID().toString(),
+            label = label.trim().ifBlank { "Anahtar #${current.size + 1}" },
+            apiKey = cleanKey,
+            enabled = true
+        )
+        current.add(entry)
+        saveApiKeyPool(provider, current)
+        return entry
+    }
+
+    fun removeApiKeyFromPool(provider: ProviderId, keyId: String) {
+        val updated = getApiKeyPool(provider).filterNot { it.id == keyId }
+        saveApiKeyPool(provider, updated)
+    }
+
+    fun toggleApiKeyInPool(provider: ProviderId, keyId: String, enabled: Boolean) {
+        val updated = getApiKeyPool(provider).map { if (it.id == keyId) it.copy(enabled = enabled) else it }
+        saveApiKeyPool(provider, updated)
+    }
+
+    fun listModelApiBindings(): List<ModelApiBinding> {
+        val raw = getSecret(KEY_MODEL_BINDINGS)
+        if (raw.isBlank()) return emptyList()
+        return runCatching { JsonSafe.json.decodeFromString<List<ModelApiBinding>>(raw) }.getOrDefault(emptyList())
+    }
+
+    override fun getModelApiBinding(modelUniqueKey: String): ModelApiBinding? =
+        listModelApiBindings().firstOrNull { it.modelUniqueKey == modelUniqueKey }
+
+    fun saveModelApiBinding(binding: ModelApiBinding) {
+        val list = listModelApiBindings().filterNot { it.modelUniqueKey == binding.modelUniqueKey } + binding
+        saveSecret(KEY_MODEL_BINDINGS, JsonSafe.json.encodeToString(list))
+    }
+
+    fun deleteModelApiBinding(modelUniqueKey: String) {
+        val list = listModelApiBindings().filterNot { it.modelUniqueKey == modelUniqueKey }
+        if (list.isEmpty()) prefs.edit().remove(KEY_MODEL_BINDINGS).apply()
+        else saveSecret(KEY_MODEL_BINDINGS, JsonSafe.json.encodeToString(list))
+    }
+
+    fun saveCloudflareAccountId(accountId: String) {
+        val clean = accountId.trim()
+        if (clean.isEmpty()) prefs.edit().remove(KEY_CLOUDFLARE_ACCOUNT_ID).apply()
+        else prefs.edit().putString(KEY_CLOUDFLARE_ACCOUNT_ID, clean).apply()
+    }
+
+    override fun getCloudflareAccountId(): String = prefs.getString(KEY_CLOUDFLARE_ACCOUNT_ID, "").orEmpty().trim()
 
     fun hasCustomBaseUrl(provider: ProviderId): Boolean =
         !prefs.getString(urlPref(provider), null).isNullOrBlank()
 
     fun hasAnyApiKey(): Boolean =
         ProviderId.entries.any { it.requiresApiKey && hasApiKey(it) } ||
-            getBaseUrl(ProviderId.OLLAMA).isNotBlank()
+            getBaseUrl(ProviderId.OLLAMA).isNotBlank() ||
+            listModelApiBindings().any { it.customApiKey.isNotBlank() || it.customBaseUrl.isNotBlank() }
 
     fun saveGitHubToken(token: String) = saveSecret(KEY_GITHUB_PAT, token)
     override fun getGitHubToken(): String = getSecret(KEY_GITHUB_PAT)
@@ -60,16 +158,23 @@ class KeystoreVault(context: Context) : SecretStore {
 
     fun saveBaseUrl(provider: ProviderId, baseUrl: String) {
         val clean = baseUrl.trim().trimEnd('/')
-        if (clean.isEmpty()) {
-            prefs.edit().remove(urlPref(provider)).apply()
-            return
-        }
-        prefs.edit().putString(urlPref(provider), clean).apply()
+        if (clean.isEmpty()) prefs.edit().remove(urlPref(provider)).apply()
+        else prefs.edit().putString(urlPref(provider), clean).apply()
     }
 
     override fun getBaseUrl(provider: ProviderId): String {
         val stored = prefs.getString(urlPref(provider), null)
         return if (stored.isNullOrBlank()) provider.defaultBaseUrl else stored
+    }
+
+    private fun readRawPool(provider: ProviderId): List<ApiKeyEntry> = decodePool(getSecret(poolPref(provider)))
+    private fun decodePool(raw: String): List<ApiKeyEntry> =
+        if (raw.isBlank()) emptyList()
+        else runCatching { JsonSafe.json.decodeFromString<List<ApiKeyEntry>>(raw) }.getOrDefault(emptyList())
+
+    private fun saveRawPool(provider: ProviderId, entries: List<ApiKeyEntry>) {
+        if (entries.isEmpty()) prefs.edit().remove(poolPref(provider)).apply()
+        else saveSecret(poolPref(provider), JsonSafe.json.encodeToString(entries))
     }
 
     private fun saveSecret(prefKey: String, value: String) {
@@ -78,8 +183,7 @@ class KeystoreVault(context: Context) : SecretStore {
             prefs.edit().remove(prefKey).apply()
             return
         }
-        val encrypted = encrypt(clean)
-        prefs.edit().putString(prefKey, encrypted).apply()
+        prefs.edit().putString(prefKey, encrypt(clean)).apply()
     }
 
     private fun getSecret(prefKey: String): String = when (val status = readSecretStatus(prefKey)) {
@@ -92,11 +196,8 @@ class KeystoreVault(context: Context) : SecretStore {
         if (stored.isBlank()) return SecretReadStatus.Missing
         return try {
             val plain = decrypt(stored)
-            if (plain.isEmpty()) {
-                SecretReadStatus.DecryptFailed("Anahtar çözülemedi; lütfen yeniden girin.")
-            } else {
-                SecretReadStatus.Ok(plain)
-            }
+            if (plain.isEmpty()) SecretReadStatus.DecryptFailed("Anahtar çözülemedi; lütfen yeniden girin.")
+            else SecretReadStatus.Ok(plain)
         } catch (_: Throwable) {
             SecretReadStatus.DecryptFailed("Android Keystore şifre çözme başarısız; anahtarı yeniden girin.")
         }
@@ -104,9 +205,7 @@ class KeystoreVault(context: Context) : SecretStore {
 
     private fun getOrCreateKey(): SecretKey {
         val ks = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
-        val existing = ks.getKey(KEY_ALIAS, null) as? SecretKey
-        if (existing != null) return existing
-
+        (ks.getKey(KEY_ALIAS, null) as? SecretKey)?.let { return it }
         val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, ANDROID_KEYSTORE)
         val spec = KeyGenParameterSpec.Builder(
             KEY_ALIAS,
@@ -124,22 +223,21 @@ class KeystoreVault(context: Context) : SecretStore {
         val cipher = Cipher.getInstance(TRANSFORMATION)
         cipher.init(Cipher.ENCRYPT_MODE, getOrCreateKey())
         val iv = Base64.encodeToString(cipher.iv, Base64.NO_WRAP)
-        val bytes = cipher.doFinal(plainText.toByteArray(Charsets.UTF_8))
-        val payload = Base64.encodeToString(bytes, Base64.NO_WRAP)
+        val payload = Base64.encodeToString(cipher.doFinal(plainText.toByteArray(Charsets.UTF_8)), Base64.NO_WRAP)
         return "$iv:$payload"
     }
 
     private fun decrypt(payload: String): String {
         val parts = payload.split(":", limit = 2)
         if (parts.size != 2) throw IllegalArgumentException("Invalid ciphertext format")
-        val iv = Base64.decode(parts[0], Base64.NO_WRAP)
-        val data = Base64.decode(parts[1], Base64.NO_WRAP)
         val cipher = Cipher.getInstance(TRANSFORMATION)
-        cipher.init(Cipher.DECRYPT_MODE, getOrCreateKey(), GCMParameterSpec(128, iv))
-        return String(cipher.doFinal(data), Charsets.UTF_8)
+        cipher.init(Cipher.DECRYPT_MODE, getOrCreateKey(), GCMParameterSpec(128, Base64.decode(parts[0], Base64.NO_WRAP)))
+        return String(cipher.doFinal(Base64.decode(parts[1], Base64.NO_WRAP)), Charsets.UTF_8)
     }
 
     private fun keyPref(provider: ProviderId) = "api_key_${provider.name}"
+    private fun poolPref(provider: ProviderId) = "api_pool_${provider.name}"
+    private fun legacyKeyId(provider: ProviderId) = "legacy_${provider.name}"
     private fun urlPref(provider: ProviderId) = "base_url_${provider.name}"
     private fun mcpTokenPref(serverId: String) = "mcp_token_$serverId"
 
@@ -150,6 +248,8 @@ class KeystoreVault(context: Context) : SecretStore {
         private const val KEY_GITHUB_PAT = "github_pat_encrypted"
         private const val KEY_BRAVE_SEARCH = "brave_search_api_encrypted"
         private const val KEY_TAVILY_SEARCH = "tavily_search_api_encrypted"
+        private const val KEY_MODEL_BINDINGS = "model_api_bindings_encrypted"
+        private const val KEY_CLOUDFLARE_ACCOUNT_ID = "cloudflare_account_id"
         private const val TRANSFORMATION = "AES/GCM/NoPadding"
     }
 }

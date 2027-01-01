@@ -39,7 +39,8 @@ class AppContainer(context: Context) {
             mcpClient = mcpClient,
             mcpSessionManager = mcpSessionManager,
             commitDrafts = { items -> AttachmentProcessor.commitDraftAttachments(appContext, items) },
-            cleanupOrphans = { referenced -> AttachmentProcessor.cleanupOrphanFiles(appContext, referenced) }
+            cleanupOrphans = { referenced -> AttachmentProcessor.cleanupOrphanFiles(appContext, referenced) },
+            saveGeneratedImage = { name, mime, bytes -> AttachmentProcessor.saveGeneratedImage(appContext, name, mime, bytes) }
         )
     }
 }

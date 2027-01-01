@@ -20,11 +20,14 @@ class SettingsStore(context: Context) : SettingsRepository {
             ?: if (legacyWebEnabled) WebSearchMode.FAST else WebSearchMode.OFF
         val searchProvName = prefs.getString(KEY_WEB_SEARCH_PROVIDER, defaults.webSearchProvider.name)
         val imgLimitName = prefs.getString(KEY_HISTORY_IMAGE_LIMIT, defaults.historyImageLimit.name)
+        val styleName = prefs.getString(KEY_THINKING_STYLE, defaults.thinkingStyle.name)
         return AppSettings(
             themeMode = ThemeMode.entries.firstOrNull { it.name == themeName } ?: defaults.themeMode,
             serifHeadingsInLight = prefs.getBoolean(KEY_SERIF_LIGHT, defaults.serifHeadingsInLight),
             activeModelId = prefs.getString(KEY_ACTIVE_MODEL, defaults.activeModelId) ?: defaults.activeModelId,
+            defaultImageModelId = prefs.getString(KEY_DEFAULT_IMAGE_MODEL, defaults.defaultImageModelId) ?: defaults.defaultImageModelId,
             reasoningEffort = ReasoningEffort.entries.firstOrNull { it.name == effortName } ?: defaults.reasoningEffort,
+            thinkingStyle = ThinkingStyle.entries.firstOrNull { it.name == styleName } ?: defaults.thinkingStyle,
             webSearchEnabled = resolvedMode != WebSearchMode.OFF,
             webSearchMode = resolvedMode,
             webSearchProvider = WebSearchProvider.entries.firstOrNull { it.name == searchProvName } ?: defaults.webSearchProvider,
@@ -49,7 +52,9 @@ class SettingsStore(context: Context) : SettingsRepository {
             .putString(KEY_THEME, next.themeMode.name)
             .putBoolean(KEY_SERIF_LIGHT, next.serifHeadingsInLight)
             .putString(KEY_ACTIVE_MODEL, next.activeModelId)
+            .putString(KEY_DEFAULT_IMAGE_MODEL, next.defaultImageModelId)
             .putString(KEY_EFFORT, next.reasoningEffort.name)
+            .putString(KEY_THINKING_STYLE, next.thinkingStyle.name)
             .putBoolean(KEY_WEB_SEARCH, next.webSearchEnabled)
             .putString(KEY_WEB_SEARCH_MODE, next.webSearchMode.name)
             .putString(KEY_WEB_SEARCH_PROVIDER, next.webSearchProvider.name)
@@ -65,6 +70,8 @@ class SettingsStore(context: Context) : SettingsRepository {
         private const val KEY_THEME = "theme_mode"
         private const val KEY_SERIF_LIGHT = "serif_light"
         private const val KEY_ACTIVE_MODEL = "active_model"
+        private const val KEY_DEFAULT_IMAGE_MODEL = "default_image_model"
+        private const val KEY_THINKING_STYLE = "thinking_style"
         private const val KEY_EFFORT = "reasoning_effort"
         private const val KEY_WEB_SEARCH = "web_search"
         private const val KEY_WEB_SEARCH_MODE = "web_search_mode"

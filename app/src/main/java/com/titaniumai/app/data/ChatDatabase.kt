@@ -209,7 +209,7 @@ class ChatDatabase(
     override fun listCustomModels(): List<ModelSpec> {
         val list = mutableListOf<ModelSpec>()
         readableDatabase.rawQuery(
-            "SELECT provider, model_id, display_name, supports_reasoning, supports_vision, context_window, reasoning_mode FROM custom_models",
+            "SELECT provider, model_id, display_name, supports_reasoning, supports_vision, context_window, reasoning_mode, category FROM custom_models",
             null
         ).use { c ->
             while (c.moveToNext()) list.add(ChatDatabaseMappers.customModelFromCursor(c))
@@ -234,24 +234,6 @@ class ChatDatabase(
         )
     }
 
-    override fun listCouncils(): List<AgentCouncil> {
-        val list = mutableListOf<AgentCouncil>()
-        readableDatabase.rawQuery(
-            "SELECT id, name, strategy, router_model_key, researcher_model_key, specialist_model_key, synthesizer_model_key, critic_model_key, critic_enabled, created_at, updated_at FROM councils ORDER BY updated_at DESC",
-            null
-        ).use { c ->
-            while (c.moveToNext()) list.add(ChatDatabaseMappers.councilFromCursor(c))
-        }
-        return list
-    }
-
-    override fun upsertCouncil(council: AgentCouncil) {
-        writableDatabase.insertWithOnConflict("councils", null, ChatDatabaseMappers.councilToValues(council), SQLiteDatabase.CONFLICT_REPLACE)
-    }
-
-    override fun deleteCouncil(id: String) {
-        writableDatabase.delete("councils", "id = ?", arrayOf(id))
-    }
 
     private fun inTransaction(block: (SQLiteDatabase) -> Unit) {
         val db = writableDatabase
@@ -297,6 +279,6 @@ class ChatDatabase(
 
     companion object {
         private const val DB_NAME = "titanium_ai.db"
-        const val DB_VERSION = 7
+        const val DB_VERSION = 8
     }
 }

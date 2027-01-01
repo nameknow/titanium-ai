@@ -35,9 +35,6 @@ interface ChatStore {
     fun listCustomModels(): List<ModelSpec>
     fun upsertCustomModel(model: ModelSpec)
     fun deleteCustomModel(provider: ProviderId, modelId: String)
-    fun listCouncils(): List<AgentCouncil> = emptyList()
-    fun upsertCouncil(council: AgentCouncil) = Unit
-    fun deleteCouncil(id: String) = Unit
 }
 
 interface SecretStore {
@@ -46,6 +43,12 @@ interface SecretStore {
         val key = getApiKey(provider)
         return if (key.isBlank()) SecretReadStatus.Missing else SecretReadStatus.Ok(key)
     }
+    fun getApiKeyPool(provider: ProviderId): List<ApiKeyEntry> {
+        val single = getApiKey(provider).trim()
+        return if (single.isBlank()) emptyList() else listOf(ApiKeyEntry("legacy_${provider.name}", "Birincil", single))
+    }
+    fun getModelApiBinding(modelUniqueKey: String): ModelApiBinding? = null
+    fun getCloudflareAccountId(): String = ""
     fun getBaseUrl(provider: ProviderId): String
     fun getGitHubToken(): String
     fun getBraveApiKey(): String = ""
