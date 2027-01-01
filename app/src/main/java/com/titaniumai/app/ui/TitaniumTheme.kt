@@ -36,36 +36,39 @@ data class TitaniumPalette(
     val outlineVariant: Color,
     val primaryAction: Color,
     val onPrimaryAction: Color,
+    val accent: Color,
     val errorText: Color,
     val useSerifHeadings: Boolean
 )
 
 private val DarkPalette = TitaniumPalette(
     isDark = true,
-    background = Color(0xFF141413),
-    surfaceContainer = Color(0xFF1E1E1C),
-    surfaceContainerHigh = Color(0xFF262624),
-    codeSurface = Color(0xFF1A1A18),
-    onBackground = Color(0xFFECEBE6),
-    onSurfaceVariant = Color(0xFF9E9C94),
-    outlineVariant = Color(0xFF2C2B28),
-    primaryAction = Color(0xFFECEBE6),
-    onPrimaryAction = Color(0xFF141413),
+    background = Color(0xFF1B1A18),
+    surfaceContainer = Color(0xFF242320),
+    surfaceContainerHigh = Color(0xFF2E2C28),
+    codeSurface = Color(0xFF1F1E1B),
+    onBackground = Color(0xFFF0EFEA),
+    onSurfaceVariant = Color(0xFFA6A39B),
+    outlineVariant = Color(0xFF33312C),
+    primaryAction = Color(0xFFDE7E5B),
+    onPrimaryAction = Color(0xFF1B1A18),
+    accent = Color(0xFFDE7E5B),
     errorText = Color(0xFFE57373),
-    useSerifHeadings = false
+    useSerifHeadings = true
 )
 
 private val LightPalette = TitaniumPalette(
     isDark = false,
-    background = Color(0xFFFAF8F5),
+    background = Color(0xFFFAF9F5),
     surfaceContainer = Color(0xFFFFFFFF),
-    surfaceContainerHigh = Color(0xFFEFECE6),
-    codeSurface = Color(0xFFF3EFE8),
-    onBackground = Color(0xFF1A1917),
-    onSurfaceVariant = Color(0xFF6F6C65),
+    surfaceContainerHigh = Color(0xFFEFECE5),
+    codeSurface = Color(0xFFF3F0E8),
+    onBackground = Color(0xFF1F1E1C),
+    onSurfaceVariant = Color(0xFF6B6860),
     outlineVariant = Color(0xFFE6E2D8),
-    primaryAction = Color(0xFF1A1917),
-    onPrimaryAction = Color(0xFFFAF8F5),
+    primaryAction = Color(0xFFC96442),
+    onPrimaryAction = Color(0xFFFAF9F5),
+    accent = Color(0xFFC96442),
     errorText = Color(0xFFB3261E),
     useSerifHeadings = true
 )
@@ -73,7 +76,7 @@ private val LightPalette = TitaniumPalette(
 val LocalTitaniumPalette = staticCompositionLocalOf { DarkPalette }
 
 fun Modifier.titaniumCardBorder(palette: TitaniumPalette, shape: Shape): Modifier =
-    if (!palette.isDark) border(1.dp, palette.outlineVariant, shape) else this
+    border(1.dp, palette.outlineVariant, shape)
 
 @Composable
 fun TitaniumTheme(
@@ -88,7 +91,7 @@ fun TitaniumTheme(
     }
 
     val palette = if (isDark) {
-        DarkPalette
+        DarkPalette.copy(useSerifHeadings = serifHeadingsInLight)
     } else {
         LightPalette.copy(useSerifHeadings = serifHeadingsInLight)
     }
@@ -97,6 +100,8 @@ fun TitaniumTheme(
         darkColorScheme(
             primary = palette.primaryAction,
             onPrimary = palette.onPrimaryAction,
+            secondary = palette.accent,
+            onSecondary = palette.onPrimaryAction,
             background = palette.background,
             onBackground = palette.onBackground,
             surface = palette.background,
@@ -111,6 +116,8 @@ fun TitaniumTheme(
         lightColorScheme(
             primary = palette.primaryAction,
             onPrimary = palette.onPrimaryAction,
+            secondary = palette.accent,
+            onSecondary = palette.onPrimaryAction,
             background = palette.background,
             onBackground = palette.onBackground,
             surface = palette.background,
@@ -123,19 +130,19 @@ fun TitaniumTheme(
         )
     }
 
-    val headingFamily = if (!isDark && serifHeadingsInLight) FontFamily.Serif else FontFamily.SansSerif
+    val headingFamily = if (palette.useSerifHeadings) FontFamily.Serif else FontFamily.SansSerif
     val typography = Typography(
         headlineSmall = TextStyle(
             fontFamily = headingFamily,
             fontWeight = FontWeight.SemiBold,
-            fontSize = 22.sp,
-            lineHeight = 29.sp
+            fontSize = 23.sp,
+            lineHeight = 30.sp
         ),
         titleLarge = TextStyle(
             fontFamily = headingFamily,
             fontWeight = FontWeight.SemiBold,
-            fontSize = 19.sp,
-            lineHeight = 26.sp
+            fontSize = 20.sp,
+            lineHeight = 27.sp
         ),
         titleMedium = TextStyle(
             fontFamily = FontFamily.SansSerif,

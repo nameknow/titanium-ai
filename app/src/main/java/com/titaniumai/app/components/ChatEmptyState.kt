@@ -69,8 +69,8 @@ private val StarterPrompts = listOf(
         icon = Icons.Outlined.Description
     ),
     StarterPrompt(
-        title = "GitHub repo analizi",
-        prompt = "Bir GitHub deposunun mimarisini, güçlü yönlerini ve risklerini nasıl analiz edeceğini anlat; linki ben paylaşacağım.",
+        title = "Görsel üretimi",
+        prompt = "Sıcak gün batımı ışığında minimalist bir dağ kütüphanesi çizimi üret.",
         icon = Icons.Outlined.AutoAwesome
     )
 )
@@ -91,11 +91,11 @@ fun ChatEmptyState(
             .verticalScroll(rememberScrollState())
             .padding(horizontal = 24.dp, vertical = 20.dp)
     ) {
-        TitaniumMark(size = 40.dp, tint = palette.onBackground)
+        TitaniumMark(size = 42.dp, tint = palette.accent)
         Spacer(modifier = Modifier.height(14.dp))
         Text(
             text = "Nasıl yardımcı olabilirim?",
-            style = MaterialTheme.typography.titleLarge,
+            style = MaterialTheme.typography.headlineSmall,
             color = palette.onBackground,
             textAlign = TextAlign.Center
         )
@@ -103,66 +103,66 @@ fun ChatEmptyState(
         when (apiKeyState) {
             ApiKeyLoadState.Loading -> Unit
             ApiKeyLoadState.Missing -> {
-            Spacer(modifier = Modifier.height(10.dp))
-            Text(
-                text = "Sohbete başlamak için bir AI sağlayıcısının API anahtarını ekleyin veya yerel Ollama adresini tanımlayın. Anahtarlarınız cihazda şifrelenir.",
-                style = MaterialTheme.typography.bodyMedium,
-                color = palette.onSurfaceVariant,
-                textAlign = TextAlign.Center
-            )
-            Spacer(modifier = Modifier.height(18.dp))
-            Button(
-                onClick = onNavigateToApi,
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = palette.primaryAction,
-                    contentColor = palette.onPrimaryAction
-                ),
-                shape = RoundedCornerShape(14.dp),
-                modifier = Modifier.heightIn(min = 48.dp)
-            ) {
-                Icon(Icons.Outlined.Key, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(modifier = Modifier.width(8.dp))
-                Text("API Anahtarı Ekle")
-            }
-            }
-            ApiKeyLoadState.Ready -> {
-            Spacer(modifier = Modifier.height(18.dp))
-            val shape = RoundedCornerShape(14.dp)
-            Column(
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                StarterPrompts.forEach { starter ->
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 48.dp)
-                            .clip(shape)
-                            .background(palette.surfaceContainer)
-                            .titaniumCardBorder(palette, shape)
-                            .semantics { role = Role.Button }
-                            .clickable { onSelectPrompt(starter.prompt) }
-                            .padding(horizontal = 14.dp, vertical = 12.dp)
-                    ) {
-                        Icon(
-                            imageVector = starter.icon,
-                            contentDescription = null,
-                            tint = palette.onSurfaceVariant,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(modifier = Modifier.width(12.dp))
-                        Text(
-                            text = starter.title,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = palette.onBackground,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f)
-                        )
-                    }
+                Spacer(modifier = Modifier.height(10.dp))
+                Text(
+                    text = "Sohbete başlamak için bir AI sağlayıcısının API anahtarını ekleyin veya yerel Ollama adresini tanımlayın. Anahtarlarınız cihazda şifrelenir.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = palette.onSurfaceVariant,
+                    textAlign = TextAlign.Center
+                )
+                Spacer(modifier = Modifier.height(18.dp))
+                Button(
+                    onClick = onNavigateToApi,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = palette.primaryAction,
+                        contentColor = palette.onPrimaryAction
+                    ),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.heightIn(min = 48.dp)
+                ) {
+                    Icon(Icons.Outlined.Key, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("API Anahtarı Ekle")
                 }
             }
+            ApiKeyLoadState.Ready -> {
+                Spacer(modifier = Modifier.height(20.dp))
+                val shape = RoundedCornerShape(14.dp)
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    StarterPrompts.forEach { starter ->
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .clip(shape)
+                                .background(palette.surfaceContainer)
+                                .titaniumCardBorder(palette, shape)
+                                .semantics { role = Role.Button }
+                                .clickable { onSelectPrompt(starter.prompt) }
+                                .padding(horizontal = 14.dp, vertical = 12.dp)
+                        ) {
+                            Icon(
+                                imageVector = starter.icon,
+                                contentDescription = null,
+                                tint = palette.accent,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Text(
+                                text = starter.title,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = palette.onBackground,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                    }
+                }
             }
         }
     }

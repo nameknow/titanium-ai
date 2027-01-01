@@ -34,6 +34,8 @@ fun resolveProviderBrand(provider: ProviderId): BrandKey = when (provider) {
     ProviderId.PERPLEXITY -> BrandKey.PERPLEXITY
     ProviderId.FIREWORKS -> BrandKey.FIREWORKS
     ProviderId.TOGETHER -> BrandKey.TOGETHER
+    ProviderId.HUGGINGFACE -> BrandKey.HUGGINGFACE
+    ProviderId.CLOUDFLARE -> BrandKey.CLOUDFLARE
     ProviderId.OLLAMA -> BrandKey.OLLAMA
     ProviderId.CUSTOM -> BrandKey.GENERIC
 }
@@ -42,7 +44,7 @@ fun resolveModelBrand(model: ModelSpec): BrandKey {
     val hay = "${model.id} ${model.displayName}".lowercase()
     return when {
         "claude" in hay || "anthropic" in hay -> BrandKey.ANTHROPIC
-        "gemini" in hay || "google/" in hay -> BrandKey.GEMINI
+        "gemini" in hay || "imagen" in hay || "google/" in hay -> BrandKey.GEMINI
         "gpt" in hay || "openai" in hay || hay.startsWith("o1") || hay.startsWith("o3") -> BrandKey.OPENAI
         "deepseek" in hay -> BrandKey.DEEPSEEK
         "grok" in hay || "x-ai" in hay -> BrandKey.XAI
