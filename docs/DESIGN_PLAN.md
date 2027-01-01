@@ -1,4 +1,4 @@
-# Titanium AI — Tasarım Planı (v3.3.0)
+# Titanium AI — Tasarım Planı (v3.4.0)
 
 Bu belge, **Titanium AI** Android uygulamasının mevcut görsel dilini, bileşen kurallarını ve ekran mimarisini tanımlar. Yalnızca kodda **şu an bulunan** özellikler mevcut mimari altında yer alır; henüz uygulanmayan fikirler ayrı olarak **Gelecek Yol Haritası** bölümünde listelenir.
 
@@ -50,8 +50,8 @@ Referans noktaları: **Claude Android**, **Google Gemini Android** ve açık kay
 
 ## 4. Kutusuz Satır İçi Düşünme & Araştırma Durumu
 
-- **Aktif durum:** `Düşünüyor... >` / `Araştırılıyor... >` (açılabilir içerik yoksa sahte chevron gizlenir).
-- **Tamamlanmış durum:** `3 sn düşünüldü >` / `4 kaynak araştırıldı >`.
+- **Aktif durum:** Varsayılan olarak chevron'suz `Yanıtlanıyor...`; yalnızca gerçekten düşünme akışı geldiğinde `Düşünüyor... >`, gerçekten araç/web araması başladığında `Araştırılıyor... >` gösterilir.
+- **Tamamlanmış durum:** `3 sn düşünüldü >`, efor `Kapalı` iken model zorunlu düşündüyse `7 sn düşünüldü (model varsayılanı) >` veya `4 kaynak araştırıldı >`.
 - **Etkileşim & erişilebilirlik:** `heightIn(min = 48.dp)`, doğal ripple, `Role.Button` ve `stateDescription` (`Açık` / `Kapalı`).
 
 ## 5. Sol Yan Menü (Yarıya Bölünmüş Navigation Drawer)
@@ -80,10 +80,10 @@ Referans noktaları: **Claude Android**, **Google Gemini Android** ve açık kay
 ## 6. Ana Sohbet Ekranı Düzeni
 
 - **Üst Bar:** Sol `≡` menü, orta 48dp model seçici hapı, sağ Yeni Sohbet.
-- **Bildirim Bandı:** `NoticeTone` (`INFO` / `WARNING` / `ERROR`) renk ve ikon ayrımı.
-- **Boş Ekran:** API anahtarı yokken **API Anahtarı Ekle** CTA butonu; anahtar varken 4 tıklanabilir örnek istem çipi.
-- **Sohbet Akışı:** Oturum bazlı izole taslak ve ekler, akıllı otomatik kaydırma (geçmiş okurken zorlamaz), kullanıcı balonunda görünür `...` menü ve onaylı silme, kesilen yanıtlarda 48dp `Devam et` / `Yeniden dene` düğmeleri.
-- **Alt Giriş Çubuğu (Composer):** Tek yüzen kapsül (`28dp` köşe), sol `+` kontrol paneli (ekler, model arama, 48dp tam genişlik efor seçici, web arama ve MCP anahtarları), çok satırlı metin alanı ve yuvarlak Gönder / Durdur butonu.
+- **Bildirim Bandı:** `NoticeTone` (`INFO` / `WARNING` / `ERROR`) renk ve ikon ayrımı; bağımsız zamanlayıcılı Undo snackbar'ı normal bilgi bildirimlerinden etkilenmez.
+- **Boş Ekran:** Keystore kontrolü `Dispatchers.IO` üzerinde 3 durumlu (`Loading` / `Missing` / `Ready`) yüklenir; anahtar yokken **API Anahtarı Ekle** CTA butonu, anahtar varken 4 tıklanabilir örnek istem çipi sunulur.
+- **Sohbet Akışı:** Oturum bazlı izole taslak/ekler ve seçili `/mcp` `/skill` chip'leri, akıllı otomatik kaydırma, önbellek isabeti olduğunda `X giriş (Y önbellek) · Z çıkış token` alt bilgisi, kullanıcı balonunda görünür `...` menü ve onaylı silme, kesilen yanıtlarda 48dp `Devam et` / `Yeniden dene` düğmeleri.
+- **Alt Giriş Çubuğu (Composer):** Tek yüzen kapsül (`28dp` köşe), üstünde `/` yazıldığında açılan **`SlashCommandBar`** ve kaldırılabilir chip şeridi, sol sade `+` kontrol paneli (ekler, model arama, modele duyarlı efor seçici, web araması anahtarı), çok satırlı metin alanı ve yuvarlak Gönder / Durdur butonu.
 
 ## 7. Uygulama İkonu
 

@@ -82,6 +82,6 @@ class UiContractsAndValidationTest {
         val json = ChatExporter.toJson(listOf(session to listOf(message)))
         val version = JsonSafe.parse(json).asObj().str("version")
         assertEquals(BuildConfig.VERSION_NAME, version)
-        assertEquals("3.3.0", version)
+        assertEquals("3.4.0", version)
     }
 }

@@ -39,49 +39,48 @@ private data class DocSection(
 
 private val TitaniumDocs = listOf(
     DocSection(
-        title = "Sohbet, Taslak İzolasyonu ve + Kontrol Paneli",
-        summary = "Üst çubuktaki model hapı veya alt çubuktaki + düğmesiyle model, düşünme ve ekleri tek yerden yönetin.",
+        title = "Sağlayıcı Bazlı Efor, Akıl Yürütme ve Dürüst Durum",
+        summary = "Her modelin gerçek akıl yürütme yeteneğine göre doğru istek parametresi gönderilir ve <think> blokları ayrıştırılır.",
         bullets = listOf(
-            "Oturumlar Arası Taslak İzolasyonu: Her sohbet kendi taslak metin ve dosya eklerini bağımsız saklar; bir sohbete eklenen dosya başka sohbete taşınmaz.",
-            "Akıllı Kaydırma ve Boş Ekran: Geçmiş okurken otomatik kaydırma zorlamaz; anahtar yokken doğrudan API kurulumu, anahtar varken örnek istem çipleri sunulur.",
-            "Bileşik Model Seçimi ve Arama: Modeller ekranı ve + panelinde model adı, kimlik veya sağlayıcıya göre arama yapabilir, bağlam penceresi ve Vision/Akıl Yürütme etiketlerini görebilirsiniz.",
-            "Vision Kontrolü: Görsel desteklemeyen model seçiliyken Görsel ve Kamera kutuları devre dışı bırakılır."
+            "Model Yetenek Katmanı: OpenRouter, Anthropic (adaptive ve legacy), Gemini 2.5/3/4, OpenAI, DeepSeek, Ollama, Groq ve özel uç noktalar için doğru efor eşlemesi yapılır.",
+            "Otomatik Fallback: Reddedilen reasoning/cache parametresi 1 kez güvenle düşürülür ve oturum içinde önbelleklenir.",
+            "Dürüst Durum Satırı: Araç/düşünme gelmeden yalnızca 'Yanıtlanıyor...' gösterilir; efor Kapalı iken model zorunlu düşünürse '(model varsayılanı)' notu eklenir."
         )
     ),
     DocSection(
-        title = "Çekmece Yönetimi, Onaylı Silme ve Geri Alma",
-        summary = "Sohbet geçmişinizi güvenle düzenleyin; yıkıcı işlemler yanlışlıkla tek dokunuşla tetiklenmez.",
+        title = "Sade + Paneli, / Slash Komutları ve Hibrit Lazy MCP",
+        summary = "Gereksiz araç şemalarını göndermeden istediğiniz MCP sunucusuna ve Skill'e anında erişin.",
         bullets = listOf(
-            "Sabitleme ve Yeniden Adlandırma: Sohbet satırındaki menüden veya uzun basarak sohbeti sabitleyebilir, yeniden adlandırabilir veya silebilirsiniz.",
-            "Onay ve 5 Saniye Geri Al: Sohbet silmede onay diyalogu açılır ve ardından 5 saniyelik Geri Al bildirimi gösterilir; mesaj, model, MCP ve Skill silme işlemleri de onaylıdır.",
-            "FTS5 Arama: Çekmecedeki arama alanı 250 ms debounce ve klavye uyumuyla çalışır, sonuç sayısını gösterir."
+            "Sadeleşen + Paneli: Ekler, Model, Efor (modele duyarlı) ve Web Araması tek yerde toplanır; MCP ve Skill'ler kendi ekranlarında yönetilir.",
+            "/ Slash Seçici ve Chipler: Composer'da '/' yazdığınızda aktif MCP ve Skill'ler filtrelenir ve seçilenler oturum bazlı chip olarak eklenir.",
+            "Hibrit Lazy MCP ve Tek Çağrı Skill: Basit sohbetlerde MCP şeması yüklenmez; model gerekirse 'activate_mcp_server' çağırır. Skill talimatları ekstra tur açmadan yalnızca ilgili turun bağlamına eklenir."
         )
     ),
     DocSection(
-        title = "Anında İptal, Kesilme Koruması ve Bağlam Yönetimi",
-        summary = "Durdur'a basıldığında ağ akışı anında kesilir; uzunluk veya bağlantı kesintilerinde tek dokunuşla devam edilir.",
+        title = "Prompt Caching, Bağlam Koruması ve Token Sayacı",
+        summary = "Statik sistem promptu sabit kalır, geçici bağlamlar yalnızca son kullanıcı mesajına iliştirilir.",
         bullets = listOf(
-            "max_tokens veya ağ kesintisi durumunda biriken yanıt korunur ve altında 48dp erişilebilir Devam et / Yeniden dene düğmeleri sunulur.",
-            "Çok adımlı ajan turlarında tüm adımların toplam giriş/çıkış token sayısı hesaplanır.",
-            "Bağlam bütçesi dolduğunda eski mesajlar sıkıştırılır ve 'Önceki N mesaj özetlendi' bilgisi gösterilir."
+            "Çoklu Sağlayıcı Caching: Anthropic ve OpenRouter Claude/Gemini için ephemeral cache_control, OpenAI için prompt_cache_key, DeepSeek ve Gemini için önbellek token okuması desteklenir.",
+            "Önbellek Göstergesi: Sağlayıcı önbellek isabeti bildirdiğinde yanıt altında 'giriş (önbellek) · çıkış token' olarak gösterilir.",
+            "Kontrollü Paralel Ajan: Adım, çağrı, sunucu, ardışık hata ve çıktı kırpma bütçeleri korunur; bağımsız salt-okunur araçlar en fazla 3 eşzamanlı yürütülür."
         )
     ),
     DocSection(
-        title = "MCP Güven Onayı, Otomatik Keşif ve Skills",
-        summary = "Harici araç çağrıları şeffaf özet, kaydırılabilir parametre önizlemesi ve çift kademeli güven onayıyla korunur.",
+        title = "Çekmece Yönetimi, Bağımsız Geri Al ve Taslak İzolasyonu",
+        summary = "Sohbet geçmişinizi güvenle yönetin; başka bildirime geçseniz bile Geri Al süresi bozulmaz.",
         bullets = listOf(
-            "Araç Onay Paneli: Sunucu ve araç adını sade dille açıklar; 'Bu sunucuya güven' seçeneği ikinci bir onay diyaloguyla korunur.",
-            "URL Doğrulama ve Otomatik Keşif: Özel MCP adreslerinde dış ağda yalnızca https:// kabul edilir; katalogdan eklenen sunucular otomatik keşfe geçer.",
-            "Skills Sekmesi: Uzun talimatlar 2 satırla özetlenir, karta dokununca tam metin açılır."
+            "Bağımsız 5 Saniye Undo: Kopyalama veya bilgi bildirimi bekleyen sohbet silmesini erken kalıcılaştırmaz; başka sohbete geçtiyseniz geri yükleme aktif ekranı değiştirmez ve taslağı korur.",
+            "FTS5 Arama ve Menüler: 250 ms debounce arama, sabitlenmiş sohbet sıralaması, görünür 48dp taşma menüsü ve boş ad doğrulaması bulunur.",
+            "Hızlı ve Güvenli Başlangıç: API anahtarı kontrolü arka planda yüklenir; üretim sürerken mesaj silme uyarıyla engellenir."
         )
     ),
     DocSection(
-        title = "BYOK Güvenliği, Doğrulama ve Dışa Aktarma",
-        summary = "Tüm anahtarlar cihazda şifreli kalır; hassas ekranlarda ekran görüntüsü koruması aktiftir.",
+        title = "BYOK Güvenliği, MCP Onayı ve Dışa Aktarma",
+        summary = "Tüm anahtarlar cihazda şifreli saklanır; dış ağ MCP bağlantıları TLS ile korunur.",
         bullets = listOf(
-            "API anahtarları, GitHub PAT, Brave/Tavily ve MCP token'ları Android Keystore (AES-256-GCM) ile arka planda (UI dışı thread) işlenir.",
-            "FLAG_SECURE koruması API ekranında, Kurulum Rehberinde ve MCP Bearer token düzenleyicileri açıkken etkindir.",
-            "GitHub PAT ve Brave/Tavily anahtarları API ekranından doğrudan test edilebilir; dışa aktarma yalnızca metin sohbetlerini ve ek dosya adlarını içerir."
+            "Android Keystore (AES-256-GCM) ve FLAG_SECURE koruması API, Kurulum Rehberi ve MCP token düzenleyicilerinde etkindir.",
+            "McpUrlValidator dış ağda yalnızca https:// kabul eder; yerel ağda .local (mDNS) veya https:// kullanılması önerilir.",
+            "GitHub PAT ve Brave/Tavily testleri dostça Türkçe hata mesajları döndürür; dışa aktarma yalnızca metin sohbetlerini ve ek dosya adlarını içerir."
         )
     )
 )

@@ -159,7 +159,7 @@ class ChatDatabaseMigrationTest {
             val foundSessions = db.searchSessionIdsByContent("kuantum protokol")
             assertEquals(setOf("s-legacy"), foundSessions)
 
-            // New v4 message columns round-trip accurately
+            // New v4 + v5 message columns round-trip accurately
             val truncatedMsg = ChatMessage(
                 id = "m-trunc",
                 sessionId = "s-legacy",
@@ -168,13 +168,80 @@ class ChatDatabaseMigrationTest {
                 createdAt = 2000L,
                 isTruncated = true,
                 contextOptimized = true,
-                contextDroppedCount = 6
+                contextDroppedCount = 6,
+                cachedInputTokens = 320,
+                thinkingForcedByModel = true
             )
             db.upsertMessage(truncatedMsg)
             val loaded = db.listMessages("s-legacy").first { it.id == "m-trunc" }
             assertTrue(loaded.isTruncated)
             assertTrue(loaded.contextOptimized)
             assertEquals(6, loaded.contextDroppedCount)
+            assertEquals(320, loaded.cachedInputTokens)
+            assertTrue(loaded.thinkingForcedByModel)
+
+            // v5 custom_models.reasoning_mode round-trip
+            db.upsertCustomModel(
+                ModelSpec(
+                    id = "claude-adaptive-test",
+                    displayName = "Claude Adaptive",
+                    provider = ProviderId.ANTHROPIC,
+                    supportsReasoning = true,
+                    isCustom = true,
+                    reasoningMode = com.titaniumai.app.ai.capabilities.ReasoningMode.ADAPTIVE
+                )
+            )
+            assertEquals(
+                com.titaniumai.app.ai.capabilities.ReasoningMode.ADAPTIVE,
+                db.listCustomModels().first { it.id == "claude-adaptive-test" }.reasoningMode
+            )
+        }
+    }
+
+    private class LegacyV4Helper(context: Context, name: String) : SQLiteOpenHelper(context, name, null, 4) {
+        override fun onCreate(db: SQLiteDatabase) {
+            db.execSQL("CREATE TABLE sessions (id TEXT PRIMARY KEY, title TEXT NOT NULL, updated_at INTEGER NOT NULL, is_pinned INTEGER NOT NULL DEFAULT 0)")
+            db.execSQL(
+                "CREATE TABLE messages (id TEXT PRIMARY KEY, session_id TEXT NOT NULL, role TEXT NOT NULL, content TEXT NOT NULL, " +
+                    "thinking TEXT NOT NULL DEFAULT '', search_trace TEXT NOT NULL DEFAULT '', thinking_seconds INTEGER NOT NULL DEFAULT 0, " +
+                    "search_sources INTEGER NOT NULL DEFAULT 0, attachments TEXT NOT NULL DEFAULT '', attachment_paths TEXT NOT NULL DEFAULT '', " +
+                    "model_name TEXT NOT NULL DEFAULT '', created_at INTEGER NOT NULL, is_error INTEGER NOT NULL DEFAULT 0, " +
+                    "is_interrupted INTEGER NOT NULL DEFAULT 0, is_truncated INTEGER NOT NULL DEFAULT 0, error_message TEXT NOT NULL DEFAULT '', " +
+                    "input_tokens INTEGER NOT NULL DEFAULT 0, output_tokens INTEGER NOT NULL DEFAULT 0, context_optimized INTEGER NOT NULL DEFAULT 0, " +
+                    "context_dropped_count INTEGER NOT NULL DEFAULT 0)"
+            )
+            db.execSQL("CREATE TABLE mcp_servers (id TEXT PRIMARY KEY, name TEXT NOT NULL, endpoint_url TEXT NOT NULL, enabled INTEGER NOT NULL DEFAULT 1, tool_count INTEGER NOT NULL DEFAULT 0, trust_mode TEXT NOT NULL DEFAULT 'ASK_ALWAYS')")
+            db.execSQL("CREATE TABLE skills (id TEXT PRIMARY KEY, name TEXT NOT NULL, instruction TEXT NOT NULL, enabled INTEGER NOT NULL DEFAULT 1)")
+            db.execSQL("CREATE TABLE custom_models (provider TEXT NOT NULL, model_id TEXT NOT NULL, display_name TEXT NOT NULL, supports_reasoning INTEGER NOT NULL DEFAULT 1, supports_vision INTEGER NOT NULL DEFAULT 1, context_window INTEGER NOT NULL DEFAULT 128000, PRIMARY KEY (provider, model_id))")
+            db.execSQL("INSERT INTO sessions(id, title, updated_at, is_pinned) VALUES('s4', 'V4 Sohbet', 4000, 1)")
+            db.execSQL("INSERT INTO messages(id, session_id, role, content, created_at, input_tokens, output_tokens) VALUES('m4', 's4', 'ASSISTANT', 'Eski V4 yanıt', 4001, 200, 50)")
+            db.execSQL("INSERT INTO custom_models(provider, model_id, display_name, supports_reasoning, supports_vision, context_window) VALUES('OPENAI', 'gpt-v4', 'GPT V4', 1, 1, 128000)")
+        }
+
+        override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit
+    }
+
+    @Test
+    fun migratesV4ToV5PreservingDataAndAddingCacheColumns() {
+        val ctx = RuntimeEnvironment.getApplication()
+        val dbName = "migration_v4_v5_test.db"
+        ctx.deleteDatabase(dbName)
+        LegacyV4Helper(ctx, dbName).use { it.writableDatabase }
+
+        ChatDatabase(ctx, dbName).use { db ->
+            val oldMsg = db.listMessages("s4").single()
+            assertEquals("Eski V4 yanıt", oldMsg.content)
+            assertEquals(0, oldMsg.cachedInputTokens)
+            assertFalse(oldMsg.thinkingForcedByModel)
+            db.upsertMessage(oldMsg.copy(cachedInputTokens = 140, thinkingForcedByModel = true))
+            val reloaded = db.listMessages("s4").single()
+            assertEquals(140, reloaded.cachedInputTokens)
+            assertTrue(reloaded.thinkingForcedByModel)
+
+            val oldModel = db.listCustomModels().single()
+            assertEquals(com.titaniumai.app.ai.capabilities.ReasoningMode.OPTIONAL, oldModel.reasoningMode)
+            db.upsertCustomModel(oldModel.copy(reasoningMode = com.titaniumai.app.ai.capabilities.ReasoningMode.MANDATORY))
+            assertEquals(com.titaniumai.app.ai.capabilities.ReasoningMode.MANDATORY, db.listCustomModels().single().reasoningMode)
         }
     }
 
@@ -221,7 +288,7 @@ class ChatDatabaseMigrationTest {
             assertEquals(setOf("s1"), db.searchSessionIdsByContent("transaction"))
             assertFalse(db.searchSessionIdsByContent("CancellationException").contains("s1"))
 
-            // Adding an MCP server directly on fresh v4 schema preserves default trust mode
+            // Adding an MCP server directly on fresh v5 schema preserves default trust mode
             db.upsertMcpServer(McpServerConfig(id = "s-new", name = "GitHub", endpointUrl = "https://example.com/mcp"))
             assertEquals(McpTrustMode.ASK_ALWAYS, db.listMcpServers().single().trustMode)
         }
