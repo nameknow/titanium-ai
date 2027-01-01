@@ -4,9 +4,9 @@ import kotlinx.serialization.Serializable
 import java.util.UUID
 
 enum class ThemeMode(val label: String) {
-    SYSTEM("Sistem"),
     DARK("Koyu"),
-    LIGHT("Açık")
+    LIGHT("Açık"),
+    SYSTEM("Sistem")
 }
 
 enum class ReasoningEffort(val label: String, val apiValue: String?) {
@@ -16,10 +16,10 @@ enum class ReasoningEffort(val label: String, val apiValue: String?) {
     HIGH("Yüksek", "high")
 }
 
-enum class ApiFormat(val label: String) {
-    OPENAI_COMPAT("OpenAI Uyumlu"),
-    GEMINI("Google Gemini"),
-    ANTHROPIC("Anthropic Claude")
+enum class ApiFormat {
+    OPENAI_COMPAT,
+    GEMINI,
+    ANTHROPIC
 }
 
 enum class ProviderId(
@@ -106,7 +106,7 @@ enum class ProviderId(
         displayName = "Özel Sağlayıcı",
         defaultBaseUrl = "https://api.openai.com/v1",
         format = ApiFormat.OPENAI_COMPAT,
-        keyHint = "API anahtarı"
+        keyHint = "Bearer anahtarı"
     )
 }
 
@@ -204,7 +204,7 @@ data class ChatMessage(
 
 data class ChatSession(
     val id: String = UUID.randomUUID().toString(),
-    val title: String = "Yeni Sohbet",
+    val title: String,
     val updatedAt: Long = System.currentTimeMillis(),
     val isPinned: Boolean = false
 )
@@ -228,7 +228,7 @@ data class SkillItem(
 data class AppSettings(
     val themeMode: ThemeMode = ThemeMode.DARK,
     val serifHeadingsInLight: Boolean = true,
-    val activeModelId: String = "OPENROUTER:anthropic/claude-sonnet-5.6",
+    val activeModelId: String = "ANTHROPIC:claude-sonnet-5-6",
     val reasoningEffort: ReasoningEffort = ReasoningEffort.MEDIUM,
     val webSearchEnabled: Boolean = false,
     val webSearchProvider: WebSearchProvider = WebSearchProvider.AUTO,
@@ -249,26 +249,17 @@ enum class AppScreen(val title: String) {
 
 object DefaultCatalog {
     val models: List<ModelSpec> = listOf(
-        // OpenRouter — Aralık 2026 Amiral Gemisi, Dengeli, F/P ve Ücretsiz
-        ModelSpec("anthropic/claude-opus-5.6", "Claude Opus 5.6", ProviderId.OPENROUTER, true, true, badge = "Amiral", contextWindow = 200_000),
-        ModelSpec("anthropic/claude-sonnet-5.6", "Claude Sonnet 5.6", ProviderId.OPENROUTER, true, true, badge = "Dengeli", contextWindow = 200_000),
-        ModelSpec("anthropic/claude-haiku-5.5", "Claude Haiku 5.5", ProviderId.OPENROUTER, true, true, badge = "Hızlı F/P", contextWindow = 200_000),
-        ModelSpec("google/gemini-4-neon", "Gemini 4 Neon", ProviderId.OPENROUTER, true, true, badge = "Amiral", contextWindow = 1_000_000),
-        ModelSpec("google/gemini-helium", "Gemini Helium", ProviderId.OPENROUTER, true, true, badge = "1M", contextWindow = 1_000_000),
-        ModelSpec("google/gemini-3.8-flash", "Gemini 3.8 Flash", ProviderId.OPENROUTER, true, true, badge = "F/P", contextWindow = 1_000_000),
-        ModelSpec("openai/gpt-6.3-astra", "GPT-6.3 Astra", ProviderId.OPENROUTER, true, true, badge = "Amiral", contextWindow = 256_000),
-        ModelSpec("openai/gpt-6.2-sol", "GPT-6.2 Sol", ProviderId.OPENROUTER, true, true, badge = "Kod", contextWindow = 256_000),
-        ModelSpec("openai/gpt-6.1-terra", "GPT-6.1 Terra", ProviderId.OPENROUTER, true, true, badge = "F/P", contextWindow = 128_000),
-        ModelSpec("deepseek/deepseek-v4.1-flash", "DeepSeek V4.1 Flash", ProviderId.OPENROUTER, true, true, badge = "En İyi F/P", contextWindow = 128_000),
-        ModelSpec("x-ai/grok-4.7", "Grok 4.7", ProviderId.OPENROUTER, true, true, badge = "Amiral", contextWindow = 256_000),
-        ModelSpec("mistralai/mistral-5-flash", "Mistral 5 Flash", ProviderId.OPENROUTER, true, true, badge = "F/P", contextWindow = 128_000),
+        // OpenRouter — Yalnızca doğrudan sağlayıcısı olmayan, açık ağırlıklı ve ücretsiz modeller
         ModelSpec("moonshotai/kimi-k3.2-flash", "Kimi K3.2 Flash", ProviderId.OPENROUTER, true, true, badge = "1M", contextWindow = 1_000_000),
         ModelSpec("z-ai/glm-5.4", "GLM 5.4", ProviderId.OPENROUTER, true, true, badge = "F/P", contextWindow = 128_000),
         ModelSpec("qwen/qwen4-max", "Qwen4 Max", ProviderId.OPENROUTER, true, true, badge = "Amiral", contextWindow = 256_000),
         ModelSpec("minimax/minimax-m4", "MiniMax M4", ProviderId.OPENROUTER, true, true, badge = "1M", contextWindow = 1_000_000),
-        ModelSpec("openai/gpt-oss-120b", "GPT-OSS 120B", ProviderId.OPENROUTER, true, false, badge = "Çok Hızlı", contextWindow = 128_000),
+        ModelSpec("meta-llama/llama-4-maverick", "Llama 4 Maverick", ProviderId.OPENROUTER, true, true, badge = "Açık", contextWindow = 1_000_000),
         ModelSpec("nvidia/nemotron-3.5-super-vl:free", "Nemotron 3.5 Super VL", ProviderId.OPENROUTER, true, true, badge = "Ücretsiz", contextWindow = 128_000),
         ModelSpec("z-ai/glm-5.3:free", "GLM 5.3", ProviderId.OPENROUTER, true, false, badge = "Ücretsiz", contextWindow = 128_000),
+        ModelSpec("qwen/qwen3-coder:free", "Qwen3 Coder", ProviderId.OPENROUTER, true, false, badge = "Ücretsiz", contextWindow = 256_000),
+        ModelSpec("meta-llama/llama-4-scout:free", "Llama 4 Scout", ProviderId.OPENROUTER, true, true, badge = "Ücretsiz", contextWindow = 512_000),
+        ModelSpec("stepfun/step-3.5-flash:free", "Step 3.5 Flash", ProviderId.OPENROUTER, true, false, badge = "Ücretsiz", contextWindow = 128_000),
 
         // Google Gemini (Direct)
         ModelSpec("gemini-4-neon", "Gemini 4 Neon", ProviderId.GEMINI, true, true, badge = "Amiral", contextWindow = 1_000_000),
@@ -286,7 +277,7 @@ object DefaultCatalog {
         // OpenAI (Direct)
         ModelSpec("gpt-6.3-astra", "GPT-6.3 Astra", ProviderId.OPENAI, true, true, badge = "Amiral", contextWindow = 256_000),
         ModelSpec("gpt-6.2-sol", "GPT-6.2 Sol", ProviderId.OPENAI, true, true, badge = "Kod", contextWindow = 256_000),
-        ModelSpec("gpt-6.1-terra", "GPT-6.1 Terra", ProviderId.OPENAI, true, true, badge = "F/P", contextWindow = 128_000),
+        ModelSpec("gpt-6.1-terra", "GPT-6.1 Terra", ProviderId.OPENAI, true, true, badge = "F/P", contextWindow = 256_000),
 
         // DeepSeek (Direct)
         ModelSpec("deepseek-flash", "DeepSeek V4.1 Flash", ProviderId.DEEPSEEK, true, true, badge = "En İyi F/P", contextWindow = 128_000),
@@ -296,7 +287,7 @@ object DefaultCatalog {
         ModelSpec("grok-4.7", "Grok 4.7", ProviderId.XAI, true, true, badge = "Amiral", contextWindow = 256_000),
 
         // Groq / Mistral / Ollama
-        ModelSpec("openai/gpt-oss-120b", "GPT-OSS 120B (Groq)", ProviderId.GROQ, true, false, badge = "Hızlı", contextWindow = 128_000),
+        ModelSpec("openai/gpt-oss-120b", "GPT-OSS 120B (Groq)", ProviderId.GROQ, true, false, badge = "Hızlı", contextWindow = 131_072),
         ModelSpec("mistral-5-flash", "Mistral 5 Flash", ProviderId.MISTRAL, true, true, badge = "F/P", contextWindow = 128_000),
         ModelSpec("qwen3.8:27b", "Qwen 3.8 27B (Yerel)", ProviderId.OLLAMA, true, false, badge = "Yerel", contextWindow = 64_000)
     )

@@ -18,6 +18,9 @@ class KeystoreVault(context: Context) : SecretStore {
     override fun readApiKeyStatus(provider: ProviderId): SecretReadStatus = readSecretStatus(keyPref(provider))
     fun hasApiKey(provider: ProviderId): Boolean = readApiKeyStatus(provider) is SecretReadStatus.Ok
 
+    fun hasCustomBaseUrl(provider: ProviderId): Boolean =
+        !prefs.getString(urlPref(provider), null).isNullOrBlank()
+
     fun hasAnyApiKey(): Boolean =
         ProviderId.entries.any { it.requiresApiKey && hasApiKey(it) } ||
             getBaseUrl(ProviderId.OLLAMA).isNotBlank()
@@ -59,9 +62,9 @@ class KeystoreVault(context: Context) : SecretStore {
         val clean = baseUrl.trim().trimEnd('/')
         if (clean.isEmpty()) {
             prefs.edit().remove(urlPref(provider)).apply()
-        } else {
-            prefs.edit().putString(urlPref(provider), clean).apply()
+            return
         }
+        prefs.edit().putString(urlPref(provider), clean).apply()
     }
 
     override fun getBaseUrl(provider: ProviderId): String {
@@ -121,11 +124,9 @@ class KeystoreVault(context: Context) : SecretStore {
         val cipher = Cipher.getInstance(TRANSFORMATION)
         cipher.init(Cipher.ENCRYPT_MODE, getOrCreateKey())
         val iv = Base64.encodeToString(cipher.iv, Base64.NO_WRAP)
-        val body = Base64.encodeToString(
-            cipher.doFinal(plainText.toByteArray(Charsets.UTF_8)),
-            Base64.NO_WRAP
-        )
-        return "$iv:$body"
+        val bytes = cipher.doFinal(plainText.toByteArray(Charsets.UTF_8))
+        val payload = Base64.encodeToString(bytes, Base64.NO_WRAP)
+        return "$iv:$payload"
     }
 
     private fun decrypt(payload: String): String {

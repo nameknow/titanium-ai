@@ -12,6 +12,7 @@ import com.titaniumai.app.ai.ToolExecutionResult
 import com.titaniumai.app.ai.WebHttpResponse
 import com.titaniumai.app.ai.WebSearcher
 import com.titaniumai.app.data.DefaultCatalog
+import com.titaniumai.app.data.ModelSpec
 import com.titaniumai.app.data.ProviderId
 import com.titaniumai.app.data.SecretStore
 import com.titaniumai.app.data.WebSearchProvider
@@ -33,18 +34,15 @@ class TokenUsageAndModelKeyTest {
     fun agentTurnMergesWithinStepAndSumsAcrossStepsWithPlus() = runTest {
         val turn = AgentTurn(maxSteps = 4, baseUsage = TokenUsage(50, 20))
         turn.beginStep()
-        // In-stream updates merge without double counting
         assertEquals(TokenUsage(150, 30), turn.onStreamUsage(TokenUsage(100, 10)))
         assertEquals(TokenUsage(150, 45), turn.onStreamUsage(TokenUsage(100, 25)))
         assertEquals(TokenUsage(150, 50), turn.commitStepUsage(TokenUsage(100, 30)))
 
-        // Next step adds to completed total using plus
         turn.beginStep()
         assertEquals(TokenUsage(330, 65), turn.onStreamUsage(TokenUsage(180, 15)))
         assertEquals(TokenUsage(330, 95), turn.commitStepUsage(TokenUsage(180, 45)))
         assertEquals(TokenUsage(330, 95), turn.totalUsage)
 
-        // End-to-end inside AgentLoop sums both steps
         val dummyTool = object : AppTool {
             override val definition = ToolDefinition("ping", "Ping", """{"type":"object"}""")
             override suspend fun execute(args: JsonObject) = ToolExecutionResult("pong", "ok")
@@ -69,14 +67,17 @@ class TokenUsageAndModelKeyTest {
 
     @Test
     fun compositeUniqueKeyDisambiguatesSameModelIdAcrossProviders() {
-        val openRouterGptOss = DefaultCatalog.resolveModel(DefaultCatalog.models, "OPENROUTER:openai/gpt-oss-120b")
-        val groqGptOss = DefaultCatalog.resolveModel(DefaultCatalog.models, "GROQ:openai/gpt-oss-120b")
+        val sharedIdCatalog = listOf(
+            ModelSpec("openai/gpt-oss-120b", "GPT-OSS 120B", ProviderId.OPENROUTER, true, false),
+            ModelSpec("openai/gpt-oss-120b", "GPT-OSS 120B (Groq)", ProviderId.GROQ, true, false)
+        )
+        val openRouterGptOss = DefaultCatalog.resolveModel(sharedIdCatalog, "OPENROUTER:openai/gpt-oss-120b")
+        val groqGptOss = DefaultCatalog.resolveModel(sharedIdCatalog, "GROQ:openai/gpt-oss-120b")
         assertEquals(ProviderId.OPENROUTER, openRouterGptOss.provider)
         assertEquals(ProviderId.GROQ, groqGptOss.provider)
         assertEquals("OPENROUTER:openai/gpt-oss-120b", openRouterGptOss.uniqueKey)
         assertEquals("GROQ:openai/gpt-oss-120b", groqGptOss.uniqueKey)
 
-        // Legacy bare model id still resolves for backward compatibility
         val legacyGemini = DefaultCatalog.resolveModel(DefaultCatalog.models, "gemini-3.8-flash")
         assertEquals(ProviderId.GEMINI, legacyGemini.provider)
     }
@@ -118,26 +119,22 @@ class TokenUsageAndModelKeyTest {
             }
         )
 
-        // AUTO prefers Tavily when both keys are configured
         val autoRes = searcher.search("kotlin", WebSearchProvider.AUTO)
         assertEquals(WebSearchProvider.TAVILY, autoRes.providerUsed)
         assertEquals("Bearer tavily-token", capturedHeaders.last()["Authorization"])
         assertEquals("Tavily Hit", autoRes.hits.single().title)
 
-        // Explicit BRAVE uses X-Subscription-Token
         val braveRes = searcher.search("kotlin", WebSearchProvider.BRAVE)
         assertEquals(WebSearchProvider.BRAVE, braveRes.providerUsed)
         assertEquals("brave-token", capturedHeaders.last()["X-Subscription-Token"])
         assertEquals("Brave Hit", braveRes.hits.single().title)
 
-        // Blocked DuckDuckGo HTML returns explicit error with isError = true
         secrets.braveKey = ""
         secrets.tavilyKey = ""
         val blockedToolRes = searcher.asAppTool(WebSearchProvider.AUTO).execute(buildJsonObject { put("query", "test") })
         assertTrue(blockedToolRes.isError)
         assertTrue(blockedToolRes.content.contains("başarısız"))
 
-        // Network failure returns explicit isError = true instead of "sonuç bulunamadı"
         val failingSearcher = WebSearcher(httpRequester = { _, _, _, _ -> throw IOException("Bağlantı koptu") })
         val netRes = failingSearcher.search("android", WebSearchProvider.DUCKDUCKGO)
         assertNotNull(netRes.errorMessage)
