@@ -10,20 +10,17 @@ object DynamicTurnContextBuilder {
     fun build(
         detectedRepo: Pair<String, String>?,
         resolvedSkills: ResolvedSkills,
-        hasWebTool: Boolean,
+        @Suppress("UNUSED_PARAMETER") hasWebTool: Boolean = false,
         preloadedMcpNames: List<String> = emptyList()
     ): String = buildList {
         if (resolvedSkills.dynamicContextBlock.isNotBlank()) {
             add(resolvedSkills.dynamicContextBlock.trim())
         }
-        if (hasWebTool) {
-            add("Web Araması Notu: Güncel bilgi gerektiğinde web_search aracını çağır ve yanıtında yararlandığın her kaynağa tıklanabilir Markdown bağlantısı ([Kaynak Başlığı](https://...)) ile atıf yap.")
-        }
         if (detectedRepo != null) {
-            add("GitHub İnceleme Notu: Kullanıcı ${detectedRepo.first}/${detectedRepo.second} deposunu paylaştı. Önce github_repo_tree ile dosya ağacını gör, ardından önemli kaynak dosyalarını github_read_file ile okuyarak somut dosya adlarıyla analiz yap.")
+            add("GitHub: ${detectedRepo.first}/${detectedRepo.second}. Önce github_repo_tree, sonra github_read_file (gerekirse start_line/end_line) kullan.")
         }
         if (preloadedMcpNames.isNotEmpty()) {
-            add("Bu Tur İçin Hazır MCP Sunucuları: ${preloadedMcpNames.joinToString(", ")}.")
+            add("Hazır MCP: ${preloadedMcpNames.joinToString(", ")}.")
         }
     }.joinToString("\n\n")
 }

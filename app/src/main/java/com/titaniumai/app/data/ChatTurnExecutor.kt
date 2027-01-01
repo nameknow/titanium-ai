@@ -64,6 +64,9 @@ internal class ChatTurnExecutor(
         try {
             val latestUserText = historyForModel.lastOrNull { it.role == MessageRole.USER }?.content.orEmpty()
             val parsedSlash = SlashCommandParser.parseInlineCommands(latestUserText, activeMcpServers, activeSkills)
+            val modelHistory = if (parsedSlash.cleanedPrompt != latestUserText && historyForModel.lastOrNull()?.role == MessageRole.USER) {
+                historyForModel.dropLast(1) + historyForModel.last().copy(content = parsedSlash.cleanedPrompt)
+            } else historyForModel
             val resolvedMcpIds = (explicitMcpIds + parsedSlash.matchedMcpIds).distinct()
             val resolvedSkillIds = (explicitSkillIds + parsedSlash.matchedSkillIds).distinct()
             val resolvedSkills = SkillResolver.resolveForTurn(parsedSlash.cleanedPrompt, activeSkills, resolvedSkillIds)
@@ -141,7 +144,7 @@ internal class ChatTurnExecutor(
                     }
                     val recCtx = listOf(dynamicCtx, recNote).filter { it.isNotBlank() }.joinToString("\n\n")
                     val plan = ContextWindowManager.fitToWindow(
-                        historyForModel, rawSystem, model.contextWindow, hydratedMap,
+                        modelHistory, rawSystem, model.contextWindow, hydratedMap,
                         emptyList(), toolTurns, extraContextTokens = ContextWindowManager.estimateTokens(recCtx)
                     )
                     aiClient.streamReply(
@@ -154,7 +157,7 @@ internal class ChatTurnExecutor(
                 },
                 runStep = { stepTools, toolTurns, stepChunk ->
                     val plan = ContextWindowManager.fitToWindow(
-                        historyForModel, rawSystem, model.contextWindow, hydratedMap,
+                        modelHistory, rawSystem, model.contextWindow, hydratedMap,
                         stepTools, toolTurns, extraContextTokens = dynamicTokens
                     )
                     if (plan.wasTrimmed && (!current.contextOptimized || plan.droppedMessageCount > current.contextDroppedCount)) {

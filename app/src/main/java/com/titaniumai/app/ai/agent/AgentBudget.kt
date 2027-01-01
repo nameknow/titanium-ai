@@ -7,10 +7,19 @@ data class AgentBudgetConfig(
     val maxTotalToolCalls: Int = 10,
     val maxCallsPerServer: Int = 4,
     val maxConsecutiveErrorsPerTool: Int = 2,
-    val maxSingleOutputChars: Int = 16_000,
-    val maxTotalOutputChars: Int = 48_000,
-    val maxParallelReadOnly: Int = 3
-)
+    val maxSingleOutputChars: Int = DEFAULT_MAX_SINGLE_OUTPUT_CHARS,
+    val maxTotalOutputChars: Int = DEFAULT_MAX_TOTAL_OUTPUT_CHARS,
+    val maxParallelReadOnly: Int = 3,
+    val maxWebResults: Int = DEFAULT_MAX_WEB_RESULTS,
+    val maxWebSnippetChars: Int = DEFAULT_MAX_WEB_SNIPPET_CHARS
+) {
+    companion object {
+        const val DEFAULT_MAX_SINGLE_OUTPUT_CHARS = 6_000
+        const val DEFAULT_MAX_TOTAL_OUTPUT_CHARS = 18_000
+        const val DEFAULT_MAX_WEB_RESULTS = 4
+        const val DEFAULT_MAX_WEB_SNIPPET_CHARS = 180
+    }
+}
 
 /**
  * Thread-safe per-turn guard enforcing total tool call limits, per-server call

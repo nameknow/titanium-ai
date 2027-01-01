@@ -14,6 +14,16 @@ data class ResolvedSkills(
  */
 object SkillResolver {
     private const val MAX_AUTO_SKILLS = 2
+    const val MAX_SKILL_INSTRUCTION_CHARS = 800
+
+    fun clipInstruction(raw: String): String {
+        val clean = raw.trim()
+        return if (clean.length > MAX_SKILL_INSTRUCTION_CHARS) {
+            clean.take(MAX_SKILL_INSTRUCTION_CHARS - 3).trimEnd() + "..."
+        } else {
+            clean
+        }
+    }
 
     fun resolveForTurn(
         prompt: String,
@@ -42,7 +52,7 @@ object SkillResolver {
         val block = buildString {
             append("[Bu Tur İçin Etkin Beceri Talimatı]")
             combined.forEach { skill ->
-                append("\n- ").append(skill.name).append(": ").append(skill.instruction.trim())
+                append("\n- ").append(skill.name).append(": ").append(clipInstruction(skill.instruction))
             }
         }
         return ResolvedSkills(selectedSkills = combined, dynamicContextBlock = block)

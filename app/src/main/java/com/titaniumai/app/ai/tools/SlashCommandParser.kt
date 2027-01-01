@@ -16,6 +16,8 @@ data class ParsedSlashCommands(
 )
 
 object SlashCommandParser {
+    const val SLASH_ONLY_FALLBACK_PROMPT =
+        "Seçilen yeteneği kullanarak nasıl yardımcı olabileceğini sor veya beklenen işlemi açıkla."
     private val URL_REGEX = Regex("""https?://\S+""", RegexOption.IGNORE_CASE)
     private val SLASH_TOKEN_REGEX = Regex("""(^|\s)/([a-zA-Z0-9çğıİöşüÇĞİÖŞÜ_-]{1,40})(?=\s|$)""")
 
@@ -112,7 +114,7 @@ object SlashCommandParser {
         return ParsedSlashCommands(
             matchedMcpIds = matchedMcps.toList(),
             matchedSkillIds = matchedSkills.toList(),
-            cleanedPrompt = cleaned.ifBlank { prompt }
+            cleanedPrompt = cleaned.ifBlank { SLASH_ONLY_FALLBACK_PROMPT }
         )
     }
 }

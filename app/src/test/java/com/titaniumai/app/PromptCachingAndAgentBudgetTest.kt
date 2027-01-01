@@ -32,6 +32,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.JsonObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -50,12 +51,14 @@ class PromptCachingAndAgentBudgetTest {
         val staticTurn1 = StaticPromptBuilder.build("Sen Titanium AI'sın.", mcps)
         val staticTurn2 = StaticPromptBuilder.build("Sen Titanium AI'sın.", mcps)
         assertEquals(staticTurn1, staticTurn2)
+        assertTrue(staticTurn1.contains("activate_capability"))
+        assertFalse(staticTurn1.contains("Etkin MCP Bağlantıları"))
 
         val dynTurn1 = DynamicTurnContextBuilder.build(null, ResolvedSkills(emptyList(), ""), hasWebTool = false)
         val dynTurn2 = DynamicTurnContextBuilder.build("owner" to "repo", ResolvedSkills(emptyList(), ""), hasWebTool = true)
         assertEquals("", dynTurn1)
         assertTrue(dynTurn2.contains("owner/repo"))
-        assertTrue(dynTurn2.contains("web_search"))
+        assertFalse(dynTurn2.contains("Web Araması Notu"))
 
         val history1 = listOf(userMsg("u1", "Merhaba"))
         val history2 = listOf(

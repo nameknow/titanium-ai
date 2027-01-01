@@ -5,6 +5,7 @@ import com.titaniumai.app.ai.JsonSafe.asObj
 import com.titaniumai.app.ai.JsonSafe.bool
 import com.titaniumai.app.ai.JsonSafe.obj
 import com.titaniumai.app.ai.JsonSafe.str
+import com.titaniumai.app.ai.agent.AgentBudgetConfig
 import com.titaniumai.app.ai.trace.TraceStepType
 import com.titaniumai.app.data.McpServerConfig
 import com.titaniumai.app.data.McpTrustMode
@@ -201,7 +202,8 @@ class McpJsonRpcClient(
             val p = partEl.asObj() ?: return@mapNotNull null
             p.str("text") ?: p.str("data")
         }.orEmpty()
-        val combined = textParts.joinToString("\n").ifBlank { resultObj?.toString().orEmpty() }.take(16_000)
+        val combined = textParts.joinToString("\n").ifBlank { resultObj?.toString().orEmpty() }
+            .take(AgentBudgetConfig.DEFAULT_MAX_SINGLE_OUTPUT_CHARS)
         return ToolExecutionResult(
             content = combined.ifBlank { "(Boş yanıt)" },
             summary = if (isErr) "$serverName · $remoteToolName hata döndürdü" else "$serverName · $remoteToolName tamamlandı",

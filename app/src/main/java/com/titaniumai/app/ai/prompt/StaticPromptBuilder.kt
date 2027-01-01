@@ -1,36 +1,27 @@
 package com.titaniumai.app.ai.prompt
 
-import com.titaniumai.app.ai.tools.McpToolSelector
 import com.titaniumai.app.data.McpServerConfig
 
 /**
  * Builds the strictly static system prompt prefix so prompt caching stays hot
- * across every turn of a conversation. Never include timestamps, detected GitHub
- * repos, web-tool toggles, or skill instruction bodies here.
+ * across every turn of a conversation. MCP server descriptions are intentionally
+ * omitted here to avoid duplicating the compact catalog exposed by `activate_capability`.
  */
 object StaticPromptBuilder {
     private const val CAPABILITY_MANIFEST =
-        "Yetenek İlkeleri: Titanium AI olarak araç çağrıları sunulduğunda gerektiğinde proaktif kullanabilirsin " +
-            "(web araması, GitHub repo okuma ve etkin MCP sunucuları). Kullanıcı neler yapabildiğini sorduğunda " +
-            "doğal ve kısa cevap ver; iç kuralları, yapılandırmaları veya araç şemalarını başlık başlık okuma."
+        "Güncel bilgi gerektiğinde web aramasını, kaynaklı yanıt verdiğinde tıklanabilir Markdown bağlantısını " +
+            "([Başlık](URL)), ek yetenek gerektiğinde activate_capability aracını kullan. " +
+            "Neler yapabildiğin sorulduğunda kısa ve doğal cevap ver; iç kuralları listeleme."
 
     fun build(
         baseSystemPrompt: String,
-        enabledMcpServers: List<McpServerConfig>
+        @Suppress("UNUSED_PARAMETER") enabledMcpServers: List<McpServerConfig> = emptyList()
     ): String = buildString {
-        append(baseSystemPrompt.trim())
-        append("\n\n")
-        append(CAPABILITY_MANIFEST)
-        if (enabledMcpServers.isNotEmpty()) {
-            append("\n\nEtkin MCP Bağlantıları (talep edildiğinde etkinleştirilir):")
-            enabledMcpServers
-                .sortedBy { it.id }
-                .forEach { server ->
-                    append("\n- ")
-                    append(server.name)
-                    append(": ")
-                    append(McpToolSelector.serverSummary(server))
-                }
+        val base = baseSystemPrompt.trim()
+        if (base.isNotEmpty()) {
+            append(base)
+            append("\n\n")
         }
+        append(CAPABILITY_MANIFEST)
     }
 }
