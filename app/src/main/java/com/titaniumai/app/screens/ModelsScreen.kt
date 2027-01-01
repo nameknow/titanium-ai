@@ -178,7 +178,7 @@ fun ModelsScreen(
                         }
                         if (model.isCustom) {
                             IconButton(
-                                onClick = { controller.removeCustomModel(model.uniqueKey) },
+                                onClick = { controller.deleteCustomModel(model.provider, model.id) },
                                 modifier = Modifier.size(48.dp)
                             ) {
                                 Icon(
