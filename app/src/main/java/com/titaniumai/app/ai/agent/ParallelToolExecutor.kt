@@ -290,6 +290,7 @@ object ParallelToolExecutor {
         TraceStepType.GITHUB -> "GitHub"
         TraceStepType.MCP -> "MCP"
         TraceStepType.CAPABILITY -> "Yetenek"
+        TraceStepType.COUNCIL -> "Konsey"
         TraceStepType.TOOL -> toolName
     }
 

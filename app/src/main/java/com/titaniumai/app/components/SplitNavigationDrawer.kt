@@ -155,11 +155,13 @@ fun SplitNavigationDrawer(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .weight(0.44f)
+                    .weight(0.48f)
+                    .verticalScroll(rememberScrollState())
                     .padding(horizontal = 12.dp, vertical = 2.dp),
                 verticalArrangement = Arrangement.spacedBy(2.dp)
             ) {
                 DrawerPageItem("Modeller", Icons.Outlined.Layers, currentScreen == AppScreen.MODELS) { onSelectScreen(AppScreen.MODELS) }
+                DrawerPageItem("Modeller Konseyi", Icons.Outlined.Hub, currentScreen == AppScreen.COUNCIL) { onSelectScreen(AppScreen.COUNCIL) }
                 DrawerPageItem("API", Icons.Outlined.Key, currentScreen == AppScreen.API) { onSelectScreen(AppScreen.API) }
                 DrawerPageItem("MCP & Skills", Icons.Outlined.Extension, currentScreen == AppScreen.MCP_SKILLS) { onSelectScreen(AppScreen.MCP_SKILLS) }
                 DrawerPageItem("Docs", Icons.AutoMirrored.Outlined.MenuBook, currentScreen == AppScreen.DOCS) { onSelectScreen(AppScreen.DOCS) }
@@ -171,7 +173,7 @@ fun SplitNavigationDrawer(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .weight(0.56f)
+                    .weight(0.52f)
                     .padding(horizontal = 12.dp, vertical = 10.dp)
             ) {
                 Row(

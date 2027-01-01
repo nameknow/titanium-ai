@@ -102,6 +102,37 @@ internal object ChatDatabaseMappers {
         put("reasoning_mode", model.reasoningMode.name)
     }
 
+    internal fun councilFromCursor(c: Cursor): AgentCouncil {
+        val strat = runCatching { CouncilStrategy.valueOf(c.getString(2)) }.getOrDefault(CouncilStrategy.SMART_ROUTE)
+        return AgentCouncil(
+            id = c.getString(0),
+            name = c.getString(1),
+            strategy = strat,
+            routerModelKey = c.getString(3),
+            researcherModelKey = c.getString(4),
+            specialistModelKey = c.getString(5),
+            synthesizerModelKey = c.getString(6),
+            criticModelKey = c.getString(7).orEmpty(),
+            criticEnabled = c.getInt(8) == 1,
+            createdAt = c.getLong(9),
+            updatedAt = c.getLong(10)
+        )
+    }
+
+    internal fun councilToValues(council: AgentCouncil): ContentValues = ContentValues().apply {
+        put("id", council.id)
+        put("name", council.name)
+        put("strategy", council.strategy.name)
+        put("router_model_key", council.routerModelKey)
+        put("researcher_model_key", council.researcherModelKey)
+        put("specialist_model_key", council.specialistModelKey)
+        put("synthesizer_model_key", council.synthesizerModelKey)
+        put("critic_model_key", council.criticModelKey)
+        put("critic_enabled", if (council.criticEnabled) 1 else 0)
+        put("created_at", council.createdAt)
+        put("updated_at", council.updatedAt)
+    }
+
     private fun encodeStoredAttachments(list: List<StoredAttachment>): String =
         if (list.isEmpty()) "" else runCatching { JsonSafe.json.encodeToString(list) }.getOrDefault("")
 

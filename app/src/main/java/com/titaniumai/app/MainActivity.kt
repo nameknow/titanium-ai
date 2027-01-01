@@ -174,6 +174,7 @@ private fun TitaniumApp(container: AppContainer) {
                                 settingsStore = container.settingsStore,
                                 onOpenDrawer = openDrawer
                             )
+                            AppScreen.COUNCIL -> Unit
                             AppScreen.API -> ApiScreen(
                                 vault = container.vault,
                                 onOpenDrawer = openDrawer

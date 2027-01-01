@@ -35,6 +35,9 @@ interface ChatStore {
     fun listCustomModels(): List<ModelSpec>
     fun upsertCustomModel(model: ModelSpec)
     fun deleteCustomModel(provider: ProviderId, modelId: String)
+    fun listCouncils(): List<AgentCouncil> = emptyList()
+    fun upsertCouncil(council: AgentCouncil) = Unit
+    fun deleteCouncil(id: String) = Unit
 }
 
 interface SecretStore {

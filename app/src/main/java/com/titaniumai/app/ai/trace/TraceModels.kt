@@ -39,6 +39,7 @@ enum class TraceStepType {
     GITHUB,
     MCP,
     CAPABILITY,
+    COUNCIL,
     TOOL
 }
 
