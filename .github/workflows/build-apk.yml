@@ -119,13 +119,21 @@ jobs:
           if [ ! -s "$JAR" ]; then
             curl --fail --location --max-time 90 --retry 2 --retry-delay 5 --retry-max-time 30 \
               --output "$JAR" \
+              "https://maven-central.storage-download.googleapis.com/maven2/org/robolectric/android-all-instrumented/14-robolectric-10818077-i7/android-all-instrumented-14-robolectric-10818077-i7.jar" \
+              || rm -f "$JAR"
+          fi
+          if [ ! -s "$JAR" ]; then
+            curl --fail --location --max-time 90 --retry 2 --retry-delay 5 --retry-max-time 30 \
+              --output "$JAR" \
               "https://repo1.maven.org/maven2/org/robolectric/android-all-instrumented/14-robolectric-10818077-i7/android-all-instrumented-14-robolectric-10818077-i7.jar" \
               || rm -f "$JAR"
           fi
           if [ -s "$JAR" ]; then
-            gradle testDebugUnitTest --no-daemon -Drobolectric.dependency.dir="$GITHUB_WORKSPACE/.robolectric"
+            gradle testDebugUnitTest --no-daemon \
+              -Drobolectric.offline=true \
+              -Drobolectric.dependency.dir="$GITHUB_WORKSPACE/.robolectric"
           else
-            echo "Robolectric jar pre-download skipped (e.g. HTTP 429); falling back to Gradle resolution."
+            echo "Robolectric jar pre-download skipped; falling back to Gradle resolution."
             gradle testDebugUnitTest --no-daemon
           fi
 
