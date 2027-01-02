@@ -36,7 +36,7 @@ object ReasoningRequestMapper {
             ProviderId.DEEPSEEK -> mapDeepSeek(caps, requestedEffort)
             ProviderId.OLLAMA -> mapOllama(lowerId, requestedEffort, effective)
             ProviderId.GROQ -> mapGroq(caps, requestedEffort, effective)
-            ProviderId.TOGETHER, ProviderId.FIREWORKS, ProviderId.CUSTOM ->
+            ProviderId.KIMI, ProviderId.NVIDIA, ProviderId.QWEN, ProviderId.ZAI, ProviderId.MINIMAX, ProviderId.TOGETHER, ProviderId.FIREWORKS, ProviderId.CUSTOM ->
                 mapOpenSourceCompat(lowerId, requestedEffort, effective)
             ProviderId.XAI, ProviderId.MISTRAL, ProviderId.PERPLEXITY ->
                 if (requestedEffort == ReasoningEffort.OFF || effective == ReasoningEffort.OFF) emptyMap()

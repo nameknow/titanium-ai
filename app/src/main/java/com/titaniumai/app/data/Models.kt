@@ -26,11 +26,6 @@ enum class ModelCategory(val label: String) {
     AUDIO("Ses")
 }
 
-enum class ThinkingStyle(val label: String) {
-    BALANCED("Dengeli"),
-    INVENTION("Keşif")
-}
-
 enum class ApiFormat {
     OPENAI_COMPAT,
     GEMINI,
@@ -68,6 +63,12 @@ enum class ProviderId(
         format = ApiFormat.OPENAI_COMPAT,
         keyHint = "sk-..."
     ),
+    KIMI(
+        displayName = "Kimi (Moonshot)",
+        defaultBaseUrl = "https://api.moonshot.ai/v1",
+        format = ApiFormat.OPENAI_COMPAT,
+        keyHint = "sk-..."
+    ),
     DEEPSEEK(
         displayName = "DeepSeek",
         defaultBaseUrl = "https://api.deepseek.com",
@@ -91,6 +92,30 @@ enum class ProviderId(
         defaultBaseUrl = "https://api.mistral.ai/v1",
         format = ApiFormat.OPENAI_COMPAT,
         keyHint = "Mistral API anahtarı"
+    ),
+    NVIDIA(
+        displayName = "NVIDIA NIM",
+        defaultBaseUrl = "https://integrate.api.nvidia.com/v1",
+        format = ApiFormat.OPENAI_COMPAT,
+        keyHint = "nvapi-..."
+    ),
+    QWEN(
+        displayName = "Qwen (Alibaba)",
+        defaultBaseUrl = "https://dashscope-intl.aliyuncs.com/compatible-mode/v1",
+        format = ApiFormat.OPENAI_COMPAT,
+        keyHint = "sk-..."
+    ),
+    ZAI(
+        displayName = "Z.AI (GLM)",
+        defaultBaseUrl = "https://api.z.ai/api/paas/v4",
+        format = ApiFormat.OPENAI_COMPAT,
+        keyHint = "Z.AI API anahtarı"
+    ),
+    MINIMAX(
+        displayName = "MiniMax",
+        defaultBaseUrl = "https://api.minimax.io/v1",
+        format = ApiFormat.OPENAI_COMPAT,
+        keyHint = "MiniMax API anahtarı"
     ),
     PERPLEXITY(
         displayName = "Perplexity",
@@ -280,9 +305,8 @@ data class AppSettings(
     val activeModelId: String = "ANTHROPIC:claude-sonnet-5-6",
     val defaultImageModelId: String = "HUGGINGFACE:black-forest-labs/FLUX.1-schnell",
     val reasoningEffort: ReasoningEffort = ReasoningEffort.OFF,
-    val thinkingStyle: ThinkingStyle = ThinkingStyle.BALANCED,
     val webSearchEnabled: Boolean = false,
-    val webSearchMode: WebSearchMode = if (webSearchEnabled) WebSearchMode.FAST else WebSearchMode.OFF,
+    val webSearchMode: WebSearchMode = if (webSearchEnabled) WebSearchMode.DEEP else WebSearchMode.OFF,
     val webSearchProvider: WebSearchProvider = WebSearchProvider.AUTO,
     val historyImageLimit: HistoryImageLimit = HistoryImageLimit.LAST_2,
     val mcpSkillsEnabled: Boolean = true,
@@ -292,7 +316,7 @@ data class AppSettings(
     val effectiveWebSearchMode: WebSearchMode
         get() = when {
             webSearchMode != WebSearchMode.OFF -> webSearchMode
-            webSearchEnabled -> WebSearchMode.FAST
+            webSearchEnabled -> WebSearchMode.DEEP
             else -> WebSearchMode.OFF
         }
 

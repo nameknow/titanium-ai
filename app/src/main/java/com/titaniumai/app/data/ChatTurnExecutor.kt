@@ -143,7 +143,7 @@ internal class ChatTurnExecutor(
             )
             val hydratedMap = withContext(ioDispatcher) { AttachmentProcessor.hydrateHistoryAttachments(request.historyForModel, request.preloadedAttachments, settings.historyImageLimit) }
             val rawSystem = StaticPromptBuilder.build(settings.systemPrompt, request.activeMcpServers)
-            val baseDynamicCtx = DynamicTurnContextBuilder.build(request.detectedRepo, resolvedSkills, !request.isContinuation && settings.effectiveWebSearchMode != WebSearchMode.OFF, preloadedMcpNames, settings.thinkingStyle)
+            val baseDynamicCtx = DynamicTurnContextBuilder.build(request.detectedRepo, resolvedSkills, !request.isContinuation && settings.effectiveWebSearchMode != WebSearchMode.OFF, preloadedMcpNames)
             val dynamicCtx = listOf(baseDynamicCtx, fastEvidenceContext).filter { it.isNotBlank() }.joinToString("\n\n")
             val dynamicTokens = ContextWindowManager.estimateTokens(dynamicCtx)
             var lastFlushMs = 0L

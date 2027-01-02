@@ -27,10 +27,15 @@ fun resolveProviderBrand(provider: ProviderId): BrandKey = when (provider) {
     ProviderId.GEMINI -> BrandKey.GEMINI
     ProviderId.ANTHROPIC -> BrandKey.ANTHROPIC
     ProviderId.OPENAI -> BrandKey.OPENAI
+    ProviderId.KIMI -> BrandKey.KIMI
     ProviderId.DEEPSEEK -> BrandKey.DEEPSEEK
     ProviderId.XAI -> BrandKey.XAI
     ProviderId.GROQ -> BrandKey.GROQ
     ProviderId.MISTRAL -> BrandKey.MISTRAL
+    ProviderId.NVIDIA -> BrandKey.NVIDIA
+    ProviderId.QWEN -> BrandKey.QWEN
+    ProviderId.ZAI -> BrandKey.GLM
+    ProviderId.MINIMAX -> BrandKey.MINIMAX
     ProviderId.PERPLEXITY -> BrandKey.PERPLEXITY
     ProviderId.FIREWORKS -> BrandKey.FIREWORKS
     ProviderId.TOGETHER -> BrandKey.TOGETHER
