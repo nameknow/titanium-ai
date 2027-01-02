@@ -28,6 +28,11 @@ import com.titaniumai.app.components.ChatMessageList
 import com.titaniumai.app.components.ChatNoticeBanner
 import com.titaniumai.app.components.ChatTopHeaderBar
 import com.titaniumai.app.components.ComposerControlSheet
+import com.titaniumai.app.components.ComposerSheetStep
+import com.titaniumai.app.ai.capabilities.ReasoningMode
+import com.titaniumai.app.data.ModelCategory
+import com.titaniumai.app.data.ReasoningEffort
+import com.titaniumai.app.data.WebSearchMode
 import com.titaniumai.app.components.DraftAttachmentsStrip
 import com.titaniumai.app.components.SelectedSlashChipsStrip
 import com.titaniumai.app.components.SlashCommandBar
@@ -84,7 +89,7 @@ fun ChatScreen(
     val activeSlashToken = remember(inputText) { SlashCommandParser.findActiveSlashToken(inputText) }
 
     var showControlSheet by remember { mutableStateOf(false) }
-    var openSheetInModelPicker by remember { mutableStateOf(false) }
+    var openSheetStep by remember { mutableStateOf(ComposerSheetStep.MAIN) }
     var pendingPickerSessionId by remember { mutableStateOf<String?>(null) }
 
     val listState = rememberLazyListState()
@@ -188,7 +193,7 @@ fun ChatScreen(
             activeModel = activeModel,
             onOpenDrawer = onOpenDrawer,
             onOpenModelPicker = {
-                openSheetInModelPicker = true
+                openSheetStep = ComposerSheetStep.MODEL
                 showControlSheet = true
             },
             onNewChat = { controller.startNewChat() }
@@ -256,13 +261,21 @@ fun ChatScreen(
             )
         }
 
+        val supportsEffort = activeModel.category == ModelCategory.CHAT &&
+            activeModel.reasoningCapabilities.mode != ReasoningMode.NONE
+        val effectiveEffort = activeModel.reasoningCapabilities.resolveEffectiveEffort(settings.reasoningEffort)
+        val activeEffortLabel = if (supportsEffort && effectiveEffort != ReasoningEffort.OFF) {
+            effectiveEffort.label
+        } else {
+            null
+        }
         ChatComposerBar(
             inputText = inputText,
             onInputChange = { controller.updateDraftText(it) },
             canSend = inputText.isNotBlank() || attachments.isNotEmpty(),
             isGenerating = isGenerating,
             onOpenControls = {
-                openSheetInModelPicker = false
+                openSheetStep = ComposerSheetStep.MAIN
                 showControlSheet = true
             },
             onSendOrStop = {
@@ -276,6 +289,13 @@ fun ChatScreen(
                         controller.sendMessage(inputText, attachments, draft.selectedMcpIds, draft.selectedSkillIds)
                     }
                 }
+            },
+            webSearchActive = settings.effectiveWebSearchMode != WebSearchMode.OFF,
+            activeEffortLabel = activeEffortLabel,
+            onDisableWebSearch = { settingsStore.update { it.withWebSearchMode(WebSearchMode.OFF) } },
+            onOpenEffortPicker = {
+                openSheetStep = ComposerSheetStep.EFFORT
+                showControlSheet = true
             }
         )
     }
@@ -284,7 +304,7 @@ fun ChatScreen(
         ComposerControlSheet(
             settings = settings,
             models = allModels,
-            initialPickingModel = openSheetInModelPicker,
+            initialStep = openSheetStep,
             onDismiss = { showControlSheet = false },
             onPickImage = { pendingPickerSessionId = activeSessionId; imagePicker.launch("image/*") },
             onTakePhoto = { pendingPickerSessionId = activeSessionId; cameraLauncher.launch(null) },
@@ -292,8 +312,11 @@ fun ChatScreen(
             onVisionUnsupported = { controller.showNotice(it, NoticeTone.ERROR) },
             onSelectModel = { model -> settingsStore.update { it.copy(activeModelId = model.uniqueKey) } },
             onSelectEffort = { effort -> settingsStore.update { it.copy(reasoningEffort = effort) } },
-            onSelectThinkingStyle = { style -> settingsStore.update { it.copy(thinkingStyle = style) } },
-            onSelectWebSearchMode = { mode -> settingsStore.update { it.withWebSearchMode(mode) } }
+            onToggleWebSearch = { enabled ->
+                settingsStore.update {
+                    it.withWebSearchMode(if (enabled) WebSearchMode.DEEP else WebSearchMode.OFF)
+                }
+            }
         )
     }
 

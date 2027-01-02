@@ -57,12 +57,12 @@ private val TitaniumDocs = listOf(
         )
     ),
     DocSection(
-        title = "Keşif Motoru (İlk İlkeler Düşünme Stili)",
-        summary = "Sohbet '+' kontrol panelinden Dengeli veya Keşif modunu seçebilirsiniz.",
+        title = "Sohbet Kontrol Menüsü ve Genişletilmiş Sağlayıcılar",
+        summary = "Tek dokunuşlu '+' panelinden model, akıl yürütme çabası ve web aramasını sade kartlarla yönetin.",
         bullets = listOf(
-            "Dengeli Mod: Günlük sorular, hızlı kodlama ve özetleme için doğrudan ve akıcı yanıtlar üretir.",
-            "Keşif Modu: Varsayımları temel gerçeklere indirger, tersine çevirme (inversion) ile zayıf noktaları bulur ve doğrulanabilir mekanizmalar önerir.",
-            "Prompt Caching Dostu: Keşif disiplini yalnızca dinamik tur bağlamına eklenir; sabit sistem önbelleğini bozmaz."
+            "Çaba Kontrolü: Destekleyen modellerde Kapalı, Düşük, Orta (Önerilen) veya Yüksek akıl yürütme düzeyini alt sayfadan seçin.",
+            "Web Araması Anahtarı: Tek anahtarla otonom web araması ve sayfa okuma araçlarını açıp kapatın; aktifken sohbet çubuğunda canlı rozet görünür.",
+            "20 Sağlayıcı & 55+ Hazır Model: OpenRouter, Gemini, Anthropic, OpenAI, Kimi (Moonshot), DeepSeek, xAI, Groq, Mistral, NVIDIA NIM, Qwen, Z.AI, MiniMax ve daha fazlası doğrudan desteklenir."
         )
     ),
     DocSection(
@@ -117,7 +117,7 @@ fun DocsScreen(onOpenDrawer: () -> Unit) {
                 )
                 Spacer(modifier = Modifier.height(4.dp))
                 Text(
-                    text = "Çoklu API havuzları, modele özel API, görsel üretimi, Keşif modu ve güvenlik kilitleri.",
+                    text = "Çoklu API havuzları, 20 sağlayıcı, görsel üretimi, akıllı Çaba kontrolü ve güvenlik kilitleri.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = palette.onSurfaceVariant
                 )

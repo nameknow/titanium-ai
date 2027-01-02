@@ -59,8 +59,58 @@ internal object OnboardingGuide {
             keyUrl = "https://platform.openai.com/api-keys",
             linkLabel = "OpenAI Anahtar Al"
         )
+        ProviderId.KIMI -> ProviderGuide(
+            description = "Moonshot AI platformundan Kimi K3.1 Pro, K3.2 Flash (1M) ve K2.7 Code için anahtar alın.",
+            keyUrl = "https://platform.moonshot.ai/console/api-keys",
+            linkLabel = "Kimi Anahtar Al"
+        )
+        ProviderId.DEEPSEEK -> ProviderGuide(
+            description = "DeepSeek V4.1 Flash ve V4 Pro (1M bağlam) modellerine düşük maliyetle doğrudan erişin.",
+            keyUrl = "https://platform.deepseek.com/api_keys",
+            linkLabel = "DeepSeek Anahtar Al"
+        )
+        ProviderId.XAI -> ProviderGuide(
+            description = "Grok 5 Beta ve Grok 4.7 modellerini doğrudan xAI Console anahtarıyla kullanın.",
+            keyUrl = "https://console.x.ai/",
+            linkLabel = "xAI Anahtar Al"
+        )
+        ProviderId.GROQ -> ProviderGuide(
+            description = "Kredi kartı gerektirmeyen ücretsiz katmanla saniyede 500–1000 token hızında açık modeller çalıştırın.",
+            keyUrl = "https://console.groq.com/keys",
+            linkLabel = "Groq Anahtar Al"
+        )
+        ProviderId.MISTRAL -> ProviderGuide(
+            description = "Mistral Large 4, 5 Flash ve Small 4 modellerine La Plateforme üzerinden erişin.",
+            keyUrl = "https://console.mistral.ai/api-keys",
+            linkLabel = "Mistral Anahtar Al"
+        )
+        ProviderId.NVIDIA -> ProviderGuide(
+            description = "NVIDIA NIM ücretsiz prototipleme kredisiyle Nemotron, DeepSeek R1 ve Qwen3 çalıştırın.",
+            keyUrl = "https://build.nvidia.com/settings/api-keys",
+            linkLabel = "NVIDIA NIM Anahtar Al"
+        )
+        ProviderId.QWEN -> ProviderGuide(
+            description = "Alibaba Model Studio üzerinden Qwen3 Max ve Qwen3 Coder Plus modellerine bağlanın.",
+            keyUrl = "https://modelstudio.console.alibabacloud.com/",
+            linkLabel = "Qwen Anahtar Al"
+        )
+        ProviderId.ZAI -> ProviderGuide(
+            description = "Z.AI platformundan GLM 5.4 ve ücretsiz GLM 5.3 Flash modellerine doğrudan erişin.",
+            keyUrl = "https://z.ai/manage-apikey/apikey-list",
+            linkLabel = "Z.AI Anahtar Al"
+        )
+        ProviderId.MINIMAX -> ProviderGuide(
+            description = "MiniMax M4 (1M bağlam) modelini doğrudan MiniMax API anahtarıyla kullanın.",
+            keyUrl = "https://platform.minimax.io/",
+            linkLabel = "MiniMax Anahtar Al"
+        )
+        ProviderId.PERPLEXITY -> ProviderGuide(
+            description = "Web araması dahili Sonar Pro ve Sonar Reasoning Pro modellerini kullanın.",
+            keyUrl = "https://www.perplexity.ai/settings/api",
+            linkLabel = "Perplexity Anahtar Al"
+        )
         ProviderId.HUGGINGFACE -> ProviderGuide(
-            description = "FLUX.1-schnell ve SDXL dahil açık kaynaklı görsel üretim modellerini çalıştırın.",
+            description = "FLUX.1-schnell, FLUX.1-dev ve SDXL dahil açık kaynaklı görsel üretim modellerini çalıştırın.",
             keyUrl = "https://huggingface.co/settings/tokens",
             linkLabel = "Hugging Face Token Al"
         )
