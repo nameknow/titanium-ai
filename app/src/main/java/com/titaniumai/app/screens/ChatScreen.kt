@@ -290,9 +290,7 @@ fun ChatScreen(
                     }
                 }
             },
-            webSearchActive = settings.effectiveWebSearchMode != WebSearchMode.OFF,
             activeEffortLabel = activeEffortLabel,
-            onDisableWebSearch = { settingsStore.update { it.withWebSearchMode(WebSearchMode.OFF) } },
             onOpenEffortPicker = {
                 openSheetStep = ComposerSheetStep.EFFORT
                 showControlSheet = true

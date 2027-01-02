@@ -23,7 +23,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AutoAwesome
-import androidx.compose.material.icons.outlined.Public
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.Close
@@ -143,14 +142,12 @@ fun ChatComposerBar(
     isGenerating: Boolean,
     onOpenControls: () -> Unit,
     onSendOrStop: () -> Unit,
-    webSearchActive: Boolean = false,
     activeEffortLabel: String? = null,
-    onDisableWebSearch: (() -> Unit)? = null,
     onOpenEffortPicker: (() -> Unit)? = null
 ) {
     val palette = LocalTitaniumPalette.current
     val shape = RoundedCornerShape(28.dp)
-    val showStatusStrip = webSearchActive || !activeEffortLabel.isNullOrBlank()
+    val showStatusStrip = !activeEffortLabel.isNullOrBlank()
 
     Column(
         modifier = Modifier
@@ -171,14 +168,6 @@ fun ChatComposerBar(
                     .padding(horizontal = 6.dp)
                     .padding(bottom = 8.dp)
             ) {
-                if (webSearchActive) {
-                    ActiveModePill(
-                        label = "Web araması",
-                        icon = Icons.Outlined.Public,
-                        removable = onDisableWebSearch != null,
-                        onClick = { onDisableWebSearch?.invoke() ?: onOpenControls() }
-                    )
-                }
                 if (!activeEffortLabel.isNullOrBlank()) {
                     ActiveModePill(
                         label = "Çaba: $activeEffortLabel",

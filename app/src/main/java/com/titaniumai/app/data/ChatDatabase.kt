@@ -21,18 +21,15 @@ class ChatDatabase(
     override fun listSessions(): List<ChatSession> {
         val result = mutableListOf<ChatSession>()
         readableDatabase.rawQuery(
-            "SELECT id, title, updated_at, is_pinned FROM sessions ORDER BY is_pinned DESC, updated_at DESC",
+            """
+            SELECT id, title, updated_at, is_pinned, project_id, summary_text, summary_cutoff_created_at
+            FROM sessions
+            ORDER BY is_pinned DESC, updated_at DESC
+            """.trimIndent(),
             null
         ).use { cursor ->
             while (cursor.moveToNext()) {
-                result.add(
-                    ChatSession(
-                        id = cursor.getString(0),
-                        title = cursor.getString(1),
-                        updatedAt = cursor.getLong(2),
-                        isPinned = cursor.getInt(3) == 1
-                    )
-                )
+                result.add(ChatDatabaseMappers.sessionFromCursor(cursor))
             }
         }
         return result
@@ -294,6 +291,6 @@ class ChatDatabase(
 
     companion object {
         private const val DB_NAME = "titanium_ai.db"
-        const val DB_VERSION = 8
+        const val DB_VERSION = 9
     }
 }

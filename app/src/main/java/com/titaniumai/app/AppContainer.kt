@@ -10,6 +10,8 @@ import com.titaniumai.app.data.AttachmentProcessor
 import com.titaniumai.app.data.ChatController
 import com.titaniumai.app.data.ChatDatabase
 import com.titaniumai.app.data.KeystoreVault
+import com.titaniumai.app.data.MemoryRepository
+import com.titaniumai.app.data.ProjectRepository
 import com.titaniumai.app.data.SettingsStore
 import com.titaniumai.app.service.ChatGenerationService
 
@@ -19,6 +21,8 @@ class AppContainer(context: Context) {
     val vault: KeystoreVault by lazy { KeystoreVault(appContext) }
     val settingsStore: SettingsStore by lazy { SettingsStore(appContext) }
     val database: ChatDatabase by lazy { ChatDatabase(appContext) }
+    val projectRepository: ProjectRepository by lazy { ProjectRepository(database) }
+    val memoryRepository: MemoryRepository by lazy { MemoryRepository(database) }
     val aiClient: AiClient by lazy { AiClient(vault) }
     val webSearcher: WebSearcher by lazy {
         WebSearcher(

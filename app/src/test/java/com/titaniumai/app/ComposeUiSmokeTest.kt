@@ -185,8 +185,7 @@ class ComposeUiSmokeTest {
     }
 
     @Test
-    fun chatComposerBarRendersLiveWebAndEffortPillsAndFiresCallbacks() {
-        var webDisabled = false
+    fun chatComposerBarRendersEffortPillWithoutWebSearchPillAndFiresCallback() {
         var effortOpened = false
         setTitaniumContent {
             ChatComposerBar(
@@ -196,17 +195,14 @@ class ComposeUiSmokeTest {
                 isGenerating = false,
                 onOpenControls = {},
                 onSendOrStop = {},
-                webSearchActive = true,
                 activeEffortLabel = "Orta",
-                onDisableWebSearch = { webDisabled = true },
                 onOpenEffortPicker = { effortOpened = true }
             )
         }
 
-        composeRule.onNodeWithText("Web araması").assertIsDisplayed().performClick()
+        assertEquals(0, composeRule.onAllNodes(hasText("Web araması")).fetchSemanticsNodes().size)
         composeRule.onNodeWithText("Çaba: Orta").assertIsDisplayed().performClick()
         composeRule.waitForIdle()
-        assertEquals(true, webDisabled)
         assertEquals(true, effortOpened)
     }
 }

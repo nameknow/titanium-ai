@@ -11,7 +11,10 @@ internal object ChatDatabaseSchema {
                 id TEXT PRIMARY KEY,
                 title TEXT NOT NULL,
                 updated_at INTEGER NOT NULL,
-                is_pinned INTEGER NOT NULL DEFAULT 0
+                is_pinned INTEGER NOT NULL DEFAULT 0,
+                project_id TEXT,
+                summary_text TEXT NOT NULL DEFAULT '',
+                summary_cutoff_created_at INTEGER NOT NULL DEFAULT 0
             )
             """.trimIndent()
         )
@@ -82,6 +85,7 @@ internal object ChatDatabaseSchema {
             """.trimIndent()
         )
         createV3IndexesAndFts(db)
+        createV9ProjectAndMemoryTables(db)
         seedDefaultSkills(db)
     }
 
@@ -121,6 +125,56 @@ internal object ChatDatabaseSchema {
             addColumnIfMissing(db, "custom_models", "category", "TEXT NOT NULL DEFAULT 'CHAT'")
             db.execSQL("DROP TABLE IF EXISTS councils")
         }
+        if (oldVersion < 9) {
+            addColumnIfMissing(db, "sessions", "project_id", "TEXT")
+            addColumnIfMissing(db, "sessions", "summary_text", "TEXT NOT NULL DEFAULT ''")
+            addColumnIfMissing(db, "sessions", "summary_cutoff_created_at", "INTEGER NOT NULL DEFAULT 0")
+            createV9ProjectAndMemoryTables(db)
+        }
+    }
+
+    private fun createV9ProjectAndMemoryTables(db: SQLiteDatabase) {
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS projects (
+                id TEXT PRIMARY KEY,
+                name TEXT NOT NULL,
+                description TEXT NOT NULL DEFAULT '',
+                instruction TEXT NOT NULL DEFAULT '',
+                created_at INTEGER NOT NULL,
+                updated_at INTEGER NOT NULL
+            )
+            """.trimIndent()
+        )
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS project_notes (
+                id TEXT PRIMARY KEY,
+                project_id TEXT NOT NULL,
+                title TEXT NOT NULL,
+                content TEXT NOT NULL,
+                enabled INTEGER NOT NULL DEFAULT 1,
+                sort_order INTEGER NOT NULL DEFAULT 0,
+                created_at INTEGER NOT NULL,
+                updated_at INTEGER NOT NULL
+            )
+            """.trimIndent()
+        )
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS memories (
+                id TEXT PRIMARY KEY,
+                category TEXT NOT NULL,
+                content TEXT NOT NULL,
+                enabled INTEGER NOT NULL DEFAULT 1,
+                source_session_id TEXT,
+                created_at INTEGER NOT NULL,
+                updated_at INTEGER NOT NULL
+            )
+            """.trimIndent()
+        )
+        db.execSQL("CREATE INDEX IF NOT EXISTS idx_project_notes_project ON project_notes(project_id, sort_order)")
+        db.execSQL("CREATE INDEX IF NOT EXISTS idx_sessions_project ON sessions(project_id, updated_at)")
     }
 
 

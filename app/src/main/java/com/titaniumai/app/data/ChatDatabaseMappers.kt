@@ -65,11 +65,24 @@ internal object ChatDatabaseMappers {
         put("trace_steps_json", TraceStepCodec.encode(msg.traceSteps))
     }
 
+    fun sessionFromCursor(c: Cursor): ChatSession = ChatSession(
+        id = c.getString(0),
+        title = c.getString(1),
+        updatedAt = c.getLong(2),
+        isPinned = c.getInt(3) == 1,
+        projectId = if (c.columnCount > 4 && !c.isNull(4)) c.getString(4) else null,
+        summaryText = if (c.columnCount > 5 && !c.isNull(5)) c.getString(5) else "",
+        summaryCutoffCreatedAt = if (c.columnCount > 6 && !c.isNull(6)) c.getLong(6) else 0L
+    )
+
     fun sessionToValues(session: ChatSession): ContentValues = ContentValues().apply {
         put("id", session.id)
         put("title", session.title)
         put("updated_at", session.updatedAt)
         put("is_pinned", if (session.isPinned) 1 else 0)
+        if (session.projectId.isNullOrBlank()) putNull("project_id") else put("project_id", session.projectId)
+        put("summary_text", session.summaryText)
+        put("summary_cutoff_created_at", session.summaryCutoffCreatedAt)
     }
 
     fun customModelFromCursor(c: Cursor): ModelSpec {

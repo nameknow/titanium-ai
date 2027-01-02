@@ -51,6 +51,8 @@ data class WebSearchOptions(
 
         const val TOOL_DESCRIPTION: String =
             "Web kaynaklarında arama yapar; başlık, yayın tarihi, özet ve kaynak URL'lerini döndürür. " +
+                "PASİF İZİN: Bu araç yalnızca güncel fiyat, canlı veri, son gelişme, dış doküman veya doğrulama gerektiğinde kullanılmalıdır; " +
+                "normal sohbet, eleştirel inceleme, mimari tasarım, fikir geliştirme, iş parçalama ve metin düzenlemede arama YAPMA. " +
                 "Araştırma yöntemi: Fiyat, ürün veya doküman gibi canlı güncellenen sayfalarda ilk aramayı geniş ve " +
                 "niyet odaklı yap (örn. \"RTX 5070 ekran kartı fiyat TL satın al\") ve time_range KOYMA " +
                 "(time_range yayın tarihine göre filtreler, mağaza sayfalarını gizler; yalnızca haber, duyuru veya " +

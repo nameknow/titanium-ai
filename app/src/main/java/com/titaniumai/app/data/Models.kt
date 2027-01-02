@@ -280,7 +280,10 @@ data class ChatSession(
     val id: String = UUID.randomUUID().toString(),
     val title: String,
     val updatedAt: Long = System.currentTimeMillis(),
-    val isPinned: Boolean = false
+    val isPinned: Boolean = false,
+    val projectId: String? = null,
+    val summaryText: String = "",
+    val summaryCutoffCreatedAt: Long = 0L
 )
 
 data class McpServerConfig(
@@ -305,7 +308,7 @@ data class AppSettings(
     val activeModelId: String = "ANTHROPIC:claude-sonnet-5-6",
     val defaultImageModelId: String = "HUGGINGFACE:black-forest-labs/FLUX.1-schnell",
     val reasoningEffort: ReasoningEffort = ReasoningEffort.OFF,
-    val webSearchEnabled: Boolean = false,
+    val webSearchEnabled: Boolean = true,
     val webSearchMode: WebSearchMode = if (webSearchEnabled) WebSearchMode.DEEP else WebSearchMode.OFF,
     val webSearchProvider: WebSearchProvider = WebSearchProvider.AUTO,
     val historyImageLimit: HistoryImageLimit = HistoryImageLimit.LAST_2,
