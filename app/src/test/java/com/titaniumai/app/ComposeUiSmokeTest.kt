@@ -14,11 +14,15 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import com.titaniumai.app.ai.capabilities.ReasoningCapabilities
+import com.titaniumai.app.ai.capabilities.ReasoningMode
 import com.titaniumai.app.ai.trace.TraceSource
 import com.titaniumai.app.ai.trace.TraceStep
 import com.titaniumai.app.ai.trace.TraceStepStatus
 import com.titaniumai.app.ai.trace.TraceStepType
+import com.titaniumai.app.components.ChatComposerBar
 import com.titaniumai.app.components.EditorialTabItem
+import com.titaniumai.app.components.EffortPickerInsideSheet
 import com.titaniumai.app.components.GeneratedImageCard
 import com.titaniumai.app.components.LocalTitaniumFeedback
 import com.titaniumai.app.components.MarkdownText
@@ -26,6 +30,7 @@ import com.titaniumai.app.components.ThinkingInlineRow
 import com.titaniumai.app.components.TitaniumEditorialTabs
 import com.titaniumai.app.components.TitaniumFeedback
 import com.titaniumai.app.data.ProcessPhase
+import com.titaniumai.app.data.ReasoningEffort
 import com.titaniumai.app.data.StoredAttachment
 import com.titaniumai.app.data.ThemeMode
 import com.titaniumai.app.ui.TitaniumTheme
@@ -158,5 +163,50 @@ class ComposeUiSmokeTest {
                 .fetchSemanticsNodes().isNotEmpty()
         }
         composeRule.onNodeWithText("missing_preview.png", substring = true).assertIsDisplayed()
+    }
+
+    @Test
+    fun effortPickerInsideSheetShowsRecommendedBadgeAndSelectsMedium() {
+        var chosen: ReasoningEffort? = null
+        setTitaniumContent {
+            EffortPickerInsideSheet(
+                capabilities = ReasoningCapabilities(mode = ReasoningMode.OPTIONAL),
+                selectedEffort = ReasoningEffort.OFF,
+                onBack = {},
+                onSelect = { chosen = it }
+            )
+        }
+
+        composeRule.onNodeWithText("Çaba").assertIsDisplayed()
+        composeRule.onNodeWithText("Önerilen").assertIsDisplayed()
+        composeRule.onNodeWithText("Orta").performClick()
+        composeRule.waitForIdle()
+        assertEquals(ReasoningEffort.MEDIUM, chosen)
+    }
+
+    @Test
+    fun chatComposerBarRendersLiveWebAndEffortPillsAndFiresCallbacks() {
+        var webDisabled = false
+        var effortOpened = false
+        setTitaniumContent {
+            ChatComposerBar(
+                inputText = "",
+                onInputChange = {},
+                canSend = false,
+                isGenerating = false,
+                onOpenControls = {},
+                onSendOrStop = {},
+                webSearchActive = true,
+                activeEffortLabel = "Orta",
+                onDisableWebSearch = { webDisabled = true },
+                onOpenEffortPicker = { effortOpened = true }
+            )
+        }
+
+        composeRule.onNodeWithText("Web araması").assertIsDisplayed().performClick()
+        composeRule.onNodeWithText("Çaba: Orta").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        assertEquals(true, webDisabled)
+        assertEquals(true, effortOpened)
     }
 }

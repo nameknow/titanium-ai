@@ -9,7 +9,9 @@ import com.titaniumai.app.ai.tools.ResolvedSkills
 import com.titaniumai.app.components.InlineToken
 import com.titaniumai.app.components.MarkdownParser
 import com.titaniumai.app.components.MdBlock
-import com.titaniumai.app.data.ThinkingStyle
+import com.titaniumai.app.data.DefaultCatalog
+import com.titaniumai.app.data.ModelCategory
+import com.titaniumai.app.data.ProviderId
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -80,31 +82,52 @@ class V5HardeningAndInventionTest {
     }
 
     @Test
-    fun inventionModeInjectsOnlyInDynamicContextKeepingStaticPromptCacheHot() {
-        val staticBalanced = StaticPromptBuilder.build(
+    fun staticPromptStaysCacheHotAndDynamicContextCarriesOnlyTurnSignals() {
+        val staticFirst = StaticPromptBuilder.build(
             baseSystemPrompt = "",
-            todayProvider = { "2027-01-01" }
+            todayProvider = { "2027-01-02" }
         )
-        val staticAgain = StaticPromptBuilder.build(
+        val staticSecond = StaticPromptBuilder.build(
             baseSystemPrompt = "",
-            todayProvider = { "2027-01-01" }
+            todayProvider = { "2027-01-02" }
         )
-        assertEquals(staticBalanced, staticAgain)
-        assertFalse(staticBalanced.contains("Keşif Modu"))
+        assertEquals(staticFirst, staticSecond)
 
-        val dynBalanced = DynamicTurnContextBuilder.build(
+        val emptyDyn = DynamicTurnContextBuilder.build(
             detectedRepo = null,
-            resolvedSkills = ResolvedSkills(emptyList(), ""),
-            thinkingStyle = ThinkingStyle.BALANCED
+            resolvedSkills = ResolvedSkills(emptyList(), "")
         )
-        val dynInvention = DynamicTurnContextBuilder.build(
-            detectedRepo = null,
+        assertEquals("", emptyDyn)
+
+        val repoDyn = DynamicTurnContextBuilder.build(
+            detectedRepo = "nameknow" to "titanium-ai",
             resolvedSkills = ResolvedSkills(emptyList(), ""),
-            thinkingStyle = ThinkingStyle.INVENTION
+            preloadedMcpNames = listOf("GitHub")
         )
-        assertFalse(dynBalanced.contains("Keşif Modu"))
-        assertTrue(dynInvention.contains(DynamicTurnContextBuilder.INVENTION_DISCIPLINE_BLOCK))
-        assertTrue(dynInvention.contains("Tersine Çevirme"))
+        assertTrue(repoDyn.contains("nameknow/titanium-ai"))
+        assertTrue(repoDyn.contains("GitHub"))
+    }
+
+    @Test
+    fun expandedCatalogHasUniqueKeysAndCoversNewProviders() {
+        val models = DefaultCatalog.models
+        assertTrue("Expected at least 50 built-in models, got ${models.size}", models.size >= 50)
+        assertEquals("Duplicate uniqueKey found in DefaultCatalog", models.size, models.map { it.uniqueKey }.toSet().size)
+        val requiredProviders = listOf(
+            ProviderId.KIMI,
+            ProviderId.DEEPSEEK,
+            ProviderId.XAI,
+            ProviderId.GROQ,
+            ProviderId.MISTRAL,
+            ProviderId.NVIDIA,
+            ProviderId.QWEN,
+            ProviderId.ZAI,
+            ProviderId.MINIMAX
+        )
+        requiredProviders.forEach { prov ->
+            assertTrue("Missing catalog models for $prov", models.any { it.provider == prov })
+        }
+        assertTrue(models.count { it.category == ModelCategory.IMAGE_GEN } >= 8)
     }
 
     @Test
