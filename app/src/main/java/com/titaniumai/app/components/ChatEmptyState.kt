@@ -16,11 +16,11 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.AutoAwesome
-import androidx.compose.material.icons.outlined.Code
-import androidx.compose.material.icons.outlined.Description
+import androidx.compose.material.icons.automirrored.outlined.FactCheck
+import androidx.compose.material.icons.outlined.AccountTree
+import androidx.compose.material.icons.outlined.Checklist
 import androidx.compose.material.icons.outlined.Key
-import androidx.compose.material.icons.outlined.Lightbulb
+import androidx.compose.material.icons.outlined.TravelExplore
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -54,24 +54,24 @@ private data class StarterPrompt(
 
 private val StarterPrompts = listOf(
     StarterPrompt(
-        title = "Kod inceleme",
-        prompt = "Aşağıdaki kodu güvenlik, performans ve okunabilirlik açısından incele:\n",
-        icon = Icons.Outlined.Code
+        title = "Eleştirel İnceleme",
+        prompt = "Aşağıdaki fikri veya planı eleştirel gözle incele; gizli varsayımları, zayıf noktaları ve kör noktaları açıkça ortaya koy:\n",
+        icon = Icons.AutoMirrored.Outlined.FactCheck
     ),
     StarterPrompt(
-        title = "İlk ilkeler analizi",
-        prompt = "Bu problemi ilk ilkeler yöntemiyle temel gerçeklere indirge ve çözüm seçeneklerini karşılaştır:\n",
-        icon = Icons.Outlined.Lightbulb
+        title = "Mimari Tasarım",
+        prompt = "Bu sistem veya ürün için temel bileşenleri, veri akışını, ödünleşimleri ve riskleri kapsayan bir mimari tasarım çıkar:\n",
+        icon = Icons.Outlined.AccountTree
     ),
     StarterPrompt(
-        title = "Metin özetleme",
-        prompt = "Aşağıdaki metni ana fikirler ve aksiyon maddeleri halinde kısa özetle:\n",
-        icon = Icons.Outlined.Description
+        title = "İş Parçalama",
+        prompt = "Aşağıdaki hedefi öncelikli fazlara, net teslimatlara ve ölçülebilir doğrulama adımlarına böl:\n",
+        icon = Icons.Outlined.Checklist
     ),
     StarterPrompt(
-        title = "Görsel üretimi",
-        prompt = "Sıcak gün batımı ışığında minimalist bir dağ kütüphanesi çizimi üret.",
-        icon = Icons.Outlined.AutoAwesome
+        title = "Derin Araştırma",
+        prompt = "Şu konuyu güncel ve birincil kaynaklarla karşılaştırmalı olarak araştır, kanıtları ve sonuçları özetle:\n",
+        icon = Icons.Outlined.TravelExplore
     )
 )
 

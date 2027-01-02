@@ -69,7 +69,8 @@ internal fun ChatMessageList(
                         msg = msg,
                         isGenerating = isGenerating,
                         onEditAndResend = { edited -> onEditAndResend(msg.id, edited) },
-                        onDelete = { onDeleteMessage(msg.id) }
+                        onDelete = { onDeleteMessage(msg.id) },
+                        onForkFromHere = onForkFromMessage?.let { fork -> { fork(msg.id) } }
                     )
                 } else {
                     AssistantFlowItem(

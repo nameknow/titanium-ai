@@ -59,7 +59,8 @@ fun UserMessageBubble(
     msg: ChatMessage,
     isGenerating: Boolean,
     onEditAndResend: (String) -> Unit,
-    onDelete: () -> Boolean
+    onDelete: () -> Boolean,
+    onForkFromHere: (() -> Unit)? = null
 ) {
     val palette = LocalTitaniumPalette.current
     val clipboard = LocalClipboardManager.current
@@ -94,6 +95,12 @@ fun UserMessageBubble(
                             showMenu = false
                             showEditDialog = true
                         })
+                        if (onForkFromHere != null) {
+                            DropdownMenuItem(text = { Text("Buradan Dallandır") }, onClick = {
+                                showMenu = false
+                                onForkFromHere()
+                            })
+                        }
                         DropdownMenuItem(text = { Text("Sil", color = palette.errorText) }, onClick = {
                             showMenu = false
                             confirmDelete = true

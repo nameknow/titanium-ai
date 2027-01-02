@@ -134,4 +134,37 @@ internal class ChatSessionManager(
             _sessions.value = emptyList()
         }
     }
+
+    suspend fun forkSession(
+        source: ChatSession,
+        messagesUpToTarget: List<ChatMessage>,
+        nowMs: Long
+    ): Pair<ChatSession, List<ChatMessage>> {
+        val newSessionId = java.util.UUID.randomUUID().toString()
+        val lastCreatedAt = messagesUpToTarget.lastOrNull()?.createdAt ?: 0L
+        val keepSummary = source.summaryText.isNotBlank() &&
+            source.summaryCutoffCreatedAt > 0L &&
+            source.summaryCutoffCreatedAt <= lastCreatedAt
+        val forkedSession = ChatSession(
+            id = newSessionId,
+            title = "${source.title.take(52)} (Dal)",
+            updatedAt = nowMs,
+            isPinned = false,
+            projectId = source.projectId,
+            summaryText = if (keepSummary) source.summaryText else "",
+            summaryCutoffCreatedAt = if (keepSummary) source.summaryCutoffCreatedAt else 0L
+        )
+        val clonedMessages = messagesUpToTarget.map { msg ->
+            msg.copy(
+                id = java.util.UUID.randomUUID().toString(),
+                sessionId = newSessionId
+            )
+        }
+        withContext(ioDispatcher) {
+            db.upsertSession(forkedSession)
+            clonedMessages.forEach { db.upsertMessage(it) }
+        }
+        refresh()
+        return forkedSession to clonedMessages
+    }
 }

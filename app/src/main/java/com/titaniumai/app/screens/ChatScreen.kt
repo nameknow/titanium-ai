@@ -68,6 +68,7 @@ fun ChatScreen(
     val projects by controller.projects.collectAsState()
     val drafts by controller.drafts.collectAsState()
     val isGenerating by controller.isGenerating.collectAsState()
+    val isCompacting by controller.isCompacting.collectAsState()
     val uiNotice by controller.uiNotice.collectAsState()
     val pendingApproval by controller.pendingToolApproval.collectAsState()
     val mcpServers by controller.mcpServers.collectAsState()
@@ -91,8 +92,12 @@ fun ChatScreen(
     val activeSlashToken = remember(inputText) { SlashCommandParser.findActiveSlashToken(inputText) }
 
     var showControlSheet by remember { mutableStateOf(false) }
+    var showContextInspector by remember { mutableStateOf(false) }
     var openSheetStep by remember { mutableStateOf(ComposerSheetStep.MAIN) }
     var pendingPickerSessionId by remember { mutableStateOf<String?>(null) }
+    val contextBreakdown = remember(messages, activeProjectId, activeSessionId, activeModel.uniqueKey, settings.systemPrompt) {
+        controller.computeActiveContextBreakdown()
+    }
 
     val listState = rememberLazyListState()
     val isNearBottom by remember {
@@ -136,51 +141,42 @@ fun ChatScreen(
         }
     }
 
-    val imagePicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
-        val targetSession = pendingPickerSessionId
-        if (uri != null) {
-            scope.launch {
-                val res = withContext(Dispatchers.IO) {
-                    AttachmentProcessor.processUri(context, uri, true, activeSupportsVision, activeSelectionLabel)
-                }
-                when (res) {
-                    is AttachmentProcessResult.Success -> controller.addDraftAttachment(res.item, targetSession)
-                    is AttachmentProcessResult.Rejected -> controller.showNotice(res.reason, NoticeTone.ERROR)
+    val handleAttachmentResult: (AttachmentProcessResult, String?, Boolean) -> Unit = { res, targetSession, showTruncNotice ->
+        when (res) {
+            is AttachmentProcessResult.Success -> {
+                controller.addDraftAttachment(res.item, targetSession)
+                if (showTruncNotice && res.item.wasTruncated) {
+                    controller.showNotice("${res.item.name}: İlk 40.000 karakter aktarıldı.", NoticeTone.INFO)
                 }
             }
+            is AttachmentProcessResult.Rejected -> controller.showNotice(res.reason, NoticeTone.ERROR)
+        }
+    }
+    val imagePicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        val target = pendingPickerSessionId
+        if (uri != null) scope.launch {
+            val res = withContext(Dispatchers.IO) {
+                AttachmentProcessor.processUri(context, uri, true, activeSupportsVision, activeSelectionLabel)
+            }
+            handleAttachmentResult(res, target, false)
         }
     }
     val filePicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
-        val targetSession = pendingPickerSessionId
-        if (uri != null) {
-            scope.launch {
-                val res = withContext(Dispatchers.IO) {
-                    AttachmentProcessor.processUri(context, uri, false, activeSupportsVision, activeSelectionLabel)
-                }
-                when (res) {
-                    is AttachmentProcessResult.Success -> {
-                        controller.addDraftAttachment(res.item, targetSession)
-                        if (res.item.wasTruncated) {
-                            controller.showNotice("${res.item.name}: İlk 40.000 karakter aktarıldı.", NoticeTone.INFO)
-                        }
-                    }
-                    is AttachmentProcessResult.Rejected -> controller.showNotice(res.reason, NoticeTone.ERROR)
-                }
+        val target = pendingPickerSessionId
+        if (uri != null) scope.launch {
+            val res = withContext(Dispatchers.IO) {
+                AttachmentProcessor.processUri(context, uri, false, activeSupportsVision, activeSelectionLabel)
             }
+            handleAttachmentResult(res, target, true)
         }
     }
     val cameraLauncher = rememberLauncherForActivityResult(ActivityResultContracts.TakePicturePreview()) { bmp ->
-        val targetSession = pendingPickerSessionId
-        if (bmp != null) {
-            scope.launch {
-                val res = withContext(Dispatchers.IO) {
-                    AttachmentProcessor.processCameraBitmap(context, bmp, activeSupportsVision, activeSelectionLabel)
-                }
-                when (res) {
-                    is AttachmentProcessResult.Success -> controller.addDraftAttachment(res.item, targetSession)
-                    is AttachmentProcessResult.Rejected -> controller.showNotice(res.reason, NoticeTone.ERROR)
-                }
+        val target = pendingPickerSessionId
+        if (bmp != null) scope.launch {
+            val res = withContext(Dispatchers.IO) {
+                AttachmentProcessor.processCameraBitmap(context, bmp, activeSupportsVision, activeSelectionLabel)
             }
+            handleAttachmentResult(res, target, false)
         }
     }
 
@@ -198,7 +194,9 @@ fun ChatScreen(
                 openSheetStep = ComposerSheetStep.MODEL
                 showControlSheet = true
             },
-            onNewChat = { controller.startNewChat() }
+            onNewChat = { controller.startNewChat() },
+            onOpenContextInspector = { showContextInspector = true },
+            isContextNearLimit = contextBreakdown.isNearLimit
         )
 
         uiNotice?.takeIf { it.message.isNotBlank() }?.let { activeNotice ->
@@ -234,6 +232,7 @@ fun ChatScreen(
                 onSaveToMemory = { category, content ->
                     controller.saveMessageToMemory(category, content)
                 },
+                onForkFromMessage = { id -> controller.forkSessionFromMessage(id) },
                 modifier = Modifier.weight(1f)
             )
         }
@@ -327,6 +326,16 @@ fun ChatScreen(
                     it.withWebSearchMode(if (enabled) WebSearchMode.DEEP else WebSearchMode.OFF)
                 }
             }
+        )
+    }
+
+    if (showContextInspector) {
+        com.titaniumai.app.components.ContextInspectorSheet(
+            breakdown = contextBreakdown,
+            canCompact = activeSessionId != null && messages.size >= 3 && !isGenerating,
+            isCompacting = isCompacting,
+            onDismiss = { showContextInspector = false },
+            onCompact = { controller.compactActiveSession() }
         )
     }
 

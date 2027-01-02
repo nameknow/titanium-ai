@@ -21,6 +21,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.outlined.Insights
 import androidx.compose.material.icons.outlined.WarningAmber
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
@@ -52,7 +53,9 @@ internal fun ChatTopHeaderBar(
     activeModel: ModelSpec,
     onOpenDrawer: () -> Unit,
     onOpenModelPicker: () -> Unit,
-    onNewChat: () -> Unit
+    onNewChat: () -> Unit,
+    onOpenContextInspector: (() -> Unit)? = null,
+    isContextNearLimit: Boolean = false
 ) {
     val palette = LocalTitaniumPalette.current
     val pillLabel = activeModel.displayName
@@ -70,7 +73,7 @@ internal fun ChatTopHeaderBar(
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier
                 .heightIn(min = 48.dp)
-                .widthIn(max = 228.dp)
+                .widthIn(max = 204.dp)
                 .clip(RoundedCornerShape(999.dp))
                 .background(palette.surfaceContainer)
                 .border(1.dp, palette.outlineVariant, RoundedCornerShape(999.dp))
@@ -94,8 +97,20 @@ internal fun ChatTopHeaderBar(
             Spacer(modifier = Modifier.width(2.dp))
             Icon(Icons.Rounded.KeyboardArrowDown, contentDescription = null, tint = palette.onSurfaceVariant, modifier = Modifier.size(18.dp))
         }
-        IconButton(onClick = onNewChat, modifier = Modifier.size(48.dp)) {
-            Icon(Icons.Outlined.Edit, contentDescription = "Yeni Sohbet", tint = palette.onBackground, modifier = Modifier.size(21.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            if (onOpenContextInspector != null) {
+                IconButton(onClick = onOpenContextInspector, modifier = Modifier.size(48.dp)) {
+                    Icon(
+                        imageVector = Icons.Outlined.Insights,
+                        contentDescription = "Bağlam Müfettişi",
+                        tint = if (isContextNearLimit) palette.errorText else palette.onSurfaceVariant,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+            }
+            IconButton(onClick = onNewChat, modifier = Modifier.size(48.dp)) {
+                Icon(Icons.Outlined.Edit, contentDescription = "Yeni Sohbet", tint = palette.onBackground, modifier = Modifier.size(21.dp))
+            }
         }
     }
 }

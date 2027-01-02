@@ -88,6 +88,21 @@ class ChatController(
         showNotice = { msg, tone, nScope -> notices.show(msg, tone, nScope) }
     )
 
+    private val sessionOps = ChatSessionOperations(
+        db, settingsStore, aiClient, catalog, sessionManager, workspaceState,
+        scope, ioDispatcher, clockMs,
+        { _activeSessionId.value }, { _activeProjectId.value },
+        { _messages.value }, { generationTracker.isGenerating.value },
+        { forked, cloned ->
+            _activeSessionId.value = forked.id
+            _activeProjectId.value = forked.projectId
+            _messages.value = cloned
+            generationTracker.syncForActiveSession(forked.id)
+        },
+        { msg, tone, nScope -> notices.show(msg, tone, nScope) }
+    )
+    val isCompacting: StateFlow<Boolean> = sessionOps.isCompacting
+
     init {
         refreshAll(runOrphanCleanup = true)
         scope.launch {
@@ -216,14 +231,8 @@ class ChatController(
         selectedMcpIds: List<String> = emptyList(),
         selectedSkillIds: List<String> = emptyList()
     ) = turnDispatcher.launchSendMessage(
-        prompt = prompt,
-        attachments = attachments,
-        storedToHydrate = emptyList(),
-        replaceFromCreatedAt = null,
-        rollbackMessages = null,
-        clearDraftKey = _activeSessionId.value,
-        selectedMcpIds = selectedMcpIds,
-        selectedSkillIds = selectedSkillIds
+        prompt, attachments, emptyList(), null, null, _activeSessionId.value,
+        selectedMcpIds = selectedMcpIds, selectedSkillIds = selectedSkillIds
     )
 
     fun continueInterrupted(messageId: String) = turnDispatcher.continueInterrupted(messageId)
@@ -239,13 +248,7 @@ class ChatController(
         val idx = list.indexOfFirst { it.id == messageId && it.role == MessageRole.USER }
         if (idx < 0) return
         _messages.value = list.take(idx)
-        turnDispatcher.launchSendMessage(
-            prompt = clean,
-            attachments = emptyList(),
-            storedToHydrate = list[idx].attachments,
-            replaceFromCreatedAt = list[idx].createdAt,
-            rollbackMessages = list
-        )
+        turnDispatcher.launchSendMessage(clean, emptyList(), list[idx].attachments, list[idx].createdAt, list)
     }
 
     fun regenerateLast() {
@@ -256,13 +259,7 @@ class ChatController(
         val list = _messages.value
         val lastUser = list.lastOrNull { it.role == MessageRole.USER } ?: return
         _messages.value = list.dropLastWhile { it.role == MessageRole.ASSISTANT }.dropLast(1)
-        turnDispatcher.launchSendMessage(
-            prompt = lastUser.content,
-            attachments = emptyList(),
-            storedToHydrate = lastUser.attachments,
-            replaceFromCreatedAt = lastUser.createdAt,
-            rollbackMessages = list
-        )
+        turnDispatcher.launchSendMessage(lastUser.content, emptyList(), lastUser.attachments, lastUser.createdAt, list)
     }
 
     fun deleteMessage(messageId: String): Boolean {
@@ -330,4 +327,8 @@ class ChatController(
 
     fun saveMessageToMemory(category: MemoryCategory, content: String) =
         workspaceState.saveMemoryFromMessage(category, content, _activeSessionId.value, clockMs())
+
+    fun computeActiveContextBreakdown() = sessionOps.computeBreakdown()
+    fun compactActiveSession() = sessionOps.compactActiveSession()
+    fun forkSessionFromMessage(messageId: String) = sessionOps.forkFromMessage(messageId)
 }

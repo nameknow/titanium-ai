@@ -39,39 +39,39 @@ private data class DocSection(
 
 private val TitaniumDocs = listOf(
     DocSection(
-        title = "Çoklu API Havuzu & Modele Özel API",
-        summary = "Tek sağlayıcıya birden fazla anahtar ekleyin; limit dolunca sistem otomatik devir yapar.",
+        title = "Projeler, Sabit Bilgi Kartları ve Yerel Hafıza",
+        summary = "4 katmanlı prompt-cache dostu bağlam motoruyla uzun soluklu düşünme ve mimari çalışmalar yürütün.",
         bullets = listOf(
-            "Otomatik Kota Devri: 429 (hız sınırı), 402 (kota), 401/403 (yetki) veya 503 hatalarında havuzdaki bir sonraki aktif anahtara anında geçilir; hatalı anahtar dinlenmeye alınır.",
-            "Modele Özel API: API ekranındaki 'Modele Özel API' sekmesinden belirli bir modele özel API anahtarı, proxy Base URL veya protokol biçimi bağlayabilirsiniz.",
-            "Tam Güvenlik: Tüm anahtarlar ve model bağlantıları Android Keystore (AES-256-GCM) ile şifrelenir; API ve ayar sayfalarında ekran görüntüsü koruması (FLAG_SECURE) açıktır."
+            "Projeler: Her proje için özel talimat ve açılıp kapatılabilen sabit bilgi kartları tanımlayın; proje içinden yeni sohbet başlatın veya '+' menüsünden mevcut sohbete proje bağlayın.",
+            "Şeffaf Yerel Hafıza: Çalışma Tarzı, Projeler ve İlkeler kategorilerindeki tercihlerinizi cihazda tutun; istediğiniz maddeyi tek dokunuşla açıp kapatın veya asistan yanıtlarından doğrudan ekleyin.",
+            "Prompt-Cache Öneki: Sistem çekirdeği, proje katmanı ve hafıza katmanı deterministik sırada kalarak sağlayıcı önbellek isabetini yüksek tutar."
         )
     ),
     DocSection(
-        title = "Çok-Kategorili Modeller ve Görsel Üretimi",
-        summary = "Sohbet ve görsel modellerini tek katalogda yönetin; doğrudan veya sohbetten aracılı görsel üretin.",
+        title = "Bağlam Müfettişi, Oturum Sıkıştırma ve Dallandırma",
+        summary = "Token bütçesini canlı izleyin, uzun sohbetleri karar kaybı olmadan sıkıştırın ve alternatif dallar açın.",
         bullets = listOf(
-            "Sağlayıcı Desteği: Hugging Face Inference Providers (FLUX.1-schnell, SDXL), Cloudflare Workers AI, Gemini Imagen 3 ve OpenAI Images (gpt-image-1 / DALL-E 3).",
-            "Sohbetten Aracılı Üretim (generate_image): Sohbet ederken görsel istediğinizde model, Modeller ekranında yıldızladığınız varsayılan görsel modelini çağırıp görseli sohbete ekler.",
-            "Kaydet, Paylaş ve Tam Ekran: Üretilen her görsel tek dokunuşla tam ekran açılır, Pictures/TitaniumAI klasörüne kaydedilir veya paylaşılır."
+            "Bağlam Müfettişi: Üst çubuktaki analiz simgesinden Sistem, Proje, Hafıza, Özet ve Mesajlar katmanlarının Türkçe-duyarlı token dağılımını görün.",
+            "Gerçek Oturum Sıkıştırma: Alınan kararları, kesin kısıtları, mimari varsayımları ve açık soruları koruyan yapılandırılmış özet üretir; hata durumunda mevcut geçmişe dokunmaz.",
+            "Mesajdan Dallandırma: Herhangi bir mesajın menüsünden 'Buradan Dallandır' diyerek ana sohbeti bozmadan alternatif analiz yolları deneyin."
         )
     ),
     DocSection(
-        title = "Sohbet Kontrol Menüsü ve Genişletilmiş Sağlayıcılar",
-        summary = "Tek dokunuşlu '+' panelinden model, akıl yürütme çabası ve web aramasını sade kartlarla yönetin.",
+        title = "Pasif Web İzni, Arka Plan Üretimi ve Kayıpsız Düzenleme",
+        summary = "Yalnızca gerektiğinde web araması yapılır; sohbet değiştirseniz bile uzun yanıtlar arka planda sürer.",
         bullets = listOf(
-            "Çaba Kontrolü: Destekleyen modellerde Kapalı, Düşük, Orta (Önerilen) veya Yüksek akıl yürütme düzeyini alt sayfadan seçin.",
-            "Web Araması Anahtarı: Tek anahtarla otonom web araması ve sayfa okuma araçlarını açıp kapatın; aktifken sohbet çubuğunda canlı rozet görünür.",
-            "20 Sağlayıcı & 55+ Hazır Model: OpenRouter, Gemini, Anthropic, OpenAI, Kimi (Moonshot), DeepSeek, xAI, Groq, Mistral, NVIDIA NIM, Qwen, Z.AI, MiniMax ve daha fazlası doğrudan desteklenir."
+            "Pasif Web İzni: Web araması '+' menüsünde pasif bir izin olarak açıktır; normal sohbet ve analizlerde sıfır arama yapar, yalnızca canlı veri/doğrulama gerektiğinde devreye girer.",
+            "Ölmeyen Arka Plan Üretimi: Başka sohbete geçtiğinizde üretim durmaz; yanıtlar ~800 ms aralıklarla SQLite'a artımlı yazılır ve ForegroundService ile korunur.",
+            "Kayıpsız Düzenle & Yeniden Üret: Yeni akış ağdan gelmeye başlamadan eski mesajlar silinmez; 429 veya ağ hatasında önceki yanıt otomatik geri yüklenir."
         )
     ),
     DocSection(
-        title = "Akıllı Web Araştırması, Atıflar ve Güvenlik Kilitleri",
-        summary = "Hızlı/Derin web araması, çoklu [1, 2] atıflar ve SSRF/MCP korumaları tek akışta çalışır.",
+        title = "Güvenlik, Veri Sızdırma Koruması ve Sticky API Havuzu",
+        summary = "Özel veri koruması, Keystore AES-256-GCM şifreleme ve önbellek dostu anahtar devri.",
         bullets = listOf(
-            "Hızlı & Derin Arama: Hızlı mod tek LLM çağrısıyla kanıt paketler; GitHub reposu veya aktif MCP varken gereksiz web aramasını otomatik atlar.",
-            "Çoklu Atıflar ve Tablolar: [1, 2, 3] birleşik atıfları ayrı tıklanabilir rozetler olarak açılır; tablolar kod içi dikey çizgileri (|) korur.",
-            "Güvenlik & Bütçe: WebPageReader yerel/özel IP aralıklarını (SSRF) ve güvenli olmayan yönlendirmeleri engeller; ajan tur bütçesi 8 adım / 32.000 karakterle dengelenir."
+            "Kirli Bağlam (Taint) Koruması: Aynı turda GitHub veya MCP ile özel veri okunduğunda, dışarıya giden web_search / web_read_page çağrıları otomatik kullanıcı onayına düşer.",
+            "Sticky API Havuzu: Çalışan anahtarda kalarak prompt önbelleğini korur; yalnızca 429/402/401/502/503 hatalarında sıradaki sağlıklı anahtara geçer.",
+            "Yerel Ağ (Ollama) & Keystore: Public internette HTTPS zorunludur; yerel ağda .local/.lan/.ts.net adresleri desteklenir. Tüm anahtarlar Android Keystore ile şifrelenir."
         )
     )
 )
@@ -117,7 +117,7 @@ fun DocsScreen(onOpenDrawer: () -> Unit) {
                 )
                 Spacer(modifier = Modifier.height(4.dp))
                 Text(
-                    text = "Çoklu API havuzları, 20 sağlayıcı, görsel üretimi, akıllı Çaba kontrolü ve güvenlik kilitleri.",
+                    text = "Projeler, yerel hafıza, bağlam müfettişi, sıkıştırma, dallandırma, pasif web izni ve veri sızdırma koruması.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = palette.onSurfaceVariant
                 )
