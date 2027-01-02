@@ -25,11 +25,9 @@ import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Menu
 import androidx.compose.material.icons.outlined.Psychology
 import androidx.compose.material.icons.outlined.Search
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -43,7 +41,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.titaniumai.app.components.EditorialChoiceChip
+import com.titaniumai.app.components.EditorialTextField
 import com.titaniumai.app.components.LocalTitaniumFeedback
+import com.titaniumai.app.components.editorialSwitchColors
 import com.titaniumai.app.data.ChatController
 import com.titaniumai.app.data.MemoryCategory
 import com.titaniumai.app.data.MemoryItem
@@ -101,16 +102,13 @@ fun MemoryScreen(
             }
         }
 
-        OutlinedTextField(
+        EditorialTextField(
             value = query,
             onValueChange = { query = it },
-            placeholder = { Text("Hafızada ara...") },
+            placeholder = "Hafızada ara...",
             leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null, modifier = Modifier.size(18.dp)) },
             singleLine = true,
-            shape = RoundedCornerShape(14.dp),
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 4.dp)
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
         )
 
         Row(
@@ -118,18 +116,18 @@ fun MemoryScreen(
             modifier = Modifier
                 .fillMaxWidth()
                 .horizontalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp, vertical = 6.dp)
+                .padding(horizontal = 16.dp, vertical = 8.dp)
         ) {
-            FilterChip(
+            EditorialChoiceChip(
+                label = "Tümü",
                 selected = selectedCategory == null,
-                onClick = { selectedCategory = null },
-                label = { Text("Tümü") }
+                onClick = { selectedCategory = null }
             )
             MemoryCategory.entries.forEach { cat ->
-                FilterChip(
+                EditorialChoiceChip(
+                    label = cat.label,
                     selected = selectedCategory == cat,
-                    onClick = { selectedCategory = cat },
-                    label = { Text(cat.label) }
+                    onClick = { selectedCategory = cat }
                 )
             }
         }
@@ -232,7 +230,11 @@ private fun MemoryItemCard(
                 color = palette.accent,
                 modifier = Modifier.weight(1f)
             )
-            Switch(checked = item.enabled, onCheckedChange = onToggle)
+            Switch(
+                checked = item.enabled,
+                onCheckedChange = onToggle,
+                colors = editorialSwitchColors()
+            )
             IconButton(onClick = onDelete, modifier = Modifier.size(48.dp)) {
                 Icon(Icons.Outlined.DeleteOutline, "Sil", tint = palette.onSurfaceVariant, modifier = Modifier.size(18.dp))
             }

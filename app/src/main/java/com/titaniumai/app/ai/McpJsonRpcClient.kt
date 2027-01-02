@@ -135,7 +135,7 @@ class McpJsonRpcClient(
             put("capabilities", buildJsonObject {})
             put("clientInfo", buildJsonObject {
                 put("name", "TitaniumAI")
-                put("version", "6.0.0")
+                put("version", "6.1.0")
             })
         }
         val resp = sendRpc(endpointUrl, bearerToken, null, "initialize", params)

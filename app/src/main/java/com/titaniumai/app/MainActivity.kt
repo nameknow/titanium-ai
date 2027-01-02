@@ -1,10 +1,15 @@
 package com.titaniumai.app
 
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
@@ -28,6 +33,8 @@ import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.core.content.ContextCompat
 import com.titaniumai.app.components.ApiKeyLoadState
 import com.titaniumai.app.components.LocalTitaniumFeedback
 import com.titaniumai.app.components.SplitNavigationDrawer
@@ -68,9 +75,11 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 private fun TitaniumApp(container: AppContainer) {
+    val context = LocalContext.current
     val settings by container.settingsStore.settings.collectAsState()
     val sessions by container.chatController.sessions.collectAsState()
     val activeSessionId by container.chatController.activeSessionId.collectAsState()
+    val generatingSessionIds by container.chatController.generatingSessionIds.collectAsState()
 
     var currentScreen by rememberSaveable(stateSaver = AppScreenSaver) {
         mutableStateOf(AppScreen.CHAT)
@@ -79,6 +88,24 @@ private fun TitaniumApp(container: AppContainer) {
     var apiKeyState by remember { mutableStateOf(ApiKeyLoadState.Loading) }
     var onboardingEvaluated by rememberSaveable { mutableStateOf(false) }
     var showOnboarding by rememberSaveable { mutableStateOf(false) }
+    var notificationPrompted by rememberSaveable { mutableStateOf(false) }
+
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { }
+
+    LaunchedEffect(generatingSessionIds) {
+        if (generatingSessionIds.isNotEmpty() && !notificationPrompted && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            notificationPrompted = true
+            val granted = ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.POST_NOTIFICATIONS
+            ) == PackageManager.PERMISSION_GRANTED
+            if (!granted) {
+                notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            }
+        }
+    }
 
     LaunchedEffect(currentScreen, settings.onboardingDismissed) {
         val hasKey = withContext(Dispatchers.IO) { container.vault.hasAnyApiKey() }
