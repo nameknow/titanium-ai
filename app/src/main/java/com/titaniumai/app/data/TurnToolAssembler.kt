@@ -78,13 +78,13 @@ internal class TurnToolAssembler(
 
         if (!isContinuation && saveGeneratedImage != null) {
             val defaultImgModel = DefaultCatalog.resolveDefaultImageModel(availableModels, settings.defaultImageModelId)
+            val hasImgKey = defaultImgModel != null && KeyRotationPool.resolveCandidates(vault, defaultImgModel).isNotEmpty()
             val cfReady = defaultImgModel?.provider != ProviderId.CLOUDFLARE ||
                 vault.getCloudflareAccountId().isNotBlank() ||
                 !vault.getModelApiBinding(defaultImgModel.uniqueKey)?.customBaseUrl.isNullOrBlank()
-            if (defaultImgModel != null && cfReady &&
-                KeyRotationPool.resolveCandidates(vault, defaultImgModel).isNotEmpty() &&
-                usedNames.add(ImageGenTool.TOOL_NAME)
-            ) {
+            if (defaultImgModel != null && hasImgKey && !cfReady) {
+                onWarning("Cloudflare görsel üretimi için API ekranından Account ID girin.")
+            } else if (defaultImgModel != null && hasImgKey && cfReady && usedNames.add(ImageGenTool.TOOL_NAME)) {
                 tools.add(
                     ImageGenTool(
                         vault = vault,

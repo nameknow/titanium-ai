@@ -200,7 +200,7 @@ fun ThinkingInlineRow(
                     Text(
                         text = thinking.trim(),
                         style = MaterialTheme.typography.bodySmall.copy(lineHeight = 19.sp),
-                        color = palette.onSurfaceVariant.copy(alpha = 0.86f)
+                        color = palette.onSurfaceVariant.copy(alpha = if (palette.isDark) 0.86f else 1f)
                     )
                 }
             }

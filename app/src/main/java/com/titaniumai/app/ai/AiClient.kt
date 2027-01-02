@@ -161,7 +161,8 @@ class AiClient(
         var streamOptionsRetries = 0
         var cacheRetries = 0
         var reasoningRetries = 0
-        var emitted = false
+        var emittedText = false
+        var emittedAnyChunk = false
 
         while (true) {
             val request = ProtocolRequest(
@@ -172,17 +173,20 @@ class AiClient(
                 dynamicTurnContext = options.dynamicTurnContext, sessionId = options.sessionId
             )
             try {
-                return AiError.withRetry(maxRetries = if (allowRetries) 2 else 0, canRetry = { !emitted }) {
+                return AiError.withRetry(maxRetries = if (allowRetries) 2 else 0, canRetry = { !emittedAnyChunk }) {
                     protocol.stream(request) { chunk ->
-                        if (chunk.textDelta.isNotEmpty()) emitted = true
-                        if (chunk.textDelta.isNotEmpty() || chunk.thinkingDelta.isNotEmpty()) onOutputEmitted()
+                        if (chunk.textDelta.isNotEmpty()) emittedText = true
+                        if (chunk.textDelta.isNotEmpty() || chunk.thinkingDelta.isNotEmpty()) {
+                            emittedAnyChunk = true
+                            onOutputEmitted()
+                        }
                         onChunk(chunk)
                     }
                 }
             } catch (c: CancellationException) {
                 throw c
             } catch (err: AiError) {
-                if (emitted) throw err
+                if (emittedText) throw err
                 if (CapabilityFallback.isStreamOptionsParamError(err) && streamOptionsRetries < 1) {
                     val next = CapabilityFallback.nextStreamOptionsFallback(streamOptionsOverride) ?: throw err
                     streamOptionsOverride = next; fallbackCache.setStreamOptionsOverride(model.uniqueKey, next)

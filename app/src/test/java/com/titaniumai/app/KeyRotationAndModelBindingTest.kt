@@ -207,4 +207,33 @@ class KeyRotationAndModelBindingTest {
         assertTrue(failed)
         assertEquals(1, callsAfterThink.size)
     }
+
+    @Test
+    fun singleKeyWithRetryDoesNotRetryAfterThinkingDelta() = kotlinx.coroutines.test.runTest {
+        val singleSecrets = PoolTestSecrets(
+            pools = mapOf(
+                ProviderId.GEMINI to listOf(ApiKeyEntry(id = "only1", label = "Only", apiKey = "single-key"))
+            )
+        )
+        var attempts = 0
+        val proto = object : com.titaniumai.app.ai.ChatProtocol {
+            override suspend fun stream(
+                request: com.titaniumai.app.ai.ProtocolRequest,
+                onChunk: (com.titaniumai.app.ai.StreamChunk) -> Unit
+            ): com.titaniumai.app.ai.ProtocolStreamResult {
+                attempts++
+                onChunk(com.titaniumai.app.ai.StreamChunk(thinkingDelta = "partial thought"))
+                throw AiError.ServerError(httpCode = 503)
+            }
+        }
+        val client = com.titaniumai.app.ai.AiClient(singleSecrets, geminiProtocol = proto)
+        var threw = false
+        try {
+            client.streamReply(testModel, emptyList(), "", com.titaniumai.app.data.ReasoningEffort.OFF, emptyMap()) {}
+        } catch (_: AiError.ServerError) {
+            threw = true
+        }
+        assertTrue(threw)
+        assertEquals(1, attempts)
+    }
 }

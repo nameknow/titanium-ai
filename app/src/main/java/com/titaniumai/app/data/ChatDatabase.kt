@@ -76,22 +76,22 @@ class ChatDatabase(
 
     override fun deleteSession(sessionId: String) {
         val paths = listMessages(sessionId).flatMap { it.attachments }.map { it.filePath }
-        AttachmentProcessor.deleteFiles(paths)
         inTransaction { db ->
             db.delete("messages", "session_id = ?", arrayOf(sessionId))
             runCatching { db.delete("messages_fts", "session_id = ?", arrayOf(sessionId)) }.getOrNull()
             db.delete("sessions", "id = ?", arrayOf(sessionId))
         }
+        AttachmentProcessor.deleteFiles(paths)
     }
 
     override fun clearAllChats() {
         val paths = listSessions().flatMap { listMessages(it.id) }.flatMap { it.attachments }.map { it.filePath }
-        AttachmentProcessor.deleteFiles(paths)
         inTransaction { db ->
             db.delete("messages", null, null)
             runCatching { db.delete("messages_fts", null, null) }.getOrNull()
             db.delete("sessions", null, null)
         }
+        AttachmentProcessor.deleteFiles(paths)
     }
 
     override fun listMessages(sessionId: String): List<ChatMessage> {
@@ -116,8 +116,23 @@ class ChatDatabase(
     override fun upsertMessage(msg: ChatMessage) = upsertMessageInternal(writableDatabase, msg)
 
     override fun deleteMessage(messageId: String) {
+        val candidatePaths = mutableListOf<String>()
+        readableDatabase.rawQuery(
+            "SELECT attachment_paths FROM messages WHERE id = ? AND attachment_paths != ''",
+            arrayOf(messageId)
+        ).use { c ->
+            while (c.moveToNext()) {
+                ChatDatabaseMappers.decodeStoredAttachments(c.getString(0)).forEach { att ->
+                    if (att.filePath.isNotBlank()) candidatePaths.add(att.filePath)
+                }
+            }
+        }
         writableDatabase.delete("messages", "id = ?", arrayOf(messageId))
         runCatching { writableDatabase.delete("messages_fts", "message_id = ?", arrayOf(messageId)) }.getOrNull()
+        if (candidatePaths.isNotEmpty()) {
+            val stillReferenced = allReferencedAttachmentPaths()
+            AttachmentProcessor.deleteFiles(candidatePaths.filterNot { it in stillReferenced })
+        }
     }
 
     override fun deleteMessagesFrom(sessionId: String, fromCreatedAt: Long) {

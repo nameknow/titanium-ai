@@ -72,6 +72,20 @@ fun GeneratedImageCard(
     var missing by remember(attachment.filePath) { mutableStateOf(false) }
     var showFullscreen by remember(attachment.filePath) { mutableStateOf(false) }
 
+    val triggerSave: () -> Unit = {
+        scope.launch {
+            val ok = withContext(Dispatchers.IO) { saveImageToGallery(context, attachment) }
+            if (ok) feedback.showInfo("Görsel galeriye kaydedildi", haptic = true)
+            else feedback.showError("Görsel kaydedilemedi")
+        }
+    }
+    val permissionLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+        contract = androidx.activity.result.contract.ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) triggerSave()
+        else feedback.showError("Depolama izni verilmedi; Paylaş ile kaydedebilirsiniz.")
+    }
+
     LaunchedEffect(attachment.filePath) {
         val loaded = withContext(Dispatchers.IO) { decodeSampledBitmap(attachment.filePath, maxDim = 1280) }
         bitmap = loaded
@@ -136,13 +150,9 @@ fun GeneratedImageCard(
                                 context, android.Manifest.permission.WRITE_EXTERNAL_STORAGE
                             ) != android.content.pm.PackageManager.PERMISSION_GRANTED
                         ) {
-                            feedback.showError("Android 8-9'da galeri kaydı için depolama izni gerekir; Paylaş ile kaydedebilirsiniz.")
+                            permissionLauncher.launch(android.Manifest.permission.WRITE_EXTERNAL_STORAGE)
                         } else {
-                            scope.launch {
-                                val ok = withContext(Dispatchers.IO) { saveImageToGallery(context, attachment) }
-                                if (ok) feedback.showInfo("Görsel galeriye kaydedildi", haptic = true)
-                                else feedback.showError("Görsel kaydedilemedi")
-                            }
+                            triggerSave()
                         }
                     },
                     modifier = Modifier.heightIn(min = 48.dp)

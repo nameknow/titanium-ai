@@ -181,7 +181,7 @@ private fun InstalledMcpServerCard(
                 Text(
                     text = statusSummary,
                     style = MaterialTheme.typography.labelMedium,
-                    color = if (needsToken || discoveryResult?.success == false) palette.errorText else palette.onSurfaceVariant.copy(alpha = 0.85f)
+                    color = if (needsToken || discoveryResult?.success == false) palette.errorText else palette.onSurfaceVariant.copy(alpha = if (palette.isDark) 0.85f else 1f)
                 )
             }
             Switch(checked = server.enabled, onCheckedChange = onToggle)

@@ -62,6 +62,7 @@ import kotlinx.coroutines.withContext
 private val OnboardingProviders = listOf(
     ProviderId.OPENROUTER,
     ProviderId.GEMINI,
+    ProviderId.HUGGINGFACE,
     ProviderId.ANTHROPIC,
     ProviderId.OPENAI,
     ProviderId.OLLAMA
@@ -98,7 +99,7 @@ fun OnboardingSheet(
 
     val guide = OnboardingGuide.forProvider(selected)
     val successColor = if (palette.isDark) Color(0xFF81C784) else Color(0xFF2E7D32)
-    val warningColor = if (palette.isDark) Color(0xFFE6A23C) else Color(0xFFB45309)
+    val warningColor = palette.accent
     val canStart = if (selected == ProviderId.OLLAMA) ollamaUrl.isNotBlank() else apiKey.isNotBlank()
     val showLanWarning = selected == ProviderId.OLLAMA && isRawLanIpv4HttpUrl(ollamaUrl)
 

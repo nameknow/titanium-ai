@@ -86,7 +86,7 @@ object EvidencePacker {
         if (PRICE_STRONG_TERMS.any { containsTokenOrPhrase(lower, it) }) return QueryIntent.PRICE_SHOPPING
         val hasNeKadar = lower.contains("ne kadar") && !lower.contains("ne kadara")
         val hasHardware = HARDWARE_SHOPPING_TERMS.any { containsTokenOrPhrase(lower, it) }
-        if (hasNeKadar && hasHardware && NON_PRICE_QUANTITY_TERMS.none { lower.contains(it) }) {
+        if (hasNeKadar && hasHardware && NON_PRICE_QUANTITY_TERMS.none { containsTokenOrPhrase(lower, it) }) {
             return QueryIntent.PRICE_SHOPPING
         }
         if (NEWS_TERMS.any { lower.contains(it) }) return QueryIntent.NEWS_RECENCY
@@ -263,8 +263,11 @@ object EvidencePacker {
             .toSet()
 
     private fun containsTokenOrPhrase(lower: String, term: String): Boolean =
-        if (term.length <= 4 && term.none { it == ' ' }) Regex("""\b${Regex.escape(term)}\b""").containsMatchIn(lower)
-        else lower.contains(term)
+        if (term.length <= 4 && term.none { it == ' ' }) {
+            Regex("""(?<![\p{L}\p{N}_])${Regex.escape(term)}(?![\p{L}\p{N}_])""").containsMatchIn(lower)
+        } else {
+            lower.contains(term)
+        }
 
     private fun parseAgeDays(rawDate: String, today: LocalDate): Long? {
         val match = ISO_DATE_REGEX.find(rawDate) ?: return null

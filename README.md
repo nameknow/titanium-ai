@@ -1,17 +1,17 @@
-# Titanium AI v5.0.0
+# Titanium AI v5.0.2
 
 Android için Claude tarzı sıcak editorial tasarımlı, BYOK (kendi anahtarını getir), çoklu API havuzlu, görsel üretim destekli ve MCP uyumlu yapay zeka istemcisi.
 
-## v5.0.0 Yenilikleri
+## v5.0.2 Yenilikleri
 
-- **Claude Warm Editorial Material 3 Yeniden Tasarımı:** Sıcak krem/kömür palet (`#FAF9F5` / `#1B1A18`), terracotta vurgu (`#C96442` / `#DE7E5B`), serif başlıklar ve yeni alt-çizgili editorial sekme bileşeni (`TitaniumEditorialTabs`).
-- **Çoklu API Havuzu & Otomatik Kota Devri (`KeyRotationPool`):** Tek sağlayıcıya birden fazla API anahtarı ekleyin; `429`, `402`, `401/403` veya `503` hatalarında otomatik olarak sıradaki aktif anahtara geçilir.
-- **Modele Özel API (`ModelApiBinding`):** Herhangi bir model için sağlayıcı havuzundan bağımsız özel API anahtarı, proxy Base URL ve protokol biçimi tanımlayın.
+- **Claude Warm Editorial Material 3 & WCAG AA Kontrast:** Sıcak krem/kömür palet (`#FAF9F5` / `#1B1A18`), AA uyumlu terracotta vurgu (`#A84826` / `#DE7E5B`), serif başlıklar, kaydırılabilir editorial sekmeler (`TitaniumEditorialTabs`) ve alt adım `BackHandler` desteği.
+- **Çoklu API Havuzu & Otomatik Kota Devri (`KeyRotationPool`):** Tek sağlayıcıya birden fazla API anahtarı ekleyin; `429`, `402`, `401/403`, `502` veya `503` hatalarında monotonik cooldown korumasıyla sıradaki aktif anahtara geçilir.
+- **Modele Özel API (`ModelApiBinding`):** Herhangi bir model için sağlayıcı havuzundan bağımsız özel API anahtarı, proxy Base URL ve protokol biçimi tanımlayın (`customBaseUrl`-only bağlamalarda havuz devri korunur).
 - **Çok-Kategorili Modeller & Görsel Üretimi (`ImageGenProtocol` + `generate_image`):**
   - Hugging Face Inference Providers (`FLUX.1-schnell`, `SDXL`), Cloudflare Workers AI, Google Gemini Imagen 3 ve OpenAI Images (`gpt-image-1` / `DALL-E 3`).
-  - Sohbet modelleri `generate_image` aracıyla Modeller ekranında yıldızladığınız varsayılan görsel modeline aracılık eder; üretilen görseller sohbet içinde `GeneratedImageCard` ile tam ekran açılır, galeriye kaydedilir veya paylaşılır.
-- **Keşif Motoru (`ThinkingStyle.INVENTION`):** Sohbet kontrol panelinde Dengeli / Keşif (İlk İlkeler) seçici — yalnızca dinamik tur bağlamına eklenerek Prompt Caching önbelleğini sıcak tutar.
-- **v4.0 Canlı & Denetim Hata Kilitleri:** Çoklu atıf `[1, 2, 3]` desteği, kod içi `|` koruyan tablo ayrıştırıcısı, GitHub/MCP aktifken akıllı Hızlı Arama atlaması, `WebPageReader` SSRF IP ve yönlendirme koruması, 8 adım / 32.000 karakter ajan bütçesi ve CI `IntrinsicSize = 0` statik kapısı.
+  - 12 MB bellek korumalı akış okuyucu, URL-safe/MIME Base64 çözümü, sohbet içi `GeneratedImageCard` (API 26–28 runtime depolama izni + API 29+ MediaStore + `FileProvider` paylaşım).
+- **Keşif Motoru (`ThinkingStyle.INVENTION`):** İlk İlkeler & Tersine Çevirme 4 eksenli dinamik tur bağlamı — Prompt Caching önbelleğini sıcak tutar.
+- **Güvenlik, Arama, Markdown & Test Katmanı:** Fail-closed DNS + `::ffff:` IPv6 SSRF engeli + 512 KB `WebPageReader` limiti, `[1, 2-3]` çoklu/aralık atıf ve kod içi `|` tablo ayrıştırıcısı, `McpSchemaTrimmer` derinlik budaması, Robolectric Compose UI testleri (`ComposeUiSmokeTest`) ve `androidTest` enstrümantasyon süiti.
 
 ## Mimari & CI Kalite Kapıları
 

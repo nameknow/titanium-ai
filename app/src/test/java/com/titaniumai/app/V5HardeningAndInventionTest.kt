@@ -44,7 +44,9 @@ class V5HardeningAndInventionTest {
     fun evidencePackerDoesNotMisclassifyDurationQuestionAsPrice() {
         assertEquals(QueryIntent.GENERAL, EvidencePacker.classifyIntent("Bu uçuş ne kadar sürer?"))
         assertEquals(QueryIntent.GENERAL, EvidencePacker.classifyIntent("Bu program ne kadar hızlı?"))
+        assertEquals(QueryIntent.GENERAL, EvidencePacker.classifyIntent("Bu tatil kaç gün sürer?"))
         assertEquals(QueryIntent.PRICE_SHOPPING, EvidencePacker.classifyIntent("RTX 5070 ne kadar"))
+        assertEquals(QueryIntent.PRICE_SHOPPING, EvidencePacker.classifyIntent("RTX 5070 güncel ne kadar"))
         assertEquals(QueryIntent.PRICE_SHOPPING, EvidencePacker.classifyIntent("RTX 5070 ne kadara satılıyor?"))
     }
 

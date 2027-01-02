@@ -102,7 +102,7 @@ internal fun DrawerSessionRow(
                     Icon(
                         imageVector = Icons.Rounded.MoreVert,
                         contentDescription = "Sohbet seçenekleri",
-                        tint = palette.onSurfaceVariant.copy(alpha = 0.8f),
+                        tint = palette.onSurfaceVariant.copy(alpha = if (palette.isDark) 0.8f else 1f),
                         modifier = Modifier.size(18.dp)
                     )
                 }

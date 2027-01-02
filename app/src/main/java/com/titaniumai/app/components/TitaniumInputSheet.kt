@@ -167,7 +167,7 @@ fun TitaniumTextField(
                             Text(
                                 text = placeholder,
                                 style = MaterialTheme.typography.bodyLarge,
-                                color = palette.onSurfaceVariant.copy(alpha = 0.7f),
+                                color = palette.onSurfaceVariant.copy(alpha = if (palette.isDark) 0.7f else 1f),
                                 maxLines = if (singleLine) 1 else 2,
                                 overflow = TextOverflow.Ellipsis
                             )
