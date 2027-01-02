@@ -54,12 +54,10 @@ class ChatDatabase(
             }.getOrNull()
         }
         if (result.isEmpty()) {
-            val likeTerms = ftsTokens.ifEmpty { listOf(clean) }
-            val whereClause = likeTerms.joinToString(" AND ") { "content LIKE ? COLLATE NOCASE" }
-            val args = likeTerms.map { "%$it%" }.toTypedArray()
+            val like = "%$clean%"
             readableDatabase.rawQuery(
-                "SELECT DISTINCT session_id FROM messages WHERE $whereClause",
-                args
+                "SELECT DISTINCT session_id FROM messages WHERE content LIKE ? COLLATE NOCASE",
+                arrayOf(like)
             ).use { c ->
                 while (c.moveToNext()) result.add(c.getString(0))
             }
@@ -72,23 +70,32 @@ class ChatDatabase(
     }
 
     override fun deleteSession(sessionId: String) {
-        val paths = listMessages(sessionId).flatMap { it.attachments }.map { it.filePath }
+        val candidatePaths = listMessages(sessionId)
+            .flatMap { it.attachments }
+            .map { it.filePath }
+            .filter { it.isNotBlank() }
+            .distinct()
         inTransaction { db ->
             db.delete("messages", "session_id = ?", arrayOf(sessionId))
             runCatching { db.delete("messages_fts", "session_id = ?", arrayOf(sessionId)) }.getOrNull()
             db.delete("sessions", "id = ?", arrayOf(sessionId))
         }
-        AttachmentProcessor.deleteFiles(paths)
+        deleteUnreferencedAttachments(candidatePaths)
     }
 
     override fun clearAllChats() {
-        val paths = listSessions().flatMap { listMessages(it.id) }.flatMap { it.attachments }.map { it.filePath }
+        val candidatePaths = listSessions()
+            .flatMap { listMessages(it.id) }
+            .flatMap { it.attachments }
+            .map { it.filePath }
+            .filter { it.isNotBlank() }
+            .distinct()
         inTransaction { db ->
             db.delete("messages", null, null)
             runCatching { db.delete("messages_fts", null, null) }.getOrNull()
             db.delete("sessions", null, null)
         }
-        AttachmentProcessor.deleteFiles(paths)
+        deleteUnreferencedAttachments(candidatePaths)
     }
 
     override fun listMessages(sessionId: String): List<ChatMessage> {
@@ -126,10 +133,7 @@ class ChatDatabase(
         }
         writableDatabase.delete("messages", "id = ?", arrayOf(messageId))
         runCatching { writableDatabase.delete("messages_fts", "message_id = ?", arrayOf(messageId)) }.getOrNull()
-        if (candidatePaths.isNotEmpty()) {
-            val stillReferenced = allReferencedAttachmentPaths()
-            AttachmentProcessor.deleteFiles(candidatePaths.filterNot { it in stillReferenced })
-        }
+        deleteUnreferencedAttachments(candidatePaths)
     }
 
     override fun deleteMessagesFrom(sessionId: String, fromCreatedAt: Long) {
@@ -246,6 +250,14 @@ class ChatDatabase(
         )
     }
 
+    private fun deleteUnreferencedAttachments(candidatePaths: List<String>) {
+        if (candidatePaths.isEmpty()) return
+        val stillReferenced = allReferencedAttachmentPaths()
+        val removable = candidatePaths.filterNot { it in stillReferenced }
+        if (removable.isNotEmpty()) {
+            AttachmentProcessor.deleteFiles(removable)
+        }
+    }
 
     private fun inTransaction(block: (SQLiteDatabase) -> Unit) {
         val db = writableDatabase

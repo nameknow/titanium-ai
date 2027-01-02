@@ -267,13 +267,11 @@ class ChatController(
             showNotice("Yanıt üretimi sürerken mesaj silinemez", NoticeTone.WARNING)
             return false
         }
-        val target = _messages.value.firstOrNull { it.id == messageId } ?: return false
+        val exists = _messages.value.any { it.id == messageId }
+        if (!exists) return false
         _messages.value = _messages.value.filterNot { it.id == messageId }
         scope.launch {
-            withContext(ioDispatcher) {
-                AttachmentProcessor.deleteFiles(target.attachments.map { it.filePath })
-                db.deleteMessage(messageId)
-            }
+            withContext(ioDispatcher) { db.deleteMessage(messageId) }
         }
         return true
     }

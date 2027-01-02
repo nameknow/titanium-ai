@@ -244,6 +244,11 @@ internal class ChatTurnDispatcher(
                         .orEmpty()
                 }
             } else emptyMap()
+            val existingSession = sessionManager.findById(sessionId)
+            val (activeProject, projectNotes) = workspaceState.loadProjectContext(
+                existingSession?.projectId ?: getPendingProjectId()
+            )
+            val activeMemories = workspaceState.loadEnabledMemories()
             turnExecutor.executeTurn(
                 TurnExecutionRequest(
                     model = model,
@@ -256,6 +261,11 @@ internal class ChatTurnDispatcher(
                     detectedRepo = detectedRepo,
                     isContinuation = true,
                     availableModels = available,
+                    activeProject = activeProject,
+                    activeProjectNotes = projectNotes,
+                    activeMemories = activeMemories,
+                    sessionSummary = existingSession?.summaryText.orEmpty(),
+                    summaryCutoffCreatedAt = existingSession?.summaryCutoffCreatedAt ?: 0L,
                     onUpdate = { snap ->
                         scope.launch {
                             generationTracker.updateMessage(sessionId, snap, getActiveSessionId(), getMessages(), setMessages)

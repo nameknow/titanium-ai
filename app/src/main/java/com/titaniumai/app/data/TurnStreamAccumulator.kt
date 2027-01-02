@@ -4,6 +4,7 @@ import com.titaniumai.app.ai.AgentLoopResult
 import com.titaniumai.app.ai.AgentTraceUpdate
 import com.titaniumai.app.ai.AgentTurn
 import com.titaniumai.app.ai.StreamChunk
+import com.titaniumai.app.ai.agent.ToolLeakSanitizer
 import com.titaniumai.app.ai.trace.ProcessPhaseResolver
 import com.titaniumai.app.ai.trace.TraceStep
 import kotlinx.coroutines.sync.Mutex
@@ -11,7 +12,8 @@ import kotlinx.coroutines.sync.withLock
 
 /**
  * Accumulates streaming text/thinking deltas, throttles UI & incremental SQLite writes,
- * and coordinates deferred lossless commits for edit/regenerate flows.
+ * persists mid-stream snapshots as interrupted for crash recovery, and coordinates
+ * deferred lossless commits for edit/regenerate flows.
  */
 internal class TurnStreamAccumulator(
     private val db: ChatStore,
@@ -50,7 +52,11 @@ internal class TurnStreamAccumulator(
 
     fun persistPartialIfCommitted(snapshot: ChatMessage) {
         if (!streamCommitted) return
-        runCatching { db.upsertMessage(snapshot) }.getOrNull()
+        val crashSafeSnapshot = snapshot.copy(
+            isInterrupted = true,
+            errorMessage = snapshot.errorMessage.ifBlank { CRASH_RECOVERY_REASON }
+        )
+        runCatching { db.upsertMessage(crashSafeSnapshot) }.getOrNull()
     }
 
     fun onChunk(chunk: StreamChunk) {
@@ -140,8 +146,14 @@ internal class TurnStreamAccumulator(
         }
         val finalUsage = loopResult.totalUsage
         val generatedImgs = loopResult.generatedAttachments
-        val resolvedText = textBuf.toString()
-            .ifBlank { loopResult.finalText }
+        val bufferedText = textBuf.toString()
+        val preferLoopFinal = loopResult.recoveryAttempted || ToolLeakSanitizer.containsRawToolCallLeak(bufferedText)
+        val rawResolved = if (preferLoopFinal) {
+            loopResult.finalText.ifBlank { ToolLeakSanitizer.stripRawToolCallLeak(bufferedText) }
+        } else {
+            bufferedText.ifBlank { loopResult.finalText }
+        }
+        val resolvedText = ToolLeakSanitizer.stripRawToolCallLeak(rawResolved)
             .ifBlank { if (generatedImgs.isNotEmpty()) "Görsel üretildi." else "" }
         val isEmptyFailure = resolvedText.isBlank() && generatedImgs.isEmpty()
         val emptyErr = if (resolvedThinking.isNotBlank() || finalUsage.outputTokens > 0) {
@@ -174,7 +186,7 @@ internal class TurnStreamAccumulator(
     fun buildStoppedMessage(hasText: Boolean): ChatMessage {
         val usageNow = turn.totalUsage
         return current.copy(
-            content = textBuf.toString(),
+            content = ToolLeakSanitizer.stripRawToolCallLeak(textBuf.toString()),
             thinking = thinkBuf.toString(),
             traceSteps = latestSteps,
             activePhase = ProcessPhase.IDLE,
@@ -190,7 +202,7 @@ internal class TurnStreamAccumulator(
     fun buildFailedMessage(reason: String, hasPartial: Boolean): ChatMessage {
         val usageNow = turn.totalUsage
         return current.copy(
-            content = if (hasPartial) textBuf.toString() else reason,
+            content = if (hasPartial) ToolLeakSanitizer.stripRawToolCallLeak(textBuf.toString()) else reason,
             thinking = thinkBuf.toString(),
             traceSteps = latestSteps,
             activePhase = ProcessPhase.IDLE,
@@ -207,5 +219,6 @@ internal class TurnStreamAccumulator(
     companion object {
         private const val UI_FLUSH_THROTTLE_MS: Long = 40L
         internal const val INCREMENTAL_DB_THROTTLE_MS: Long = 800L
+        internal const val CRASH_RECOVERY_REASON: String = "Yanıt üretimi tamamlanmadan kesildi"
     }
 }

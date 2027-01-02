@@ -3,6 +3,7 @@ package com.titaniumai.app.ai
 import com.titaniumai.app.ai.agent.AgentBudgetConfig
 import com.titaniumai.app.ai.agent.AgentBudgetTracker
 import com.titaniumai.app.ai.agent.ParallelToolExecutor
+import com.titaniumai.app.ai.agent.ToolLeakSanitizer
 import com.titaniumai.app.ai.trace.TraceStep
 import com.titaniumai.app.data.StoredAttachment
 
@@ -87,26 +88,20 @@ class AgentLoop(
             turn.appendStepThinking(stepResult.thinking)
 
             if (stepResult.toolCalls.isEmpty()) {
-                val needsRecovery = stepResult.text.isBlank() &&
+                val hasLeak = ToolLeakSanitizer.containsRawToolCallLeak(stepResult.text)
+                val isTransientFiller = ToolLeakSanitizer.isTransientSearchFiller(stepResult.text, turn.toolTurns.isNotEmpty())
+                val isBlankAfterWork = stepResult.text.isBlank() &&
                     (stepResult.thinking.isNotBlank() || stepResult.usage.outputTokens > 0 || turn.totalUsage.outputTokens > 0)
-                if (needsRecovery && !recoveryAttempted) {
+                if ((isBlankAfterWork || hasLeak || isTransientFiller) && !recoveryAttempted) {
                     recoveryAttempted = true
-                    turn.beginStep()
-                    val recovered = if (onRecoveryStep != null) {
-                        onRecoveryStep(turn.toolTurns, turn.combinedThinking(), chunkHandler)
-                    } else {
-                        runStep(emptyList(), turn.toolTurns, chunkHandler)
+                    if (hasLeak || isTransientFiller) {
+                        turn.addTraceLine("Ara çıktı/araç etiketi algılandı; toplanan kaynaklarla nihai yanıt derleniyor.")
+                        onTraceUpdate(AgentTraceUpdate(turn.traceMarkdown, turn.sourceCount, isRunningTool = false, steps = turn.traceSteps, inFlightToolCount = 0))
                     }
-                    turn.commitStepUsage(recovered.usage)
-                    turn.appendStepThinking(recovered.thinking)
-                    return turn.toResult(
-                        finalText = recovered.text,
-                        isTruncated = recovered.isTruncated,
-                        recoveryAttempted = true
-                    )
+                    return runFinalRecovery(turn, onRecoveryStep, runStep, chunkHandler)
                 }
                 return turn.toResult(
-                    finalText = stepResult.text,
+                    finalText = ToolLeakSanitizer.stripRawToolCallLeak(stepResult.text),
                     isTruncated = stepResult.isTruncated,
                     recoveryAttempted = recoveryAttempted
                 )
@@ -131,10 +126,13 @@ class AgentLoop(
             if (toolsUpdated) {
                 definitions = toolMap.values.map { it.definition }.sortedBy { it.name }
             }
+            if (budget.isWebBudgetExhausted()) {
+                definitions = definitions.filterNot { it.name == "web_search" || it.name == "web_read_page" }
+            }
 
             turn.recordToolTurn(
                 ToolTurnRecord(
-                    assistantText = stepResult.text,
+                    assistantText = ToolLeakSanitizer.stripRawToolCallLeak(stepResult.text),
                     assistantThinking = stepResult.thinking,
                     assistantThinkingBlocks = stepResult.thinkingBlocks,
                     calls = stepResult.toolCalls,
@@ -144,7 +142,6 @@ class AgentLoop(
             onTraceUpdate(AgentTraceUpdate(turn.traceMarkdown, turn.sourceCount, isRunningTool = false, steps = turn.traceSteps, inFlightToolCount = 0))
         }
 
-        // Step budget exhausted while tools were still requested: force one final answer without tools
         turn.addTraceLine("Maksimum araç adımı (${turn.maxSteps}) sınırına ulaşıldı; toplanan verilerle yanıt derleniyor.")
         onTraceUpdate(AgentTraceUpdate(turn.traceMarkdown, turn.sourceCount, isRunningTool = false, steps = turn.traceSteps, inFlightToolCount = 0))
 
@@ -153,29 +150,39 @@ class AgentLoop(
         turn.commitStepUsage(synthesis.usage)
         turn.appendStepThinking(synthesis.thinking)
 
-        val synthesisNeedsRecovery = synthesis.text.isBlank() &&
-            (synthesis.thinking.isNotBlank() || synthesis.usage.outputTokens > 0 || turn.totalUsage.outputTokens > 0)
+        val synthesisHasLeak = ToolLeakSanitizer.containsRawToolCallLeak(synthesis.text)
+        val synthesisNeedsRecovery = (synthesis.text.isBlank() &&
+            (synthesis.thinking.isNotBlank() || synthesis.usage.outputTokens > 0 || turn.totalUsage.outputTokens > 0)) ||
+            synthesisHasLeak
         if (synthesisNeedsRecovery && !recoveryAttempted) {
-            recoveryAttempted = true
-            turn.beginStep()
-            val recovered = if (onRecoveryStep != null) {
-                onRecoveryStep(turn.toolTurns, turn.combinedThinking(), chunkHandler)
-            } else {
-                runStep(emptyList(), turn.toolTurns, chunkHandler)
-            }
-            turn.commitStepUsage(recovered.usage)
-            turn.appendStepThinking(recovered.thinking)
-            return turn.toResult(
-                finalText = recovered.text,
-                isTruncated = recovered.isTruncated,
-                recoveryAttempted = true
-            )
+            return runFinalRecovery(turn, onRecoveryStep, runStep, chunkHandler)
         }
 
         return turn.toResult(
-            finalText = synthesis.text,
+            finalText = ToolLeakSanitizer.stripRawToolCallLeak(synthesis.text),
             isTruncated = synthesis.isTruncated,
             recoveryAttempted = recoveryAttempted
+        )
+    }
+
+    private suspend fun runFinalRecovery(
+        turn: AgentTurn,
+        onRecoveryStep: AgentRecoveryRunner?,
+        runStep: AgentStepRunner,
+        chunkHandler: (StreamChunk) -> Unit
+    ): AgentLoopResult {
+        turn.beginStep()
+        val recovered = if (onRecoveryStep != null) {
+            onRecoveryStep(turn.toolTurns, turn.combinedThinking(), chunkHandler)
+        } else {
+            runStep(emptyList(), turn.toolTurns, chunkHandler)
+        }
+        turn.commitStepUsage(recovered.usage)
+        turn.appendStepThinking(recovered.thinking)
+        return turn.toResult(
+            finalText = ToolLeakSanitizer.stripRawToolCallLeak(recovered.text),
+            isTruncated = recovered.isTruncated,
+            recoveryAttempted = true
         )
     }
 

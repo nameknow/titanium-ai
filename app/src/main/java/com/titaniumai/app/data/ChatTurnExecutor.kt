@@ -87,6 +87,9 @@ internal class ChatTurnExecutor(
         } else {
             settings.reasoningEffort
         }
+        val hasPrivatePromptContext = request.activeProject != null ||
+            request.activeProjectNotes.any { it.enabled } ||
+            request.activeMemories.any { it.enabled }
         val turn = AgentTurn(
             maxSteps = AgentLoop.DEFAULT_MAX_STEPS,
             baseUsage = TokenUsage(
@@ -95,7 +98,8 @@ internal class ChatTurnExecutor(
                 targetAssistant.cachedInputTokens
             ),
             initialSourceCount = targetAssistant.searchSourceCount,
-            initialTraceSteps = targetAssistant.traceSteps
+            initialTraceSteps = targetAssistant.traceSteps,
+            hasPrivatePromptContext = hasPrivatePromptContext
         )
         val acc = TurnStreamAccumulator(db, request, effectiveEffort, turn, clockMs)
         val warningNotice: (String) -> Unit = { msg ->

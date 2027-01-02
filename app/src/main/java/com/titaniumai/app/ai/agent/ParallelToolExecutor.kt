@@ -29,8 +29,8 @@ data class StepToolBatchResult(
 
 /**
  * Executes independent read-only, approval-free tool calls concurrently (capped by
- * `maxParallelReadOnly`) while keeping approval-required and write-capable calls
- * strictly sequential in the model's requested order.
+ * `maxParallelReadOnly`) while keeping approval-required, private-data, and write-capable
+ * calls strictly sequential in the model's requested order.
  */
 object ParallelToolExecutor {
     private sealed interface PreparedCall {
@@ -90,11 +90,10 @@ object ParallelToolExecutor {
             while (j < calls.size) {
                 val peekTool = toolMap[calls[j].name]
                 val peekMeta = peekTool?.approvalMetadata
-                val peekTaintBlocked = peekTool != null &&
-                    (isPrivateDataTool(calls[j], peekTool) || (turn.taintedWithPrivateData && isOutboundWebTool(calls[j], peekTool)))
+                val peekSequential = peekTool != null && EgressGuard.needsSequentialEvaluation(calls[j], peekTool, turn)
                 val peekParallelEligible = peekTool != null &&
                     peekTool.isReadOnly &&
-                    !peekTaintBlocked &&
+                    !peekSequential &&
                     (peekMeta == null || !peekMeta.requiresApproval || peekMeta.serverId in sessionTrustedServers)
                 if (!peekParallelEligible) break
                 val nextPrep = prepareSingle(calls[j], toolMap, turn, budget, sessionTrustedServers, onApprovalRequired, onTraceUpdate)
@@ -138,7 +137,7 @@ object ParallelToolExecutor {
                 }
                 groupItems.forEachIndexed { offset, item ->
                     val clipped = budget.recordAndClip(item.call.name, rawResults[offset])
-                    if (!clipped.isError && isPrivateDataTool(item.call, item.tool)) {
+                    if (!clipped.isError && EgressGuard.isPrivateDataTool(item.call, item.tool)) {
                         turn.markTaintedWithPrivateData()
                     }
                     appendTrace(turn, item.call, item.tool.traceType, clipped)
@@ -183,35 +182,31 @@ object ParallelToolExecutor {
             )
         }
 
-        val taintNeedsApproval = turn.taintedWithPrivateData && isOutboundWebTool(call, tool)
+        val argsPreview = formatArgumentsPreview(argsObj)
+        val egressRequest = EgressGuard.buildApprovalIfRequired(call, tool, turn, argsObj, argsPreview)
         val approvalMeta = tool.approvalMetadata
-        val needsPrompt = taintNeedsApproval || (approvalMeta != null && approvalMeta.requiresApproval && approvalMeta.serverId !in sessionTrustedServers)
-        if (needsPrompt) {
-            val req = if (taintNeedsApproval) {
-                ToolApprovalRequest(
-                    serverId = "web_egress_guard",
-                    serverName = "Dış Web İsteği",
-                    toolName = call.name,
-                    remoteToolName = call.name,
-                    argumentsPreview = formatArgumentsPreview(argsObj),
-                    reason = "Bu turda özel veri (GitHub/MCP) okunduğu için dış web isteği veri sızdırma koruması gereği onayınıza sunuluyor.",
-                    allowTrustServer = false
-                )
-            } else {
-                ToolApprovalRequest(
-                    serverId = approvalMeta!!.serverId,
-                    serverName = approvalMeta.serverName,
-                    toolName = call.name,
-                    remoteToolName = approvalMeta.remoteToolName,
-                    argumentsPreview = formatArgumentsPreview(argsObj)
-                )
-            }
-            when (onApprovalRequired?.invoke(req) ?: ToolApprovalDecision.DENY) {
+        val needsMcpApproval = approvalMeta != null && approvalMeta.requiresApproval && approvalMeta.serverId !in sessionTrustedServers
+        val approvalRequest = egressRequest ?: if (needsMcpApproval) {
+            ToolApprovalRequest(
+                serverId = approvalMeta!!.serverId,
+                serverName = approvalMeta.serverName,
+                toolName = call.name,
+                remoteToolName = approvalMeta.remoteToolName,
+                argumentsPreview = argsPreview
+            )
+        } else {
+            null
+        }
+
+        if (approvalRequest != null) {
+            when (onApprovalRequired?.invoke(approvalRequest) ?: ToolApprovalDecision.DENY) {
                 ToolApprovalDecision.ALLOW_ONCE -> Unit
-                ToolApprovalDecision.TRUST_SERVER -> if (!taintNeedsApproval && approvalMeta != null) sessionTrustedServers.add(approvalMeta.serverId)
+                ToolApprovalDecision.TRUST_SERVER -> if (egressRequest == null && approvalMeta != null) {
+                    sessionTrustedServers.add(approvalMeta.serverId)
+                }
                 ToolApprovalDecision.DENY -> {
-                    val deniedMsg = if (taintNeedsApproval) {
-                        "Kullanıcı özel veri okunan turda '${call.name}' dış web isteğini reddetti."
+                    val deniedMsg = if (egressRequest != null) {
+                        "Kullanıcı veri sızdırma koruması nedeniyle '${call.name}' dış web isteğini reddetti."
                     } else {
                         "Kullanıcı '${approvalMeta!!.serverName}/${approvalMeta.remoteToolName}' aracının çalıştırılmasını reddetti."
                     }
@@ -235,8 +230,8 @@ object ParallelToolExecutor {
             )
         }
 
-        val parallelSafe = tool.isReadOnly && !needsPrompt && !isPrivateDataTool(call, tool)
-        if (needsPrompt) {
+        val parallelSafe = tool.isReadOnly && approvalRequest == null && !EgressGuard.needsSequentialEvaluation(call, tool, turn)
+        if (approvalRequest != null) {
             onTraceUpdate(AgentTraceUpdate(turn.traceMarkdown, turn.sourceCount, isRunningTool = true, steps = turn.traceSteps, inFlightToolCount = 1))
         }
         return PreparedCall.Runnable(call, tool, argsObj, canRunParallel = parallelSafe)
@@ -260,7 +255,7 @@ object ParallelToolExecutor {
         )
         val raw = runToolSafely(item.call, item.tool, item.argsObj)
         val clipped = budget.recordAndClip(item.call.name, raw)
-        if (!clipped.isError && isPrivateDataTool(item.call, item.tool)) {
+        if (!clipped.isError && EgressGuard.isPrivateDataTool(item.call, item.tool)) {
             turn.markTaintedWithPrivateData()
         }
         appendTrace(turn, item.call, item.tool.traceType, clipped)
@@ -270,15 +265,6 @@ object ParallelToolExecutor {
             content = clipped.content, isError = clipped.isError
         ) to clipped.discoveredTools
     }
-
-    private fun isPrivateDataTool(call: ToolCallRequest, tool: AppTool): Boolean =
-        tool.canReadPrivateData ||
-            call.name == "github_repo_tree" ||
-            call.name == "github_read_file" ||
-            tool.traceType == TraceStepType.MCP
-
-    private fun isOutboundWebTool(call: ToolCallRequest, tool: AppTool): Boolean =
-        tool.isOutboundWebTool || call.name == "web_search" || call.name == "web_read_page"
 
     private suspend fun runToolSafely(
         call: ToolCallRequest,

@@ -12,20 +12,22 @@ import kotlinx.serialization.json.JsonObject
 
 /**
  * Single-turn contract managing step count, accumulated tool output load,
- * per-step vs cross-step token accounting, duplicate-call guard, and role safety.
+ * per-step vs cross-step token accounting, duplicate-call guard, verified URLs, and role safety.
  */
 class AgentTurn(
     val maxSteps: Int = AgentLoop.DEFAULT_MAX_STEPS,
     private val baseUsage: TokenUsage = TokenUsage(),
     initialTraceLines: List<String> = emptyList(),
     initialSourceCount: Int = 0,
-    initialTraceSteps: List<TraceStep> = emptyList()
+    initialTraceSteps: List<TraceStep> = emptyList(),
+    val hasPrivatePromptContext: Boolean = false
 ) {
     private val _toolTurns = mutableListOf<ToolTurnRecord>()
     private val _traceLines = initialTraceLines.toMutableList()
     private val _traceSteps = initialTraceSteps.toMutableList()
     private val _generatedAttachments = mutableListOf<StoredAttachment>()
     private val executedCallSignatures = mutableSetOf<Pair<String, String>>()
+    private val verifiedSearchUrls = mutableSetOf<String>()
     private val combinedThinkingBuf = StringBuilder()
 
     private var completedStepsUsage: TokenUsage = TokenUsage()
@@ -45,6 +47,18 @@ class AgentTurn(
 
     fun markTaintedWithPrivateData() {
         taintedWithPrivateData = true
+    }
+
+    fun recordVerifiedSearchUrls(urls: Iterable<String>) {
+        urls.forEach { raw ->
+            val norm = normalizeUrl(raw)
+            if (norm.isNotEmpty()) verifiedSearchUrls.add(norm)
+        }
+    }
+
+    fun isVerifiedSearchUrl(url: String): Boolean {
+        val norm = normalizeUrl(url)
+        return norm.isNotEmpty() && norm in verifiedSearchUrls
     }
 
     val estimatedToolTokens: Int
@@ -134,6 +148,9 @@ class AgentTurn(
         isError: Boolean
     ) {
         if (isError) return
+        if (traceType == TraceStepType.WEB_SEARCH && traceSources.isNotEmpty()) {
+            recordVerifiedSearchUrls(traceSources.map { it.url })
+        }
         if (traceType == TraceStepType.CAPABILITY) {
             sourceCount += traceSources.size
             return
@@ -167,6 +184,9 @@ class AgentTurn(
     )
 
     companion object {
+        private fun normalizeUrl(raw: String): String =
+            raw.trim().removeSuffix("/").lowercase()
+
         fun ensureLeadingUserRole(history: List<ChatMessage>): List<ChatMessage> {
             val firstUserIdx = history.indexOfFirst { it.role == MessageRole.USER }
             return when {

@@ -5,6 +5,7 @@ import com.titaniumai.app.ai.ToolExecutionResult
 data class AgentBudgetConfig(
     val maxSteps: Int = 8,
     val maxTotalToolCalls: Int = 16,
+    val maxWebCalls: Int = DEFAULT_MAX_WEB_CALLS,
     val maxCallsPerServer: Int = 10,
     val maxConsecutiveErrorsPerTool: Int = 2,
     val maxSingleOutputChars: Int = DEFAULT_MAX_SINGLE_OUTPUT_CHARS,
@@ -14,6 +15,7 @@ data class AgentBudgetConfig(
     val maxWebSnippetChars: Int = DEFAULT_MAX_WEB_SNIPPET_CHARS
 ) {
     companion object {
+        const val DEFAULT_MAX_WEB_CALLS = 6
         const val DEFAULT_MAX_SINGLE_OUTPUT_CHARS = 6_000
         const val DEFAULT_MAX_TOTAL_OUTPUT_CHARS = 32_000
         const val DEFAULT_MAX_WEB_RESULTS = 4
@@ -22,12 +24,13 @@ data class AgentBudgetConfig(
 }
 
 /**
- * Thread-safe per-turn guard enforcing total tool call limits, per-server call
- * limits, repeated error circuit breakers, and single/total output size caps.
+ * Thread-safe per-turn guard enforcing total tool call limits, per-turn web call caps,
+ * per-server call limits, repeated error circuit breakers, and single/total output size caps.
  */
 class AgentBudgetTracker(val config: AgentBudgetConfig = AgentBudgetConfig()) {
     private val lock = Any()
     private var totalCalls: Int = 0
+    private var webCalls: Int = 0
     private var totalOutputChars: Int = 0
     private val callsPerServer = mutableMapOf<String, Int>()
     private val consecutiveErrorsByTool = mutableMapOf<String, Int>()
@@ -40,6 +43,12 @@ class AgentBudgetTracker(val config: AgentBudgetConfig = AgentBudgetConfig()) {
         if (totalCalls >= config.maxTotalToolCalls) {
             return "Tur başına maksimum araç çağrısı (${config.maxTotalToolCalls}) sınırına ulaşıldı; mevcut verilerle yanıtla."
         }
+        if (isWebToolName(toolName)) {
+            if (webCalls >= config.maxWebCalls) {
+                return "Bu turda web araştırma sınırına (${config.maxWebCalls} çağrı) ulaşıldı; elindeki kaynaklarla nihai cevabı yaz."
+            }
+            webCalls++
+        }
         if (!serverId.isNullOrBlank()) {
             val srvCount = callsPerServer[serverId] ?: 0
             if (srvCount >= config.maxCallsPerServer) {
@@ -50,6 +59,8 @@ class AgentBudgetTracker(val config: AgentBudgetConfig = AgentBudgetConfig()) {
         totalCalls++
         null
     }
+
+    fun isWebBudgetExhausted(): Boolean = synchronized(lock) { webCalls >= config.maxWebCalls }
 
     fun recordAndClip(toolName: String, rawResult: ToolExecutionResult): ToolExecutionResult = synchronized(lock) {
         if (rawResult.isError) {
@@ -74,5 +85,9 @@ class AgentBudgetTracker(val config: AgentBudgetConfig = AgentBudgetConfig()) {
     }
 
     fun totalCallsExecuted(): Int = synchronized(lock) { totalCalls }
+    fun totalWebCallsExecuted(): Int = synchronized(lock) { webCalls }
     fun totalCharsAccumulated(): Int = synchronized(lock) { totalOutputChars }
+
+    private fun isWebToolName(toolName: String): Boolean =
+        toolName == "web_search" || toolName == "web_read_page"
 }
