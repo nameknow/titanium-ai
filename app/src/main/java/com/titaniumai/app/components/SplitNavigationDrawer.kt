@@ -27,8 +27,10 @@ import androidx.compose.material.icons.automirrored.outlined.MenuBook
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Extension
+import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.Key
 import androidx.compose.material.icons.outlined.Layers
+import androidx.compose.material.icons.outlined.Psychology
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.HorizontalDivider
@@ -162,6 +164,8 @@ fun SplitNavigationDrawer(
                     .padding(horizontal = 12.dp, vertical = 2.dp),
                 verticalArrangement = Arrangement.spacedBy(2.dp)
             ) {
+                DrawerPageItem("Projeler", Icons.Outlined.Folder, currentScreen == AppScreen.PROJECTS) { onSelectScreen(AppScreen.PROJECTS) }
+                DrawerPageItem("Hafıza", Icons.Outlined.Psychology, currentScreen == AppScreen.MEMORY) { onSelectScreen(AppScreen.MEMORY) }
                 DrawerPageItem("Modeller", Icons.Outlined.Layers, currentScreen == AppScreen.MODELS) { onSelectScreen(AppScreen.MODELS) }
                 DrawerPageItem("API", Icons.Outlined.Key, currentScreen == AppScreen.API) { onSelectScreen(AppScreen.API) }
                 DrawerPageItem("MCP & Skills", Icons.Outlined.Extension, currentScreen == AppScreen.MCP_SKILLS) { onSelectScreen(AppScreen.MCP_SKILLS) }

@@ -329,6 +329,8 @@ data class AppSettings(
 
 enum class AppScreen(val title: String) {
     CHAT("Titanium AI"),
+    PROJECTS("Projeler"),
+    MEMORY("Hafıza"),
     MODELS("Modeller"),
     API("API"),
     MCP_SKILLS("MCP & Skills"),

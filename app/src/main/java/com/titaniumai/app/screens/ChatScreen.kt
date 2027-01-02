@@ -64,6 +64,8 @@ fun ChatScreen(
     val scope = rememberCoroutineScope()
     val messages by controller.messages.collectAsState()
     val activeSessionId by controller.activeSessionId.collectAsState()
+    val activeProjectId by controller.activeProjectId.collectAsState()
+    val projects by controller.projects.collectAsState()
     val drafts by controller.drafts.collectAsState()
     val isGenerating by controller.isGenerating.collectAsState()
     val uiNotice by controller.uiNotice.collectAsState()
@@ -216,6 +218,7 @@ fun ChatScreen(
                 listState = listState,
                 isGenerating = isGenerating,
                 isNearBottom = isNearBottom,
+                hasActiveProject = activeProjectId != null,
                 onScrollToBottom = {
                     scope.launch {
                         if (messages.isNotEmpty()) listState.animateScrollToItem(messages.lastIndex, Int.MAX_VALUE)
@@ -225,6 +228,12 @@ fun ChatScreen(
                 onRegenerate = { controller.regenerateLast() },
                 onContinue = { id -> controller.continueInterrupted(id) },
                 onDeleteMessage = { id -> controller.deleteMessage(id) },
+                onSaveToProjectNote = { title, content ->
+                    activeProjectId?.let { pid -> controller.saveMessageAsProjectNote(pid, title, content) }
+                },
+                onSaveToMemory = { category, content ->
+                    controller.saveMessageToMemory(category, content)
+                },
                 modifier = Modifier.weight(1f)
             )
         }
@@ -303,6 +312,8 @@ fun ChatScreen(
             settings = settings,
             models = allModels,
             initialStep = openSheetStep,
+            projects = projects,
+            activeProjectId = activeProjectId,
             onDismiss = { showControlSheet = false },
             onPickImage = { pendingPickerSessionId = activeSessionId; imagePicker.launch("image/*") },
             onTakePhoto = { pendingPickerSessionId = activeSessionId; cameraLauncher.launch(null) },
@@ -310,6 +321,7 @@ fun ChatScreen(
             onVisionUnsupported = { controller.showNotice(it, NoticeTone.ERROR) },
             onSelectModel = { model -> settingsStore.update { it.copy(activeModelId = model.uniqueKey) } },
             onSelectEffort = { effort -> settingsStore.update { it.copy(reasoningEffort = effort) } },
+            onSelectProject = { pid -> controller.bindActiveSessionToProject(pid) },
             onToggleWebSearch = { enabled ->
                 settingsStore.update {
                     it.withWebSearchMode(if (enabled) WebSearchMode.DEEP else WebSearchMode.OFF)

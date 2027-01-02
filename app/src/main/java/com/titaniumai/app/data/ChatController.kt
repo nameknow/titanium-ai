@@ -34,25 +34,21 @@ class ChatController(
     private val cleanupOrphans: (Set<String>) -> Unit = {},
     saveGeneratedImage: ((String, String, ByteArray) -> StoredAttachment?)? = null,
     onActiveGenerationCountChanged: (Int) -> Unit = {},
+    projectStore: ProjectStore? = null,
+    memoryStore: MemoryStore? = null,
     mainDispatcher: CoroutineDispatcher = Dispatchers.Main.immediate,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
-    clockMs: () -> Long = { System.currentTimeMillis() }
+    private val clockMs: () -> Long = { System.currentTimeMillis() }
 ) {
     private val scope = CoroutineScope(SupervisorJob() + mainDispatcher)
     private val notices = NoticeController(scope)
     private val catalog = CatalogManager(db, vault, aiClient, mcpSessionManager, scope, ioDispatcher)
     private val approvals = ToolApprovalCoordinator()
     private val generationTracker = SessionGenerationTracker(scope, onActiveGenerationCountChanged)
+    private val workspaceState = WorkspaceStateManager(projectStore, memoryStore, scope, ioDispatcher)
     private val turnExecutor = ChatTurnExecutor(
-        db = db,
-        vault = vault,
-        aiClient = aiClient,
-        webSearcher = webSearcher,
-        repoInspector = repoInspector,
-        mcpSessionManager = mcpSessionManager,
-        saveGeneratedImage = saveGeneratedImage,
-        ioDispatcher = ioDispatcher,
-        clockMs = clockMs
+        db, vault, aiClient, webSearcher, repoInspector, mcpSessionManager,
+        saveGeneratedImage, ioDispatcher, clockMs
     )
     private val draftStore = ChatDraftStore { paths ->
         scope.launch(ioDispatcher) { AttachmentProcessor.deleteFiles(paths) }
@@ -62,35 +58,32 @@ class ChatController(
     val sessions: StateFlow<List<ChatSession>> = sessionManager.sessions
     private val _activeSessionId = MutableStateFlow<String?>(null)
     val activeSessionId: StateFlow<String?> = _activeSessionId.asStateFlow()
+    private val _activeProjectId = MutableStateFlow<String?>(null)
+    val activeProjectId: StateFlow<String?> = _activeProjectId.asStateFlow()
     private val _messages = MutableStateFlow<List<ChatMessage>>(emptyList())
     val messages: StateFlow<List<ChatMessage>> = _messages.asStateFlow()
     val drafts: StateFlow<Map<String, ChatDraft>> = draftStore.drafts
     val customModels: StateFlow<List<ModelSpec>> = catalog.customModels
     val mcpServers: StateFlow<List<McpServerConfig>> = catalog.mcpServers
     val skills: StateFlow<List<SkillItem>> = catalog.skills
+    val projects: StateFlow<List<ProjectItem>> = workspaceState.projects
+    val noteCountsByProject: StateFlow<Map<String, Int>> = workspaceState.noteCountsByProject
+    val notesByProject: StateFlow<Map<String, List<ProjectNote>>> = workspaceState.notesByProject
+    val memories: StateFlow<List<MemoryItem>> = workspaceState.memories
     val pendingToolApproval: StateFlow<ToolApprovalRequest?> = approvals.pending
     val isGenerating: StateFlow<Boolean> = generationTracker.isGenerating
     val generatingSessionIds: StateFlow<Set<String>> = generationTracker.generatingSessionIds
     val uiNotice: StateFlow<UiNotice?> = notices.uiNotice
 
     private val turnDispatcher = ChatTurnDispatcher(
-        db = db,
-        settingsStore = settingsStore,
-        repoInspector = repoInspector,
-        catalog = catalog,
-        approvals = approvals,
-        turnExecutor = turnExecutor,
-        draftStore = draftStore,
-        sessionManager = sessionManager,
-        generationTracker = generationTracker,
-        commitDrafts = commitDrafts,
-        scope = scope,
-        ioDispatcher = ioDispatcher,
-        clockMs = clockMs,
-        getActiveSessionId = { _activeSessionId.value },
-        setActiveSessionId = { _activeSessionId.value = it },
-        getMessages = { _messages.value },
-        setMessages = { _messages.value = it },
+        db = db, settingsStore = settingsStore, repoInspector = repoInspector,
+        catalog = catalog, approvals = approvals, turnExecutor = turnExecutor,
+        draftStore = draftStore, sessionManager = sessionManager,
+        generationTracker = generationTracker, workspaceState = workspaceState,
+        commitDrafts = commitDrafts, scope = scope, ioDispatcher = ioDispatcher, clockMs = clockMs,
+        getActiveSessionId = { _activeSessionId.value }, setActiveSessionId = { _activeSessionId.value = it },
+        getPendingProjectId = { _activeProjectId.value },
+        getMessages = { _messages.value }, setMessages = { _messages.value = it },
         clearTurnNotices = { notices.clearForScope(NoticeScope.TURN) },
         showNotice = { msg, tone, nScope -> notices.show(msg, tone, nScope) }
     )
@@ -123,6 +116,7 @@ class ChatController(
         scope.launch {
             sessionManager.refresh()
             catalog.refresh()
+            workspaceState.refresh()
             if (runOrphanCleanup) {
                 withContext(ioDispatcher) {
                     runCatching { cleanupOrphans(db.allReferencedAttachmentPaths()) }.getOrNull()
@@ -135,10 +129,11 @@ class ChatController(
     fun configuredProviders(): Set<ProviderId> = catalog.configuredProviders()
     fun activeModel(): ModelSpec = DefaultCatalog.resolveModel(allModels(), settingsStore.settings.value.activeModelId)
 
-    fun startNewChat() {
+    fun startNewChat(projectId: String? = null) {
         notices.clearForScopes(NoticeScope.TURN, NoticeScope.SESSION)
         if (_activeSessionId.value == null) draftStore.clear(null, deleteDraftFiles = true)
         _activeSessionId.value = null
+        _activeProjectId.value = projectId
         _messages.value = emptyList()
         generationTracker.syncForActiveSession(null)
     }
@@ -146,6 +141,7 @@ class ChatController(
     fun selectSession(sessionId: String) {
         notices.clearForScopes(NoticeScope.TURN, NoticeScope.SESSION)
         _activeSessionId.value = sessionId
+        _activeProjectId.value = sessionManager.findById(sessionId)?.projectId
         generationTracker.syncForActiveSession(sessionId)
         val live = generationTracker.liveMessagesFor(sessionId)
         if (live != null) {
@@ -305,4 +301,33 @@ class ChatController(
 
     fun upsertSkill(skill: SkillItem) = catalog.upsertSkill(skill)
     fun deleteSkill(id: String) = catalog.deleteSkill(id)
+
+    fun bindActiveSessionToProject(projectId: String?) {
+        _activeProjectId.value = projectId
+        val sessionId = _activeSessionId.value ?: return
+        val existing = sessionManager.findById(sessionId) ?: return
+        val updated = existing.copy(projectId = projectId)
+        scope.launch {
+            withContext(ioDispatcher) { db.upsertSession(updated) }
+            sessionManager.refresh()
+        }
+    }
+
+    fun loadProjectNotes(projectId: String) = workspaceState.loadNotesForProject(projectId)
+    fun upsertProject(project: ProjectItem) = workspaceState.upsertProject(project)
+    fun deleteProject(projectId: String) {
+        if (_activeProjectId.value == projectId) _activeProjectId.value = null
+        workspaceState.deleteProject(projectId) { scope.launch { sessionManager.refresh() } }
+    }
+
+    fun upsertProjectNote(note: ProjectNote) = workspaceState.upsertProjectNote(note)
+    fun deleteProjectNote(projectId: String, noteId: String) = workspaceState.deleteProjectNote(projectId, noteId)
+    fun upsertMemory(memory: MemoryItem) = workspaceState.upsertMemory(memory)
+    fun deleteMemory(memoryId: String) = workspaceState.deleteMemory(memoryId)
+
+    fun saveMessageAsProjectNote(projectId: String, title: String, content: String) =
+        workspaceState.saveNoteFromMessage(projectId, title, content, clockMs())
+
+    fun saveMessageToMemory(category: MemoryCategory, content: String) =
+        workspaceState.saveMemoryFromMessage(category, content, _activeSessionId.value, clockMs())
 }

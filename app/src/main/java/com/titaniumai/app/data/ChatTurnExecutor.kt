@@ -16,6 +16,8 @@ import com.titaniumai.app.ai.agent.ToolTurnCompactor
 import com.titaniumai.app.ai.capabilities.ReasoningFallbackOverride
 import com.titaniumai.app.ai.capabilities.ReasoningMode
 import com.titaniumai.app.ai.prompt.DynamicTurnContextBuilder
+import com.titaniumai.app.ai.prompt.MemoryContextBuilder
+import com.titaniumai.app.ai.prompt.ProjectContextBuilder
 import com.titaniumai.app.ai.prompt.StaticPromptBuilder
 import com.titaniumai.app.ai.search.SearchFirstRunner
 import com.titaniumai.app.ai.tools.McpToolSelector
@@ -42,6 +44,11 @@ internal data class TurnExecutionRequest(
     val explicitMcpIds: List<String> = emptyList(),
     val explicitSkillIds: List<String> = emptyList(),
     val availableModels: List<ModelSpec> = emptyList(),
+    val activeProject: ProjectItem? = null,
+    val activeProjectNotes: List<ProjectNote> = emptyList(),
+    val activeMemories: List<MemoryItem> = emptyList(),
+    val sessionSummary: String = "",
+    val summaryCutoffCreatedAt: Long = 0L,
     val onUpdate: (ChatMessage) -> Unit,
     val onDiscard: (String) -> Unit = {},
     val onNotice: (String, NoticeTone, NoticeScope) -> Unit = { _, _, _ -> },
@@ -162,7 +169,17 @@ internal class ChatTurnExecutor(
                     settings.historyImageLimit
                 )
             }
-            val rawSystem = StaticPromptBuilder.build(settings.systemPrompt, request.activeMcpServers)
+            val rawSystem = listOf(
+                StaticPromptBuilder.build(settings.systemPrompt, request.activeMcpServers),
+                ProjectContextBuilder.build(request.activeProject, request.activeProjectNotes),
+                MemoryContextBuilder.build(request.activeMemories)
+            ).filter { it.isNotBlank() }.joinToString("\n\n")
+            val effectiveHistory = ContextWindowManager.applySessionSummaryWindow(
+                history = modelHistory,
+                sessionId = targetAssistant.sessionId,
+                summaryText = request.sessionSummary,
+                cutoffCreatedAt = request.summaryCutoffCreatedAt
+            )
             val baseDynamicCtx = DynamicTurnContextBuilder.build(
                 request.detectedRepo,
                 resolvedSkills,
@@ -190,7 +207,7 @@ internal class ChatTurnExecutor(
                     }
                     val recCtx = listOf(dynamicCtx, recNote).filter { it.isNotBlank() }.joinToString("\n\n")
                     val plan = ContextWindowManager.fitToWindow(
-                        modelHistory, rawSystem, model.contextWindow, hydratedMap,
+                        effectiveHistory, rawSystem, model.contextWindow, hydratedMap,
                         emptyList(), compacted, extraContextTokens = ContextWindowManager.estimateTokens(recCtx)
                     )
                     aiClient.streamReply(
@@ -203,7 +220,7 @@ internal class ChatTurnExecutor(
                 runStep = { stepTools, toolTurns, stepChunk ->
                     val compacted = ToolTurnCompactor.compactForNextStep(toolTurns)
                     val plan = ContextWindowManager.fitToWindow(
-                        modelHistory, rawSystem, model.contextWindow, hydratedMap,
+                        effectiveHistory, rawSystem, model.contextWindow, hydratedMap,
                         stepTools, compacted, extraContextTokens = dynamicTokens
                     )
                     if (plan.wasTrimmed && (!acc.current.contextOptimized || plan.droppedMessageCount > acc.current.contextDroppedCount)) {

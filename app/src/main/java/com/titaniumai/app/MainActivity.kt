@@ -38,8 +38,11 @@ import com.titaniumai.app.screens.ApiScreen
 import com.titaniumai.app.screens.ChatScreen
 import com.titaniumai.app.screens.DocsScreen
 import com.titaniumai.app.screens.McpSkillsScreen
+import com.titaniumai.app.screens.MemoryScreen
 import com.titaniumai.app.screens.ModelsScreen
 import com.titaniumai.app.screens.OnboardingSheet
+import com.titaniumai.app.screens.ProjectDetailScreen
+import com.titaniumai.app.screens.ProjectsScreen
 import com.titaniumai.app.screens.SettingsScreen
 import com.titaniumai.app.ui.LocalTitaniumPalette
 import com.titaniumai.app.ui.TitaniumTheme
@@ -72,6 +75,7 @@ private fun TitaniumApp(container: AppContainer) {
     var currentScreen by rememberSaveable(stateSaver = AppScreenSaver) {
         mutableStateOf(AppScreen.CHAT)
     }
+    var selectedProjectId by rememberSaveable { mutableStateOf<String?>(null) }
     var apiKeyState by remember { mutableStateOf(ApiKeyLoadState.Loading) }
     var onboardingEvaluated by rememberSaveable { mutableStateOf(false) }
     var showOnboarding by rememberSaveable { mutableStateOf(false) }
@@ -93,7 +97,10 @@ private fun TitaniumApp(container: AppContainer) {
     val closeDrawer: () -> Unit = { scope.launch { drawerState.close() } }
 
     BackHandler(enabled = drawerState.isOpen) { closeDrawer() }
-    BackHandler(enabled = !drawerState.isOpen && currentScreen != AppScreen.CHAT) {
+    BackHandler(enabled = !drawerState.isOpen && currentScreen == AppScreen.PROJECTS && selectedProjectId != null) {
+        selectedProjectId = null
+    }
+    BackHandler(enabled = !drawerState.isOpen && currentScreen != AppScreen.CHAT && !(currentScreen == AppScreen.PROJECTS && selectedProjectId != null)) {
         currentScreen = AppScreen.CHAT
     }
 
@@ -168,6 +175,34 @@ private fun TitaniumApp(container: AppContainer) {
                                 apiKeyState = apiKeyState,
                                 onOpenDrawer = openDrawer,
                                 onNavigateToApi = { currentScreen = AppScreen.API }
+                            )
+                            AppScreen.PROJECTS -> {
+                                val detailId = selectedProjectId
+                                if (detailId != null) {
+                                    ProjectDetailScreen(
+                                        projectId = detailId,
+                                        controller = container.chatController,
+                                        onBack = { selectedProjectId = null },
+                                        onStartChatInProject = { pid ->
+                                            container.chatController.startNewChat(projectId = pid)
+                                            currentScreen = AppScreen.CHAT
+                                        },
+                                        onOpenSession = { sid ->
+                                            container.chatController.selectSession(sid)
+                                            currentScreen = AppScreen.CHAT
+                                        }
+                                    )
+                                } else {
+                                    ProjectsScreen(
+                                        controller = container.chatController,
+                                        onOpenDrawer = openDrawer,
+                                        onOpenProject = { pid -> selectedProjectId = pid }
+                                    )
+                                }
+                            }
+                            AppScreen.MEMORY -> MemoryScreen(
+                                controller = container.chatController,
+                                onOpenDrawer = openDrawer
                             )
                             AppScreen.MODELS -> ModelsScreen(
                                 controller = container.chatController,

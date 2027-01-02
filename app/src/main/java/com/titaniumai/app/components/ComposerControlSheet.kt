@@ -23,6 +23,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Description
+import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.Memory
 import androidx.compose.material.icons.outlined.PhotoCamera
@@ -50,6 +51,7 @@ import com.titaniumai.app.data.AppSettings
 import com.titaniumai.app.data.DefaultCatalog
 import com.titaniumai.app.data.ModelCategory
 import com.titaniumai.app.data.ModelSpec
+import com.titaniumai.app.data.ProjectItem
 import com.titaniumai.app.data.ReasoningEffort
 import com.titaniumai.app.data.WebSearchMode
 import com.titaniumai.app.ui.LocalTitaniumPalette
@@ -57,7 +59,8 @@ import com.titaniumai.app.ui.LocalTitaniumPalette
 enum class ComposerSheetStep {
     MAIN,
     MODEL,
-    EFFORT
+    EFFORT,
+    PROJECT
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -66,6 +69,8 @@ fun ComposerControlSheet(
     settings: AppSettings,
     models: List<ModelSpec>,
     initialStep: ComposerSheetStep = ComposerSheetStep.MAIN,
+    projects: List<ProjectItem> = emptyList(),
+    activeProjectId: String? = null,
     onDismiss: () -> Unit,
     onPickImage: () -> Unit,
     onTakePhoto: () -> Unit,
@@ -73,6 +78,7 @@ fun ComposerControlSheet(
     onVisionUnsupported: (String) -> Unit,
     onSelectModel: (ModelSpec) -> Unit,
     onSelectEffort: (ReasoningEffort) -> Unit,
+    onSelectProject: (String?) -> Unit = {},
     onToggleWebSearch: (Boolean) -> Unit
 ) {
     val palette = LocalTitaniumPalette.current
@@ -81,6 +87,9 @@ fun ComposerControlSheet(
 
     val activeModel = remember(models, settings.activeModelId) {
         DefaultCatalog.resolveModel(models, settings.activeModelId)
+    }
+    val activeProject = remember(projects, activeProjectId) {
+        projects.firstOrNull { it.id == activeProjectId }
     }
     val supportsVision = activeModel.supportsVision
     val selectionLabel = activeModel.displayName
@@ -128,6 +137,18 @@ fun ComposerControlSheet(
                         onSelect = { chosen ->
                             onSelectEffort(chosen)
                             if (initialStep == ComposerSheetStep.EFFORT) onDismiss() else step = ComposerSheetStep.MAIN
+                        }
+                    )
+                }
+
+                ComposerSheetStep.PROJECT -> {
+                    ProjectPickerInsideSheet(
+                        projects = projects,
+                        activeProjectId = activeProjectId,
+                        onBack = { if (initialStep == ComposerSheetStep.PROJECT) onDismiss() else step = ComposerSheetStep.MAIN },
+                        onSelect = { chosenId ->
+                            onSelectProject(chosenId)
+                            if (initialStep == ComposerSheetStep.PROJECT) onDismiss() else step = ComposerSheetStep.MAIN
                         }
                     )
                 }
@@ -264,9 +285,23 @@ fun ComposerControlSheet(
                                 }
                             }
 
+                            SheetActionCard(
+                                label = "Proje",
+                                icon = Icons.Outlined.Folder,
+                                onClick = { step = ComposerSheetStep.PROJECT }
+                            ) {
+                                Text(
+                                    text = activeProject?.name ?: "Genel",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = if (activeProject != null) palette.onBackground else palette.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+
                             SheetSwitchCard(
                                 label = "Web araması",
-                                subtitle = if (webSearchOn) "Otonom arama ve sayfa okuma aktif" else "Yalnızca model bilgisi kullanılır",
+                                subtitle = if (webSearchOn) "Pasif izin açık (yalnızca gerektiğinde aranır)" else "Yalnızca model bilgisi kullanılır",
                                 icon = Icons.Outlined.Public,
                                 checked = webSearchOn,
                                 onCheckedChange = onToggleWebSearch

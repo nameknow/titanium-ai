@@ -298,4 +298,24 @@ object ContextWindowManager {
             }
         }
     }.trim()
+
+    fun applySessionSummaryWindow(
+        history: List<ChatMessage>,
+        sessionId: String,
+        summaryText: String,
+        cutoffCreatedAt: Long
+    ): List<ChatMessage> {
+        val cleanSummary = summaryText.trim()
+        if (cleanSummary.isEmpty() || cutoffCreatedAt <= 0L || history.isEmpty()) return history
+        val afterCutoff = history.filter { it.createdAt > cutoffCreatedAt }
+        val kept = if (afterCutoff.isNotEmpty()) afterCutoff else listOf(history.last())
+        val summaryMsg = ChatMessage(
+            id = "titanium_session_compaction_summary",
+            sessionId = sessionId,
+            role = MessageRole.USER,
+            content = "[Oturum Özeti — Alınan kararlar, kısıtlar ve önceki bağlam]\n$cleanSummary",
+            createdAt = cutoffCreatedAt
+        )
+        return listOf(summaryMsg) + kept
+    }
 }

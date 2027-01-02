@@ -46,7 +46,9 @@ class AppContainer(context: Context) {
             commitDrafts = { items -> AttachmentProcessor.commitDraftAttachments(appContext, items) },
             cleanupOrphans = { referenced -> AttachmentProcessor.cleanupOrphanFiles(appContext, referenced) },
             saveGeneratedImage = { name, mime, bytes -> AttachmentProcessor.saveGeneratedImage(appContext, name, mime, bytes) },
-            onActiveGenerationCountChanged = { count -> ChatGenerationService.updateActiveCount(appContext, count) }
+            onActiveGenerationCountChanged = { count -> ChatGenerationService.updateActiveCount(appContext, count) },
+            projectStore = projectRepository,
+            memoryStore = memoryRepository
         )
     }
 }

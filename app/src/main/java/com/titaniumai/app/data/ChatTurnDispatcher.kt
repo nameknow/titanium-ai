@@ -23,12 +23,14 @@ internal class ChatTurnDispatcher(
     private val draftStore: ChatDraftStore,
     private val sessionManager: ChatSessionManager,
     private val generationTracker: SessionGenerationTracker,
+    private val workspaceState: WorkspaceStateManager,
     private val commitDrafts: (List<AttachmentItem>) -> List<AttachmentItem>,
     private val scope: CoroutineScope,
     private val ioDispatcher: CoroutineDispatcher,
     private val clockMs: () -> Long,
     private val getActiveSessionId: () -> String?,
     private val setActiveSessionId: (String?) -> Unit,
+    private val getPendingProjectId: () -> String?,
     private val getMessages: () -> List<ChatMessage>,
     private val setMessages: (List<ChatMessage>) -> Unit,
     private val clearTurnNotices: () -> Unit,
@@ -75,7 +77,8 @@ internal class ChatTurnDispatcher(
             title = cleanText.ifBlank {
                 attachments.firstOrNull()?.name ?: storedToHydrate.firstOrNull()?.name ?: "Yeni Sohbet"
             }.take(44),
-            updatedAt = nowMs
+            updatedAt = nowMs,
+            projectId = getPendingProjectId()
         )
         val sessionId = sessionToSave.id
         if (getActiveSessionId() == null) {
@@ -125,6 +128,9 @@ internal class ChatTurnDispatcher(
             }
             sessionManager.setSessions(refreshedSessions)
 
+            val (activeProject, projectNotes) = workspaceState.loadProjectContext(sessionToSave.projectId)
+            val activeMemories = workspaceState.loadEnabledMemories()
+
             val deferredCommit: (suspend () -> Unit)? = replaceFromCreatedAt?.let { fromTs ->
                 {
                     val updatedSessions = withContext(ioDispatcher) {
@@ -152,6 +158,11 @@ internal class ChatTurnDispatcher(
                     explicitMcpIds = selectedMcpIds,
                     explicitSkillIds = selectedSkillIds,
                     availableModels = available,
+                    activeProject = activeProject,
+                    activeProjectNotes = projectNotes,
+                    activeMemories = activeMemories,
+                    sessionSummary = sessionToSave.summaryText,
+                    summaryCutoffCreatedAt = sessionToSave.summaryCutoffCreatedAt,
                     onUpdate = { snap ->
                         scope.launch {
                             generationTracker.updateMessage(sessionId, snap, getActiveSessionId(), getMessages(), setMessages)

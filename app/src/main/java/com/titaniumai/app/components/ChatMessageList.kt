@@ -44,11 +44,15 @@ internal fun ChatMessageList(
     listState: LazyListState,
     isGenerating: Boolean,
     isNearBottom: Boolean,
+    hasActiveProject: Boolean = false,
     onScrollToBottom: () -> Unit,
     onEditAndResend: (messageId: String, updated: String) -> Unit,
     onRegenerate: () -> Unit,
     onContinue: (messageId: String) -> Unit,
     onDeleteMessage: (messageId: String) -> Boolean,
+    onSaveToProjectNote: ((title: String, content: String) -> Unit)? = null,
+    onSaveToMemory: ((category: com.titaniumai.app.data.MemoryCategory, content: String) -> Unit)? = null,
+    onForkFromMessage: ((messageId: String) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val palette = LocalTitaniumPalette.current
@@ -72,9 +76,13 @@ internal fun ChatMessageList(
                         msg = msg,
                         isLast = msg.id == messages.lastOrNull()?.id,
                         isGenerating = isGenerating,
+                        hasActiveProject = hasActiveProject,
                         onRegenerate = onRegenerate,
                         onContinue = { onContinue(msg.id) },
-                        onDelete = { onDeleteMessage(msg.id) }
+                        onDelete = { onDeleteMessage(msg.id) },
+                        onSaveToProjectNote = onSaveToProjectNote,
+                        onSaveToMemory = onSaveToMemory,
+                        onForkFromHere = onForkFromMessage?.let { fork -> { fork(msg.id) } }
                     )
                 }
             }

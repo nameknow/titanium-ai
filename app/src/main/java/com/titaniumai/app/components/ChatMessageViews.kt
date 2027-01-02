@@ -184,25 +184,18 @@ fun AssistantFlowItem(
     msg: ChatMessage,
     isLast: Boolean,
     isGenerating: Boolean,
+    hasActiveProject: Boolean = false,
     onRegenerate: () -> Unit,
     onContinue: () -> Unit,
-    onDelete: () -> Boolean
+    onDelete: () -> Boolean,
+    onSaveToProjectNote: ((title: String, content: String) -> Unit)? = null,
+    onSaveToMemory: ((category: com.titaniumai.app.data.MemoryCategory, content: String) -> Unit)? = null,
+    onForkFromHere: (() -> Unit)? = null
 ) {
     val palette = LocalTitaniumPalette.current
-    val clipboard = LocalClipboardManager.current
     val feedback = LocalTitaniumFeedback.current
-    val context = LocalContext.current
     val streamingNow = isLast && isGenerating
-    var showOverflow by remember(msg.id) { mutableStateOf(false) }
     var confirmDelete by remember(msg.id) { mutableStateOf(false) }
-    var copied by remember(msg.id) { mutableStateOf(false) }
-
-    LaunchedEffect(copied) {
-        if (copied) {
-            delay(1_500L)
-            copied = false
-        }
-    }
 
     Column(modifier = Modifier.fillMaxWidth()) {
         if (msg.contextOptimized || msg.contextDroppedCount > 0) {
@@ -278,58 +271,16 @@ fun AssistantFlowItem(
         }
 
         if (!streamingNow && msg.content.isNotBlank()) {
-            if (isLast) {
-                Row {
-                    IconButton(
-                        onClick = {
-                            clipboard.setText(AnnotatedString(msg.content))
-                            copied = true
-                            feedback.showInfo("Panoya kopyalandı", haptic = true)
-                        },
-                        modifier = Modifier.size(48.dp)
-                    ) {
-                        Icon(
-                            imageVector = if (copied) Icons.Rounded.Check else Icons.Outlined.ContentCopy,
-                            contentDescription = if (copied) "Kopyalandı" else "Kopyala",
-                            tint = if (copied) palette.accent else palette.onSurfaceVariant,
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
-                    IconButton(onClick = onRegenerate, modifier = Modifier.size(48.dp)) {
-                        Icon(Icons.Outlined.Refresh, "Yeniden üret", tint = palette.onSurfaceVariant, modifier = Modifier.size(19.dp))
-                    }
-                    IconButton(
-                        onClick = { ChatExporter.shareText(context, "Titanium AI Yanıtı", msg.content, "text/plain") },
-                        modifier = Modifier.size(48.dp)
-                    ) {
-                        Icon(Icons.Outlined.Share, "Paylaş", tint = palette.onSurfaceVariant, modifier = Modifier.size(18.dp))
-                    }
-                    IconButton(onClick = { confirmDelete = true }, modifier = Modifier.size(48.dp)) {
-                        Icon(Icons.Outlined.DeleteOutline, "Sil", tint = palette.onSurfaceVariant, modifier = Modifier.size(18.dp))
-                    }
-                }
-            } else {
-                Box {
-                    IconButton(onClick = { showOverflow = true }, modifier = Modifier.size(48.dp)) {
-                        Icon(Icons.Rounded.MoreHoriz, "Mesaj işlemleri", tint = palette.onSurfaceVariant, modifier = Modifier.size(18.dp))
-                    }
-                    DropdownMenu(expanded = showOverflow, onDismissRequest = { showOverflow = false }) {
-                        DropdownMenuItem(text = { Text("Kopyala") }, onClick = {
-                            clipboard.setText(AnnotatedString(msg.content))
-                            feedback.showInfo("Panoya kopyalandı", haptic = true)
-                            showOverflow = false
-                        })
-                        DropdownMenuItem(text = { Text("Paylaş") }, onClick = {
-                            ChatExporter.shareText(context, "Titanium AI Yanıtı", msg.content, "text/plain")
-                            showOverflow = false
-                        })
-                        DropdownMenuItem(text = { Text("Sil", color = palette.errorText) }, onClick = {
-                            showOverflow = false
-                            confirmDelete = true
-                        })
-                    }
-                }
-            }
+            AssistantMessageActions(
+                msg = msg,
+                isLast = isLast,
+                hasActiveProject = hasActiveProject,
+                onRegenerate = onRegenerate,
+                onRequestDelete = { confirmDelete = true },
+                onSaveToProjectNote = onSaveToProjectNote,
+                onSaveToMemory = onSaveToMemory,
+                onForkFromHere = onForkFromHere
+            )
         }
     }
 
