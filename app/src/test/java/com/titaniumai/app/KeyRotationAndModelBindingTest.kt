@@ -48,7 +48,7 @@ class KeyRotationAndModelBindingTest {
     }
 
     @Test
-    fun roundRobinRotatesAcrossEnabledKeysAndSkipsDisabled() {
+    fun stickyPrimaryKeyStaysPinnedAcrossCallsUntilFailoverAndSkipsDisabled() {
         val secrets = PoolTestSecrets(
             pools = mapOf(
                 ProviderId.GEMINI to listOf(
@@ -59,11 +59,15 @@ class KeyRotationAndModelBindingTest {
             )
         )
 
-        val first = KeyRotationPool.resolveCandidates(secrets, testModel, nowMs = 1_000L)
-        val second = KeyRotationPool.resolveCandidates(secrets, testModel, nowMs = 1_000L)
+        val first = KeyRotationPool.resolveCandidates(secrets, testModel, nowMs = 1_000L, sessionId = "s1")
+        val second = KeyRotationPool.resolveCandidates(secrets, testModel, nowMs = 1_500L, sessionId = "s1")
 
         assertEquals(listOf("key-1", "key-3"), first.map { it.apiKey })
-        assertEquals(listOf("key-3", "key-1"), second.map { it.apiKey })
+        assertEquals(listOf("key-1", "key-3"), second.map { it.apiKey })
+
+        KeyRotationPool.markKeyFailed("k1", AiError.RateLimitError(retryAfterSeconds = 30), nowMs = 2_000L)
+        val afterFail = KeyRotationPool.resolveCandidates(secrets, testModel, nowMs = 2_500L, sessionId = "s1")
+        assertEquals(listOf("key-3", "key-1"), afterFail.map { it.apiKey })
     }
 
     @Test

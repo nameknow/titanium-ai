@@ -86,7 +86,7 @@ class AiClient(
         options: StreamOptions,
         onChunk: (StreamChunk) -> Unit
     ): ProtocolStreamResult = withContext(Dispatchers.IO) {
-        val candidates = KeyRotationPool.resolveCandidates(vault, model)
+        val candidates = KeyRotationPool.resolveCandidates(vault, model, sessionId = options.sessionId)
         if (candidates.isEmpty()) {
             val status = vault.readApiKeyStatus(model.provider)
             if (status is SecretReadStatus.DecryptFailed) {

@@ -106,6 +106,7 @@ class McpJsonRpcClient(
             val toolReadOnly = (server.trustMode == McpTrustMode.TRUSTED) && isReadOnlyToolName(discovered.remoteName)
             object : AppTool {
                 override val isReadOnly: Boolean = toolReadOnly
+                override val canReadPrivateData: Boolean = true
                 override val traceType: TraceStepType = TraceStepType.MCP
                 override val definition: ToolDefinition = def
                 override val approvalMetadata: ToolApprovalMeta = approvalMeta

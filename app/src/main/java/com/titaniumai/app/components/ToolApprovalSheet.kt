@@ -86,7 +86,7 @@ fun ToolApprovalSheet(
                 )
                 Spacer(modifier = Modifier.width(10.dp))
                 Text(
-                    text = "MCP Araç Çalıştırma Onayı",
+                    text = if (request.allowTrustServer) "MCP Araç Çalıştırma Onayı" else "Veri Güvenliği Onayı",
                     style = MaterialTheme.typography.titleMedium,
                     color = palette.onBackground
                 )
@@ -104,12 +104,18 @@ fun ToolApprovalSheet(
                     .padding(12.dp)
             ) {
                 Text(
-                    text = "${request.serverName} sunucusunda \"${request.remoteToolName}\" aracı çalıştırılmak isteniyor.",
+                    text = if (request.allowTrustServer) {
+                        "${request.serverName} sunucusunda \"${request.remoteToolName}\" aracı çalıştırılmak isteniyor."
+                    } else {
+                        "${request.serverName}: \"${request.remoteToolName}\" aracı çalıştırılmak isteniyor."
+                    },
                     style = MaterialTheme.typography.bodyMedium,
                     color = palette.onBackground
                 )
                 Text(
-                    text = "Bu işlem harici serviste veri okuyabilir veya değiştirebilir. Parametreleri onaylamadan önce inceleyin.",
+                    text = request.reason.ifBlank {
+                        "Bu işlem harici serviste veri okuyabilir veya değiştirebilir. Parametreleri onaylamadan önce inceleyin."
+                    },
                     style = MaterialTheme.typography.labelMedium,
                     color = palette.onSurfaceVariant
                 )
@@ -186,19 +192,21 @@ fun ToolApprovalSheet(
                 }
             }
 
-            Spacer(modifier = Modifier.height(4.dp))
+            if (request.allowTrustServer) {
+                Spacer(modifier = Modifier.height(4.dp))
 
-            TextButton(
-                onClick = { confirmTrust = true },
-                modifier = Modifier
-                    .align(Alignment.CenterHorizontally)
-                    .heightIn(min = 48.dp)
-            ) {
-                Text(
-                    text = "Bu sunucuya güven",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = palette.onSurfaceVariant
-                )
+                TextButton(
+                    onClick = { confirmTrust = true },
+                    modifier = Modifier
+                        .align(Alignment.CenterHorizontally)
+                        .heightIn(min = 48.dp)
+                ) {
+                    Text(
+                        text = "Bu sunucuya güven",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = palette.onSurfaceVariant
+                    )
+                }
             }
         }
     }

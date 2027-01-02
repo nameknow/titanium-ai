@@ -11,6 +11,7 @@ import com.titaniumai.app.data.ChatController
 import com.titaniumai.app.data.ChatDatabase
 import com.titaniumai.app.data.KeystoreVault
 import com.titaniumai.app.data.SettingsStore
+import com.titaniumai.app.service.ChatGenerationService
 
 class AppContainer(context: Context) {
     private val appContext = context.applicationContext
@@ -40,7 +41,8 @@ class AppContainer(context: Context) {
             mcpSessionManager = mcpSessionManager,
             commitDrafts = { items -> AttachmentProcessor.commitDraftAttachments(appContext, items) },
             cleanupOrphans = { referenced -> AttachmentProcessor.cleanupOrphanFiles(appContext, referenced) },
-            saveGeneratedImage = { name, mime, bytes -> AttachmentProcessor.saveGeneratedImage(appContext, name, mime, bytes) }
+            saveGeneratedImage = { name, mime, bytes -> AttachmentProcessor.saveGeneratedImage(appContext, name, mime, bytes) },
+            onActiveGenerationCountChanged = { count -> ChatGenerationService.updateActiveCount(appContext, count) }
         )
     }
 }

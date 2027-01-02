@@ -90,8 +90,11 @@ object ParallelToolExecutor {
             while (j < calls.size) {
                 val peekTool = toolMap[calls[j].name]
                 val peekMeta = peekTool?.approvalMetadata
+                val peekTaintBlocked = peekTool != null &&
+                    (isPrivateDataTool(calls[j], peekTool) || (turn.taintedWithPrivateData && isOutboundWebTool(calls[j], peekTool)))
                 val peekParallelEligible = peekTool != null &&
                     peekTool.isReadOnly &&
+                    !peekTaintBlocked &&
                     (peekMeta == null || !peekMeta.requiresApproval || peekMeta.serverId in sessionTrustedServers)
                 if (!peekParallelEligible) break
                 val nextPrep = prepareSingle(calls[j], toolMap, turn, budget, sessionTrustedServers, onApprovalRequired, onTraceUpdate)
@@ -135,6 +138,9 @@ object ParallelToolExecutor {
                 }
                 groupItems.forEachIndexed { offset, item ->
                     val clipped = budget.recordAndClip(item.call.name, rawResults[offset])
+                    if (!clipped.isError && isPrivateDataTool(item.call, item.tool)) {
+                        turn.markTaintedWithPrivateData()
+                    }
                     appendTrace(turn, item.call, item.tool.traceType, clipped)
                     outputsByIndex[groupIndices[offset]] = ToolCallOutput(
                         callId = item.call.id, toolName = item.call.name,
@@ -177,19 +183,38 @@ object ParallelToolExecutor {
             )
         }
 
+        val taintNeedsApproval = turn.taintedWithPrivateData && isOutboundWebTool(call, tool)
         val approvalMeta = tool.approvalMetadata
-        val needsPrompt = approvalMeta != null && approvalMeta.requiresApproval && approvalMeta.serverId !in sessionTrustedServers
+        val needsPrompt = taintNeedsApproval || (approvalMeta != null && approvalMeta.requiresApproval && approvalMeta.serverId !in sessionTrustedServers)
         if (needsPrompt) {
-            val req = ToolApprovalRequest(
-                serverId = approvalMeta!!.serverId, serverName = approvalMeta.serverName,
-                toolName = call.name, remoteToolName = approvalMeta.remoteToolName,
-                argumentsPreview = formatArgumentsPreview(argsObj)
-            )
+            val req = if (taintNeedsApproval) {
+                ToolApprovalRequest(
+                    serverId = "web_egress_guard",
+                    serverName = "Dış Web İsteği",
+                    toolName = call.name,
+                    remoteToolName = call.name,
+                    argumentsPreview = formatArgumentsPreview(argsObj),
+                    reason = "Bu turda özel veri (GitHub/MCP) okunduğu için dış web isteği veri sızdırma koruması gereği onayınıza sunuluyor.",
+                    allowTrustServer = false
+                )
+            } else {
+                ToolApprovalRequest(
+                    serverId = approvalMeta!!.serverId,
+                    serverName = approvalMeta.serverName,
+                    toolName = call.name,
+                    remoteToolName = approvalMeta.remoteToolName,
+                    argumentsPreview = formatArgumentsPreview(argsObj)
+                )
+            }
             when (onApprovalRequired?.invoke(req) ?: ToolApprovalDecision.DENY) {
                 ToolApprovalDecision.ALLOW_ONCE -> Unit
-                ToolApprovalDecision.TRUST_SERVER -> sessionTrustedServers.add(approvalMeta.serverId)
+                ToolApprovalDecision.TRUST_SERVER -> if (!taintNeedsApproval && approvalMeta != null) sessionTrustedServers.add(approvalMeta.serverId)
                 ToolApprovalDecision.DENY -> {
-                    val deniedMsg = "Kullanıcı '${approvalMeta.serverName}/${approvalMeta.remoteToolName}' aracının çalıştırılmasını reddetti."
+                    val deniedMsg = if (taintNeedsApproval) {
+                        "Kullanıcı özel veri okunan turda '${call.name}' dış web isteğini reddetti."
+                    } else {
+                        "Kullanıcı '${approvalMeta!!.serverName}/${approvalMeta.remoteToolName}' aracının çalıştırılmasını reddetti."
+                    }
                     return PreparedCall.Immediate(
                         call = call,
                         output = ToolCallOutput(call.id, call.name, deniedMsg, isError = true),
@@ -210,7 +235,7 @@ object ParallelToolExecutor {
             )
         }
 
-        val parallelSafe = tool.isReadOnly && !needsPrompt
+        val parallelSafe = tool.isReadOnly && !needsPrompt && !isPrivateDataTool(call, tool)
         if (needsPrompt) {
             onTraceUpdate(AgentTraceUpdate(turn.traceMarkdown, turn.sourceCount, isRunningTool = true, steps = turn.traceSteps, inFlightToolCount = 1))
         }
@@ -235,6 +260,9 @@ object ParallelToolExecutor {
         )
         val raw = runToolSafely(item.call, item.tool, item.argsObj)
         val clipped = budget.recordAndClip(item.call.name, raw)
+        if (!clipped.isError && isPrivateDataTool(item.call, item.tool)) {
+            turn.markTaintedWithPrivateData()
+        }
         appendTrace(turn, item.call, item.tool.traceType, clipped)
         onTraceUpdate(AgentTraceUpdate(turn.traceMarkdown, turn.sourceCount, isRunningTool = false, steps = turn.traceSteps, inFlightToolCount = 0))
         return ToolCallOutput(
@@ -242,6 +270,15 @@ object ParallelToolExecutor {
             content = clipped.content, isError = clipped.isError
         ) to clipped.discoveredTools
     }
+
+    private fun isPrivateDataTool(call: ToolCallRequest, tool: AppTool): Boolean =
+        tool.canReadPrivateData ||
+            call.name == "github_repo_tree" ||
+            call.name == "github_read_file" ||
+            tool.traceType == TraceStepType.MCP
+
+    private fun isOutboundWebTool(call: ToolCallRequest, tool: AppTool): Boolean =
+        tool.isOutboundWebTool || call.name == "web_search" || call.name == "web_read_page"
 
     private suspend fun runToolSafely(
         call: ToolCallRequest,

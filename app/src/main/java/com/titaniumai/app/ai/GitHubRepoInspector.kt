@@ -40,6 +40,7 @@ class GitHubRepoInspector private constructor(
 
         val treeTool = object : AppTool {
             override val isReadOnly: Boolean = true
+            override val canReadPrivateData: Boolean = true
             override val traceType: TraceStepType = TraceStepType.GITHUB
             override val definition = ToolDefinition(
                 name = "github_repo_tree",
@@ -64,6 +65,7 @@ class GitHubRepoInspector private constructor(
 
         val readFileTool = object : AppTool {
             override val isReadOnly: Boolean = true
+            override val canReadPrivateData: Boolean = true
             override val traceType: TraceStepType = TraceStepType.GITHUB
             override val definition = ToolDefinition(
                 name = "github_read_file",

@@ -1,8 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
   Enforce HTTPS on the public internet (cleartextTrafficPermitted="false").
-  Permit cleartext HTTP only for loopback and local network hostnames/addresses
-  (for example Ollama over mDNS .local/.lan/.home.arpa or localhost/emulator).
+  Permit cleartext HTTP only for loopback, emulator bridges, and local-network
+  hostnames (mDNS .local, .lan, .home, .home.arpa, .localdomain, .internal,
+  Tailscale .ts.net, or standard local hostnames like ollama).
+  Note: Android network-security-config does not support CIDR IP wildcards;
+  for LAN Ollama servers, use the host's mDNS name (e.g. http://my-pc.local:11434)
+  or a local HTTPS reverse proxy.
 -->
 <network-security-config>
     <base-config cleartextTrafficPermitted="false">
@@ -16,11 +20,13 @@
         <domain includeSubdomains="false">127.0.0.1</domain>
         <domain includeSubdomains="false">10.0.2.2</domain>
         <domain includeSubdomains="false">10.0.3.2</domain>
-        <domain includeSubdomains="false">192.168.0.1</domain>
-        <domain includeSubdomains="false">192.168.1.1</domain>
         <domain includeSubdomains="true">local</domain>
         <domain includeSubdomains="true">lan</domain>
+        <domain includeSubdomains="true">home</domain>
         <domain includeSubdomains="true">home.arpa</domain>
+        <domain includeSubdomains="true">localdomain</domain>
         <domain includeSubdomains="true">internal</domain>
+        <domain includeSubdomains="true">ts.net</domain>
+        <domain includeSubdomains="false">ollama</domain>
     </domain-config>
 </network-security-config>

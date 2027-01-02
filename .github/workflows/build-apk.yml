@@ -140,19 +140,33 @@ jobs:
       - name: Run Android Lint
         run: gradle lintDebug --no-daemon
 
-      - name: Build Debug APK
-        run: gradle assembleDebug --no-daemon
-
-      - name: Rename APK
+      - name: Build APK (Signed Release or Debug Fallback)
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
           mkdir -p dist
-          cp app/build/outputs/apk/debug/app-debug.apk dist/titanium-ai-debug.apk
+          if [ -n "$KEYSTORE_BASE64" ] && [ -n "$KEYSTORE_PASSWORD" ] && [ -n "$KEY_ALIAS" ] && [ -n "$KEY_PASSWORD" ]; then
+            KEYSTORE_FILE="$RUNNER_TEMP/titanium-release.jks"
+            trap 'rm -f "$KEYSTORE_FILE"' EXIT
+            printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE_FILE"
+            export TITANIUM_KEYSTORE_PATH="$KEYSTORE_FILE"
+            gradle assembleRelease --no-daemon
+            cp app/build/outputs/apk/release/app-release.apk dist/titanium-ai-release.apk
+            echo "Built signed release APK."
+          else
+            echo "Release keystore secrets not configured; falling back to debug APK."
+            gradle assembleDebug --no-daemon
+            cp app/build/outputs/apk/debug/app-debug.apk dist/titanium-ai-debug.apk
+          fi
 
       - name: Upload Build Artifact
         uses: actions/upload-artifact@v7
         with:
-          name: titanium-ai-debug-apk
-          path: dist/titanium-ai-debug.apk
+          name: titanium-ai-apk
+          path: dist/*.apk
 
   release:
     needs: build
@@ -164,7 +178,7 @@ jobs:
       - name: Download Build Artifact
         uses: actions/download-artifact@v5
         with:
-          name: titanium-ai-debug-apk
+          name: titanium-ai-apk
           path: dist
 
       - name: Publish 1-Tap Phone Download Release
@@ -172,4 +186,4 @@ jobs:
         with:
           tag_name: "${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || format('dev-{0}', github.run_number) }}"
           name: "${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || format('Titanium AI Dev Build #{0}', github.run_number) }}"
-          files: dist/titanium-ai-debug.apk
+          files: dist/*.apk

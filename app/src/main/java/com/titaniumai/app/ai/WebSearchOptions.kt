@@ -62,7 +62,14 @@ data class WebSearchOptions(
                 "aracıyla sayfayı oku."
 
         const val TOOL_INPUT_SCHEMA: String =
-            """{"type":"object","properties":{"query":{"type":"string","description":"Arama sorgusu"},"time_range":{"type":"string","enum":["day","week","month","year"],"description":"İsteğe bağlı zaman aralığı filtresi (yalnızca haber/duyuru/son olaylar için)"},"include_domains":{"type":"array","items":{"type":"string"},"description":"İsteğe bağlı öncelikli alan adları (örn. [\"epey.com\", \"akakce.com\"])"},"topic":{"type":"string","enum":["general","news"],"description":"İsteğe bağlı konu kategorisi"}},"required":["query"]}"""
+            """{"type":"object","properties":{""" +
+                """"query":{"type":"string","description":"Arama sorgusu"},""" +
+                """"time_range":{"type":"string","enum":["day","week","month","year"],""" +
+                """"description":"İsteğe bağlı zaman aralığı filtresi (yalnızca haber/duyuru/son olaylar için)"},""" +
+                """"include_domains":{"type":"array","items":{"type":"string"},""" +
+                """"description":"İsteğe bağlı öncelikli alan adları (örn. [\"epey.com\", \"akakce.com\"])"},""" +
+                """"topic":{"type":"string","enum":["general","news"],""" +
+                """"description":"İsteğe bağlı konu kategorisi"}},"required":["query"]}"""
 
         fun fromArgs(args: JsonObject): WebSearchOptions {
             val rawTime = args.str("time_range")?.trim()?.lowercase()

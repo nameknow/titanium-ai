@@ -58,6 +58,7 @@ class WebSearcher(
 
     fun asAppTool(providerOverride: WebSearchProvider? = null): AppTool = object : AppTool {
         override val isReadOnly: Boolean = true
+        override val isOutboundWebTool: Boolean = true
         override val traceType: TraceStepType = TraceStepType.WEB_SEARCH
         override val definition = ToolDefinition(
             name = "web_search",

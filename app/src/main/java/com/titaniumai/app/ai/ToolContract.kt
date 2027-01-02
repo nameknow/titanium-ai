@@ -23,7 +23,9 @@ data class ToolApprovalRequest(
     val serverName: String,
     val toolName: String,
     val remoteToolName: String,
-    val argumentsPreview: String
+    val argumentsPreview: String,
+    val reason: String = "",
+    val allowTrustServer: Boolean = true
 )
 
 enum class ToolApprovalDecision {
@@ -47,6 +49,8 @@ interface AppTool {
     val definition: ToolDefinition
     val approvalMetadata: ToolApprovalMeta? get() = null
     val isReadOnly: Boolean get() = false
+    val canReadPrivateData: Boolean get() = false
+    val isOutboundWebTool: Boolean get() = false
     val traceType: TraceStepType get() = TraceStepType.TOOL
     suspend fun execute(args: JsonObject): ToolExecutionResult
 }

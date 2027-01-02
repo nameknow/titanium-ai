@@ -27,7 +27,16 @@ object ContextWindowManager {
 
     fun estimateTokens(text: String): Int {
         if (text.isEmpty()) return 0
-        return (text.length + 3) / 4
+        var nonAsciiCount = 0
+        for (i in 0 until text.length) {
+            if (text[i].code > 127) nonAsciiCount++
+        }
+        if (nonAsciiCount == 0) {
+            return (text.length + 3) / 4
+        }
+        val nonAsciiRatio = nonAsciiCount.toDouble() / text.length.toDouble()
+        val charsPerToken = (4.0 - (nonAsciiRatio * 14.0).coerceAtMost(1.2)).coerceAtLeast(2.8)
+        return kotlin.math.ceil(text.length.toDouble() / charsPerToken).toInt().coerceAtLeast(1)
     }
 
     fun estimateMessageTokens(

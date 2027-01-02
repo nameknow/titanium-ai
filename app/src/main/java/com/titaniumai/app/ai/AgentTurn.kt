@@ -40,6 +40,13 @@ class AgentTurn(
     var accumulatedToolChars: Int = 0
         private set
 
+    var taintedWithPrivateData: Boolean = false
+        private set
+
+    fun markTaintedWithPrivateData() {
+        taintedWithPrivateData = true
+    }
+
     val estimatedToolTokens: Int
         get() = if (accumulatedToolChars <= 0) 0 else (accumulatedToolChars + 3) / 4
 

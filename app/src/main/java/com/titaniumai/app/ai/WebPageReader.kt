@@ -29,6 +29,7 @@ class WebPageReader(
 ) {
     fun asAppTool(): AppTool = object : AppTool {
         override val isReadOnly: Boolean = true
+        override val isOutboundWebTool: Boolean = true
         override val traceType: TraceStepType = TraceStepType.WEB_SEARCH
         override val definition = ToolDefinition(
             name = "web_read_page",

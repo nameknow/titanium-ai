@@ -2,7 +2,6 @@ package com.titaniumai.app.data
 
 import com.titaniumai.app.ai.AiError
 import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * Runtime multi-key failover pool with per-key cooldown tracking and
@@ -11,12 +10,13 @@ import java.util.concurrent.atomic.AtomicInteger
 object KeyRotationPool {
     private val cooldownUntilByKeyId = ConcurrentHashMap<String, Long>()
     private val lastErrorByKeyId = ConcurrentHashMap<String, String>()
-    private val roundRobinCursor = ConcurrentHashMap<ProviderId, AtomicInteger>()
+    private val stickyKeyByScope = ConcurrentHashMap<String, String>()
 
     fun resolveCandidates(
         vault: SecretStore,
         model: ModelSpec,
-        nowMs: Long = System.currentTimeMillis()
+        nowMs: Long = System.currentTimeMillis(),
+        sessionId: String? = null
     ): List<ResolvedEndpoint> {
         val binding = vault.getModelApiBinding(model.uniqueKey)
         val hasBindingOverride = binding != null && (binding.customApiKey.isNotBlank() || binding.customBaseUrl.isNotBlank())
@@ -62,13 +62,30 @@ object KeyRotationPool {
             return emptyList()
         }
 
-        val cursor = roundRobinCursor.computeIfAbsent(model.provider) { AtomicInteger(0) }
-        val start = Math.floorMod(cursor.getAndIncrement(), pool.size)
-        val rotated = (0 until pool.size).map { idx -> pool[(start + idx) % pool.size] }
-        val (ready, cooled) = rotated.partition { entry ->
+        val scopeKey = if (sessionId.isNullOrBlank()) {
+            model.provider.name
+        } else {
+            "${model.provider.name}:$sessionId"
+        }
+        val (ready, cooled) = pool.partition { entry ->
             (cooldownUntilByKeyId[entry.id] ?: 0L) <= nowMs
         }
-        val ordered = ready + cooled.sortedBy { cooldownUntilByKeyId[it.id] ?: 0L }
+        val orderedReady = if (ready.isNotEmpty()) {
+            val stickyId = stickyKeyByScope[scopeKey] ?: stickyKeyByScope[model.provider.name]
+            val stickyEntry = ready.firstOrNull { it.id == stickyId }
+            val arranged = if (stickyEntry != null) {
+                listOf(stickyEntry) + ready.filterNot { it.id == stickyEntry.id }
+            } else {
+                ready
+            }
+            val chosenId = arranged.first().id
+            stickyKeyByScope[scopeKey] = chosenId
+            stickyKeyByScope[model.provider.name] = chosenId
+            arranged
+        } else {
+            emptyList()
+        }
+        val ordered = orderedReady + cooled.sortedBy { cooldownUntilByKeyId[it.id] ?: 0L }
         return ordered.map { entry ->
             ResolvedEndpoint(
                 apiKey = entry.apiKey.trim(),
@@ -126,6 +143,6 @@ object KeyRotationPool {
     fun clearAll() {
         cooldownUntilByKeyId.clear()
         lastErrorByKeyId.clear()
-        roundRobinCursor.clear()
+        stickyKeyByScope.clear()
     }
 }
